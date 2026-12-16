@@ -1,6 +1,3845 @@
 openapi: 3.0.3
 info:
-  title: Life Kit | 비상 대리 인계
-  version: 0.1.0
+  title: Life Kit 비상 대리 인계 API
+  version: 0.2.0
+  description: 와이어프레임 1.5 기준 팀 검토안 · 2026-12-16. 회원은 JWT, 문자 링크는 업무 요청 하나에 묶인 별도
+    토큰을 사용합니다. 날짜는 한국 시간, 시각은 UTC 오프셋을 포함합니다. 전화번호와 토큰은 가상 예시입니다. 화면·성공 후 동작·오류
+    처리는 각 API에 기재했습니다.
+servers:
+  - url: /api/v1
+    description: React와 동일 출처를 가정한 상대 경로
+tags:
+  - name: 회원 인증
+    description: 국내 번호 인증과 일반 회원 비밀번호 로그인, 대리인 전용 인증을 가정한 안
+  - name: 생활 정보
+    description: 반려동물·주거 관리·계약 및 납부·기타를 공개할 수 있는 최소 항목 단위로 관리
+  - name: 대리인 연결
+    description: 전화번호가 인증된 기존 계정 간의 연결. 휴대폰의 비상연락처 등록은 별도 수동 안내
+  - name: 업무와 공개 범위
+    description: 업무 1건에 담당자 1명, 공유 항목 여러 개. 본인당 활성 대리인은 한 명으로 가정하며 업무 허용은 해당 연결에 귀속된다
+  - name: 비상 인계
+    description: 대리인 본인의 로그인과 수락한 연결을 확인한다. 담당자 번호와 공개 정보는 서버에서 결정한다.
+  - name: 문자 링크
+    description: 회원 가입이 필요 없는 모바일 웹. TaskLink로 해당 요청 한 건만 식별한다. 사용 기한이 지났거나 종료된 유효
+      링크는 410이다.
+  - name: 알림
+    description: 인앱 목록 조회 방식. 문자 발송이나 만료 판정은 내부 처리
 paths:
   /auth/challenges:
+    post:
+      tags:
+        - 회원 인증
+      operationId: sendCode
+      summary: 휴대폰 인증번호 요청
+      description: |-
+        **AUTH-01 · 회원가입 · 대리인 신원확인 → 인증번호 받기**
+
+        미로그인 · BE A
+
+        목적과 전화번호를 묶어 관리한다. 재전송 횟수 및 간격을 제한한다. 가입 여부를 노출하지 않는다.
+
+        성공 시 challengeId를 보관하고 expiresAt까지 입력 시간을 표시합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChallengeInput"
+            examples:
+              primary:
+                summary: 일반 가입
+                value:
+                  phone: "01000000000"
+                  purpose: SIGNUP
+              alternative:
+                summary: 대리인 인증
+                value:
+                  phone: "01000000001"
+                  purpose: DELEGATE_AUTH
+      responses:
+        "202":
+          description: 발송 요청 접수
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Challenge"
+              example:
+                challengeId: ch_01
+                expiresAt: 2027-01-10T18:03:00+09:00
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 미로그인
+      x-api-id: AUTH-01
+      x-screen: 회원가입 · 대리인 신원확인
+      x-action: 인증번호 받기
+      x-on-success: challengeId를 보관하고 expiresAt까지 입력 시간을 표시합니다.
+  /auth/verifications:
+    post:
+      tags:
+        - 회원 인증
+      operationId: verifyCode
+      summary: 인증번호 확인
+      description: |-
+        **AUTH-02 · 휴대폰 인증 → 인증번호 확인**
+
+        미로그인 · BE A
+
+        성공 시 가입 또는 대리인 인증에만 쓸 수 있는 일회성 증표를 발급한다. 실패·만료는 400, 시도 초과는 429.
+
+        성공 시 proofToken을 다음 단계에서 한 번만 사용합니다. 인증 목적에 따라 일반 가입 또는 대리인 인증으로 이동합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyInput"
+            example:
+              challengeId: ch_01
+              code: "000000"
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proof"
+              example:
+                proofToken: example-proof
+                expiresAt: 2027-01-10T18:08:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_INVALID_VERIFICATION_CODE"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 미로그인
+      x-api-id: AUTH-02
+      x-screen: 휴대폰 인증
+      x-action: 인증번호 확인
+      x-on-success: proofToken을 다음 단계에서 한 번만 사용합니다. 인증 목적에 따라 일반 가입 또는 대리인 인증으로 이동합니다.
+  /auth/signup:
+    post:
+      tags:
+        - 회원 인증
+      operationId: signup
+      summary: 일반 회원 가입
+      description: >-
+        **AUTH-03 · 일반 회원가입 → 가입 완료**
+
+
+        미로그인 · BE A
+
+
+        SIGNUP 증표에서 인증 번호의 소유자를 식별한다. 필수 약관 동의 및 가입 중복을 검사한다. 비밀번호 재확인은 React에서 처리한다.
+
+
+        성공 시 가입에 사용한 번호로 로그인 화면을 채웁니다. 응답에는 로그인 토큰이 없습니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Signup"
+            example:
+              name: 민지
+              proofToken: example-proof
+              password: example-only-password!
+              termsAccepted: true
+              privacyAccepted: true
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+              example:
+                userId: u_01
+                name: 민지
+                phoneMasked: 010-****-0000
+                accountType: GENERAL
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_INVALID_PROOF"
+        "409":
+          $ref: "#/components/responses/E409_PHONE_IN_USE"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 미로그인
+      x-api-id: AUTH-03
+      x-screen: 일반 회원가입
+      x-action: 가입 완료
+      x-on-success: 가입에 사용한 번호로 로그인 화면을 채웁니다. 응답에는 로그인 토큰이 없습니다.
+  /auth/login:
+    post:
+      tags:
+        - 회원 인증
+      operationId: login
+      summary: 휴대폰 번호로 로그인
+      description: |-
+        **AUTH-04 · 일반 회원 로그인 → 로그인**
+
+        미로그인 · BE A
+
+        일반 회원용. 자격 정보 불일치는 401로 통일한다.
+
+        성공 시 회원 토큰을 적용하고 홈을 엽니다. 대리 요청을 받은 일반 회원도 이 경로로 로그인합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Login"
+            example:
+              phone: "01000000000"
+              password: example-only-password!
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+              example:
+                accessToken: example-member-token
+                expiresAt: 2027-01-10T19:00:00+09:00
+                member:
+                  userId: u_01
+                  name: 민지
+                  phoneMasked: 010-****-0000
+                  accountType: GENERAL
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_INVALID_CREDENTIALS"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 미로그인
+      x-api-id: AUTH-04
+      x-screen: 일반 회원 로그인
+      x-action: 로그인
+      x-on-success: 회원 토큰을 적용하고 홈을 엽니다. 대리 요청을 받은 일반 회원도 이 경로로 로그인합니다.
+  /auth/delegate-sessions:
+    post:
+      tags:
+        - 회원 인증
+      operationId: delegateAuth
+      summary: 대리인 가입 또는 로그인
+      description: >-
+        **AUTH-05 · 대리인 신원확인 → 대리인으로 시작**
+
+
+        미로그인 · BE A
+
+
+        DELEGATE_AUTH 증표 사용. 새 번호는 대리 전용으로 등록하고 기존 대리인 번호는 로그인한다. 일반 회원 번호라면 409로 일반 로그인을 안내한다. 대리 권한은 연결 수락 후 생긴다.
+
+
+        성공 시 대리인 전용 계정의 가입 또는 로그인을 마치고 연결 목록을 조회합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DelegateAuth"
+            example:
+              name: 수진
+              proofToken: example-proof
+              termsAccepted: true
+              privacyAccepted: true
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DelegateSession"
+              example:
+                accessToken: example-member-token
+                expiresAt: 2027-01-10T19:00:00+09:00
+                member:
+                  userId: u_02
+                  name: 수진
+                  phoneMasked: 010-****-0001
+                  accountType: DELEGATE_ONLY
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_INVALID_PROOF"
+        "409":
+          $ref: "#/components/responses/E409_GENERAL_ACCOUNT_EXISTS"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 미로그인
+      x-api-id: AUTH-05
+      x-screen: 대리인 신원확인
+      x-action: 대리인으로 시작
+      x-on-success: 대리인 전용 계정의 가입 또는 로그인을 마치고 연결 목록을 조회합니다.
+  /auth/session:
+    delete:
+      tags:
+        - 회원 인증
+      operationId: logout
+      summary: 현재 기기 로그아웃
+      description: |-
+        **AUTH-06 · 마이페이지 → 로그아웃**
+
+        회원 · BE A
+
+        현재 로그인 세션 식별자를 만료까지 무효 처리한다. React는 토큰과 사용자 캐시를 삭제한다.
+
+        성공 시 토큰과 회원 데이터를 지우고 로그인 화면으로 이동합니다. 빈 응답을 JSON으로 파싱하지 않습니다.
+      security:
+        - Member: []
+      responses:
+        "204":
+          description: 처리 성공, 응답 본문 없음
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: A
+      x-actor: 회원
+      x-api-id: AUTH-06
+      x-screen: 마이페이지
+      x-action: 로그아웃
+      x-on-success: 토큰과 회원 데이터를 지우고 로그인 화면으로 이동합니다. 빈 응답을 JSON으로 파싱하지 않습니다.
+  /me:
+    get:
+      tags:
+        - 회원 인증
+      operationId: me
+      summary: 내 프로필 확인
+      description: |-
+        **AUTH-07 · 마이페이지 → 내 정보 보기**
+
+        회원 · BE A
+
+        계정 유형에 따라 초기 화면을 선택한다. 일반 회원도 받은 연결 요청을 확인할 수 있다.
+
+        성공 시 가려진 전화번호를 표시합니다. GENERAL은 일반 회원, DELEGATE_ONLY는 대리 전용 계정입니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+              example:
+                userId: u_01
+                name: 민지
+                phoneMasked: 010-****-0000
+                accountType: GENERAL
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 회원
+      x-api-id: AUTH-07
+      x-screen: 마이페이지
+      x-action: 내 정보 보기
+      x-on-success: 가려진 전화번호를 표시합니다. GENERAL은 일반 회원, DELEGATE_ONLY는 대리 전용 계정입니다.
+  /me/home:
+    get:
+      tags:
+        - 회원 인증
+      operationId: home
+      summary: 홈 준비 상태와 진행 중인 인계
+      description: |-
+        **HOME-01 · 홈 → 준비 상태 확인**
+
+        본인 · BE A
+
+        생활 정보, 승인된 대리인, 실행 가능한 업무가 모두 있으면 emergencyReady가 true입니다.
+
+        성공 시 진행 중인 인계가 있으면 현황으로 이동하고, 준비가 부족하면 해당 설정으로 안내합니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Home"
+              example:
+                lifeInfoReady: true
+                delegateConnected: true
+                emergencyReady: true
+                activeHandoverIds: []
+                unreadCount: 0
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: A
+      x-actor: 본인
+      x-api-id: HOME-01
+      x-screen: 홈
+      x-action: 준비 상태 확인
+      x-on-success: 진행 중인 인계가 있으면 현황으로 이동하고, 준비가 부족하면 해당 설정으로 안내합니다.
+  /me/life-entries:
+    get:
+      tags:
+        - 생활 정보
+      operationId: getLifeEntries
+      summary: 생활 정보 목록
+      description: |-
+        **LIFE-01 · 생활 정보 관리 → 저장한 정보 보기**
+
+        본인 · BE A
+
+        category로 화면을 구분한다. 빈 목록은 items가 빈 배열이다.
+
+        성공 시 반려동물·주거·계약 및 납부·기타로 나눠 표시합니다. 항목이 없으면 등록 버튼을 표시합니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifeList"
+              example:
+                items:
+                  - entryId: li_11
+                    category: PET
+                    label: 사료 위치
+                    value: 주방 왼쪽 두 번째 서랍
+                  - entryId: li_12
+                    category: PET
+                    label: 급식 시간
+                    value: 매일 저녁 7시
+                  - entryId: li_13
+                    category: HOME
+                    label: 보일러 위치
+                    value: 세탁실 오른쪽
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: LIFE-01
+      x-screen: 생활 정보 관리
+      x-action: 저장한 정보 보기
+      x-on-success: 반려동물·주거·계약 및 납부·기타로 나눠 표시합니다. 항목이 없으면 등록 버튼을 표시합니다.
+    post:
+      tags:
+        - 생활 정보
+      operationId: addLifeEntry
+      summary: 생활 정보 한 항목 등록
+      description: |-
+        **LIFE-02 · 생활 정보 관리 → 새 항목 저장**
+
+        본인 · BE A
+
+        예를 들어 사료 위치와 급식 시간은 서로 다른 항목이다. 이 초안은 텍스트 입력만 지원한다.
+
+        성공 시 응답의 entryId를 공유 정보 선택 목록에 추가합니다. 사료 위치와 급식 시간은 각각 저장합니다.
+      security:
+        - Member: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifeInput"
+            example:
+              category: PET
+              label: 사료 위치
+              value: 주방 왼쪽 두 번째 서랍
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifeEntry"
+              example:
+                entryId: li_11
+                category: PET
+                label: 사료 위치
+                value: 주방 왼쪽 두 번째 서랍
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: LIFE-02
+      x-screen: 생활 정보 관리
+      x-action: 새 항목 저장
+      x-on-success: 응답의 entryId를 공유 정보 선택 목록에 추가합니다. 사료 위치와 급식 시간은 각각 저장합니다.
+  "/me/life-entries/{entryId}":
+    put:
+      tags:
+        - 생활 정보
+      operationId: editLifeEntry
+      summary: 생활 정보 한 항목 교체
+      description: |-
+        **LIFE-03 · 생활 정보 관리 → 항목 수정**
+
+        본인 · BE A
+
+        연결된 업무가 있으면 설정 버전을 올린다. 이미 공유 중인 항목은 종료 전 수정할 수 없다.
+
+        성공 시 응답의 항목으로 기존 값을 교체합니다. 연결된 업무의 조회 결과도 새로 갱신합니다.
+      security:
+        - Member: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: li_11
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 생활 정보 항목 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifeInput"
+            example:
+              category: PET
+              label: 사료 위치
+              value: 주방 왼쪽 두 번째 서랍
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifeEntry"
+              example:
+                entryId: li_11
+                category: PET
+                label: 사료 위치
+                value: 주방 왼쪽 두 번째 서랍
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_ENTRY_IN_USE"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: LIFE-03
+      x-screen: 생활 정보 관리
+      x-action: 항목 수정
+      x-on-success: 응답의 항목으로 기존 값을 교체합니다. 연결된 업무의 조회 결과도 새로 갱신합니다.
+    delete:
+      tags:
+        - 생활 정보
+      operationId: deleteLifeEntry
+      summary: 생활 정보 삭제
+      description: |-
+        **LIFE-04 · 생활 정보 관리 → 항목 삭제**
+
+        본인 · BE A
+
+        업무가 참조하는 경우 409. 해당 업무의 공유 설정을 먼저 변경한다.
+
+        성공 시 삭제한 항목을 목록에서 제거합니다. 응답 본문은 없습니다.
+      security:
+        - Member: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: li_11
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 생활 정보 항목 ID
+      responses:
+        "204":
+          description: 처리 성공, 응답 본문 없음
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_ENTRY_REFERENCED"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: A
+      x-actor: 본인
+      x-api-id: LIFE-04
+      x-screen: 생활 정보 관리
+      x-action: 항목 삭제
+      x-on-success: 삭제한 항목을 목록에서 제거합니다. 응답 본문은 없습니다.
+  /delegations:
+    post:
+      tags:
+        - 대리인 연결
+      operationId: inviteDelegate
+      summary: 대리인 연결 요청
+      description: |-
+        **DEL-01 · 비상 대리인 관리 → 연결 요청 보내기**
+
+        본인 · BE A
+
+        이미 가입한 상대방에게만 요청할 수 있습니다. 본인당 대기 중이거나 활성인 연결을 하나로 제한합니다.
+
+        성공 시 보낸 요청을 수락 대기로 표시합니다. 상대방의 수락 전에는 업무를 실행할 수 없습니다.
+      security:
+        - Member: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Invite"
+            example:
+              phone: "01000000001"
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingInvite"
+              example:
+                delegationId: dl_21
+                ownerName: 민지
+                delegateName: 수진
+                direction: SENT
+                status: PENDING
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_SELF_INVITE"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_DELEGATE_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_DELEGATION_EXISTS"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: DEL-01
+      x-screen: 비상 대리인 관리
+      x-action: 연결 요청 보내기
+      x-on-success: 보낸 요청을 수락 대기로 표시합니다. 상대방의 수락 전에는 업무를 실행할 수 없습니다.
+    get:
+      tags:
+        - 대리인 연결
+      operationId: getDelegations
+      summary: 보낸 요청 및 내가 대리하는 사람
+      description: >-
+        **DEL-02 · 내가 대리하는 사람 · 연결 요청 → 연결 목록 확인**
+
+
+        회원 · BE A
+
+
+        현재 계정이 보냈거나 받은 연결만 조회합니다. 일반 회원도 다른 사람의 대리인으로 초대를 받을 수 있습니다.
+
+
+        성공 시 받은 요청 중 PENDING은 수락 화면, ACTIVE는 대리 대상 목록에 표시합니다. 목록이 비면 대기 화면을 보여 줍니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delegations"
+              examples:
+                linked:
+                  summary: 연결 완료
+                  value:
+                    items:
+                      - delegationId: dl_21
+                        ownerName: 민지
+                        delegateName: 수진
+                        direction: RECEIVED
+                        status: ACTIVE
+                pending:
+                  summary: 수락 대기
+                  value:
+                    items:
+                      - delegationId: dl_21
+                        ownerName: 민지
+                        delegateName: 수진
+                        direction: RECEIVED
+                        status: PENDING
+                empty:
+                  summary: 연결 없음
+                  value:
+                    items: []
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 회원
+      x-api-id: DEL-02
+      x-screen: 내가 대리하는 사람 · 연결 요청
+      x-action: 연결 목록 확인
+      x-on-success: 받은 요청 중 PENDING은 수락 화면, ACTIVE는 대리 대상 목록에 표시합니다. 목록이 비면 대기 화면을 보여 줍니다.
+  "/delegations/{delegationId}/decision":
+    post:
+      tags:
+        - 대리인 연결
+      operationId: answerDelegation
+      summary: 연결 수락 또는 거절
+      description: |-
+        **DEL-03 · 민지님의 연결 요청 → 연결 수락 또는 거절**
+
+        초대받은 회원 · BE A
+
+        수신자만 응답한다. 수락하면 ACTIVE, 거절하면 REJECTED. 같은 응답 재시도는 기존 결과, 반대 응답은 409.
+
+        성공 시 ACCEPT면 대리 대상 목록으로, REJECT면 대기 화면으로 이동합니다. 업무 요청 응답과는 별개입니다.
+      security:
+        - Member: []
+      parameters:
+        - name: delegationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: dl_21
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Decision"
+            examples:
+              primary:
+                summary: 수락
+                value:
+                  decision: ACCEPT
+              alternative:
+                summary: 거절
+                value:
+                  decision: REJECT
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delegation"
+              examples:
+                primary:
+                  summary: 수락
+                  value:
+                    delegationId: dl_21
+                    ownerName: 민지
+                    delegateName: 수진
+                    direction: RECEIVED
+                    status: ACTIVE
+                alternative:
+                  summary: 거절
+                  value:
+                    delegationId: dl_21
+                    ownerName: 민지
+                    delegateName: 수진
+                    direction: RECEIVED
+                    status: REJECTED
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_DELEGATION_DECIDED"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 초대받은 회원
+      x-api-id: DEL-03
+      x-screen: 민지님의 연결 요청
+      x-action: 연결 수락 또는 거절
+      x-on-success: ACCEPT면 대리 대상 목록으로, REJECT면 대기 화면으로 이동합니다. 업무 요청 응답과는 별개입니다.
+  "/delegations/{delegationId}":
+    delete:
+      tags:
+        - 대리인 연결
+      operationId: revokeDelegation
+      summary: 연결 해제 또는 초대 취소
+      description: >-
+        **DEL-04 · 비상 대리인 관리 → 취소 또는 연결 해제**
+
+
+        본인·대리인 · BE A
+
+
+        신규 실행과 대리인 현황 접근을 즉시 차단한다. 진행 중이면 이 안에서는 인계도 종료하고 링크를 회수한다. 기존 업무의 대리 허용을 해제하고 기록은 보존한다.
+
+
+        성공 시 진행 중인 인계 종료 여부를 사전에 안내합니다. 성공하면 인계와 연결 목록을 모두 갱신합니다.
+      security:
+        - Member: []
+      parameters:
+        - name: delegationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: dl_21
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+      responses:
+        "204":
+          description: 처리 성공, 응답 본문 없음
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: A
+      x-actor: 본인·대리인
+      x-api-id: DEL-04
+      x-screen: 비상 대리인 관리
+      x-action: 취소 또는 연결 해제
+      x-on-success: 진행 중인 인계 종료 여부를 사전에 안내합니다. 성공하면 인계와 연결 목록을 모두 갱신합니다.
+  /me/tasks:
+    get:
+      tags:
+        - 업무와 공개 범위
+      operationId: tasks
+      summary: 업무 및 담당자 목록
+      description: |-
+        **TASK-01 · 업무 및 담당자 관리 → 등록 업무 보기**
+
+        본인 · BE A
+
+        본인만 전화번호 원문을 받는다. 종료 후 shareEndDate가 null인 업무는 재설정이 필요하다.
+
+        성공 시 shareEndDate가 null인 업무는 기한 재설정 대상으로 표시합니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tasks"
+              example:
+                items:
+                  - taskId: tk_31
+                    category: PET
+                    title: 고양이 돌봄
+                    assigneeName: 지훈
+                    assigneePhone: "01000000002"
+                    sharedEntryIds:
+                      - li_11
+                      - li_12
+                    allowDelegate: true
+                    shareEndDate: 2027-01-31
+                  - taskId: tk_32
+                    category: HOME
+                    title: 집 관리
+                    assigneeName: 은영
+                    assigneePhone: "01000000003"
+                    sharedEntryIds:
+                      - li_13
+                    allowDelegate: true
+                    shareEndDate: 2027-01-31
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: TASK-01
+      x-screen: 업무 및 담당자 관리
+      x-action: 등록 업무 보기
+      x-on-success: shareEndDate가 null인 업무는 기한 재설정 대상으로 표시합니다.
+    post:
+      tags:
+        - 업무와 공개 범위
+      operationId: createTask
+      summary: 업무·담당자·공유 설정 저장
+      description: >-
+        **TASK-02 · 업무 및 담당자 등록 → 업무 정보 공유 설정 → 설정 저장**
+
+
+        본인 · BE A
+
+
+        등록과 공개 범위 화면을 하나의 요청으로 저장한다. sharedEntryIds 전체가 내 소유인지 확인한다. allowDelegate=true에는 활성 연결이 필요하다.
+
+
+        성공 시 두 화면에서 받은 값을 한 번에 저장합니다. 등록한 업무와 선택한 공유 항목을 확인합니다.
+      security:
+        - Member: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskInput"
+            example:
+              category: PET
+              title: 고양이 돌봄
+              assigneeName: 지훈
+              assigneePhone: "01000000002"
+              sharedEntryIds:
+                - li_11
+                - li_12
+              allowDelegate: true
+              shareEndDate: 2027-01-31
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+              example:
+                taskId: tk_31
+                category: PET
+                title: 고양이 돌봄
+                assigneeName: 지훈
+                assigneePhone: "01000000002"
+                sharedEntryIds:
+                  - li_11
+                  - li_12
+                allowDelegate: true
+                shareEndDate: 2027-01-31
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "409":
+          $ref: "#/components/responses/E409_NO_ACTIVE_DELEGATE"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: TASK-02
+      x-screen: 업무 및 담당자 등록 → 업무 정보 공유 설정
+      x-action: 설정 저장
+      x-on-success: 두 화면에서 받은 값을 한 번에 저장합니다. 등록한 업무와 선택한 공유 항목을 확인합니다.
+  "/me/tasks/{taskId}":
+    put:
+      tags:
+        - 업무와 공개 범위
+      operationId: updateTask
+      summary: 업무 및 공유 기한 교체
+      description: |-
+        **TASK-03 · 비상 인계 설정 · 정보 공유 기간 관리 → 업무 설정 변경**
+
+        본인 · BE A
+
+        전체 필드를 교체하고 설정 버전을 올린다. 진행 중인 업무 수정은 409. 종료 후 재사용할 때 기한을 다시 입력한다.
+
+        성공 시 전체 입력값을 보내고 저장된 결과로 화면을 갱신합니다. 인계 종료 후 날짜를 다시 설정할 때도 사용합니다.
+      security:
+        - Member: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: tk_31
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 사전에 등록한 업무 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskInput"
+            example:
+              category: PET
+              title: 고양이 돌봄
+              assigneeName: 지훈
+              assigneePhone: "01000000002"
+              sharedEntryIds:
+                - li_11
+                - li_12
+              allowDelegate: true
+              shareEndDate: 2027-01-31
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+              example:
+                taskId: tk_31
+                category: PET
+                title: 고양이 돌봄
+                assigneeName: 지훈
+                assigneePhone: "01000000002"
+                sharedEntryIds:
+                  - li_11
+                  - li_12
+                allowDelegate: true
+                shareEndDate: 2027-01-31
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_TASK_IN_USE_NO_ACTIVE_DELEGATE"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: A
+      x-actor: 본인
+      x-api-id: TASK-03
+      x-screen: 비상 인계 설정 · 정보 공유 기간 관리
+      x-action: 업무 설정 변경
+      x-on-success: 전체 입력값을 보내고 저장된 결과로 화면을 갱신합니다. 인계 종료 후 날짜를 다시 설정할 때도 사용합니다.
+    delete:
+      tags:
+        - 업무와 공개 범위
+      operationId: removeTask
+      summary: 등록한 업무 삭제
+      description: |-
+        **TASK-04 · 업무 및 담당자 관리 → 업무 삭제**
+
+        본인 · BE A
+
+        진행 중이면 409. 종료된 처리 이력은 유지한다.
+
+        성공 시 해당 업무를 목록에서 제거합니다. 과거 인계 기록은 유지됩니다.
+      security:
+        - Member: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: tk_31
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 사전에 등록한 업무 ID
+      responses:
+        "204":
+          description: 처리 성공, 응답 본문 없음
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_TASK_IN_USE"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: A
+      x-actor: 본인
+      x-api-id: TASK-04
+      x-screen: 업무 및 담당자 관리
+      x-action: 업무 삭제
+      x-on-success: 해당 업무를 목록에서 제거합니다. 과거 인계 기록은 유지됩니다.
+  "/delegations/{delegationId}/tasks":
+    get:
+      tags:
+        - 비상 인계
+      operationId: allowedTasks
+      summary: 민지가 허용한 업무 선택
+      description: |-
+        **HAND-01 · 민지의 비상 인계 → 허용된 업무 보기**
+
+        대리인 · BE B
+
+        현재 연결에서 허용된 업무 중 기한이 남은 건만 반환합니다. 담당자 전화번호와 생활 정보 원문은 포함하지 않습니다.
+
+        성공 시 대리인이 선택할 업무와 settingsVersion을 함께 보관합니다. 목록이 비면 요청 버튼을 비활성화합니다.
+      security:
+        - Member: []
+      parameters:
+        - name: delegationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: dl_21
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllowedTasks"
+              example:
+                ownerName: 민지
+                delegationId: dl_21
+                settingsVersion: 3
+                items:
+                  - taskId: tk_31
+                    title: 고양이 돌봄
+                    assigneeName: 지훈
+                    shareEndDate: 2027-01-31
+                  - taskId: tk_32
+                    title: 집 관리
+                    assigneeName: 은영
+                    shareEndDate: 2027-01-31
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 대리인
+      x-api-id: HAND-01
+      x-screen: 민지의 비상 인계
+      x-action: 허용된 업무 보기
+      x-on-success: 대리인이 선택할 업무와 settingsVersion을 함께 보관합니다. 목록이 비면 요청 버튼을 비활성화합니다.
+  "/delegations/{delegationId}/handovers":
+    post:
+      tags:
+        - 비상 인계
+      operationId: startHandover
+      summary: 비상 인계 시작 및 문자 발송 예약
+      description: >-
+        **HAND-02 · 민지의 비상 인계 → 업무 요청 보내기**
+
+
+        대리인 · BE B
+
+
+        대리 권한, 설정 버전, 선택한 모든 업무의 소유자와 기한을 함께 검사합니다. 한 건이라도 실패하면 인계와 문자를 모두 생성하지 않습니다. 성공하면 인계와 발송 대기를 함께 저장합니다.
+
+
+        성공 시 handoverId로 인계 현황을 엽니다. QUEUED는 문자 발송 대기이므로 발송 완료로 표시하지 않습니다.
+      security:
+        - Member: []
+      parameters:
+        - name: delegationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: dl_21
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: 41552081-ece7-4d5e-8df1-4b98bdbef341
+          description: 버튼을 누른 시점에 새 UUID를 생성한다. 네트워크 재시도는 같은 키를 사용한다. 동일 주체·경로·키의 다른 본문은
+            409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartInput"
+            example:
+              settingsVersion: 3
+              taskIds:
+                - tk_31
+                - tk_32
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Started"
+              example:
+                handoverId: ho_41
+                status: ACTIVE
+                requests:
+                  - requestId: rq_51
+                    title: 고양이 돌봄
+                    assigneeName: 지훈
+                    status: PENDING
+                    deliveryStatus: QUEUED
+                    expiresAt: 2027-02-01T00:00:00+09:00
+                  - requestId: rq_52
+                    title: 집 관리
+                    assigneeName: 은영
+                    status: PENDING
+                    deliveryStatus: QUEUED
+                    expiresAt: 2027-02-01T00:00:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_TASK_NOT_ALLOWED"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_SETTINGS_CHANGED_HANDOVER_ACTIVE_SHARE_DATE_\
+            PASSED_IDEMPOTENCY_KEY_REUSED"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
+      x-priority: P0
+      x-backend: B
+      x-actor: 대리인
+      x-api-id: HAND-02
+      x-screen: 민지의 비상 인계
+      x-action: 업무 요청 보내기
+      x-on-success: handoverId로 인계 현황을 엽니다. QUEUED는 문자 발송 대기이므로 발송 완료로 표시하지 않습니다.
+  /handovers:
+    get:
+      tags:
+        - 비상 인계
+      operationId: listHandovers
+      summary: 진행 중인 인계 및 이력
+      description: |-
+        **HAND-03 · 홈 · 인계 내역 → 인계 목록 보기**
+
+        본인·대리인 · BE B
+
+        본인은 본인의 전체 목록을 조회한다. 대리인은 활성 연결에서 자신이 시작한 진행 중 인계만 조회한다.
+
+        성공 시 본인은 전체 이력, 대리인은 자신이 시작한 진행 중 인계를 확인합니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HandoverList"
+              example:
+                items:
+                  - handoverId: ho_41
+                    ownerName: 민지
+                    status: ACTIVE
+                    startedAt: 2027-01-10T18:00:00+09:00
+                    myRole: DELEGATE
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 본인·대리인
+      x-api-id: HAND-03
+      x-screen: 홈 · 인계 내역
+      x-action: 인계 목록 보기
+      x-on-success: 본인은 전체 이력, 대리인은 자신이 시작한 진행 중 인계를 확인합니다.
+  "/handovers/{handoverId}":
+    get:
+      tags:
+        - 비상 인계
+      operationId: handoverDetail
+      summary: 담당자별 응답과 진행 기록 확인
+      description: >-
+        **HAND-04 · 민지님의 인계 현황 → 담당자별 진행 확인**
+
+
+        본인·대리인 · BE B
+
+
+        본인 또는 해당 인계를 시작한 유효한 대리인만 조회한다. 거절, 미응답, 발송 실패를 구분한다. 종료 후에는 본인만 이력을 볼 수 있다.
+
+
+        성공 시 발송 실패와 업무 거절을 구분합니다. 종료 전 미완료 업무와 처리 내역을 먼저 보여 줍니다.
+      security:
+        - Member: []
+      parameters:
+        - name: handoverId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: ho_41
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Handover"
+              example:
+                handoverId: ho_41
+                ownerName: 민지
+                status: ACTIVE
+                startedAt: 2027-01-10T18:00:00+09:00
+                requests:
+                  - requestId: rq_51
+                    title: 고양이 돌봄
+                    assigneeName: 지훈
+                    status: COMPLETED
+                    deliveryStatus: SENT
+                    expiresAt: 2027-02-01T00:00:00+09:00
+                    records:
+                      - type: COMPLETE
+                        note: 오늘 저녁 사료를 주었습니다.
+                        createdAt: 2027-01-10T19:05:00+09:00
+                  - requestId: rq_52
+                    title: 집 관리
+                    assigneeName: 은영
+                    status: IN_PROGRESS
+                    deliveryStatus: SENT
+                    expiresAt: 2027-02-01T00:00:00+09:00
+                    records:
+                      - type: NOTE
+                        note: 내일 보일러 점검 예정입니다.
+                        createdAt: 2027-01-10T19:10:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 본인·대리인
+      x-api-id: HAND-04
+      x-screen: 민지님의 인계 현황
+      x-action: 담당자별 진행 확인
+      x-on-success: 발송 실패와 업무 거절을 구분합니다. 종료 전 미완료 업무와 처리 내역을 먼저 보여 줍니다.
+  "/handovers/{handoverId}/end":
+    post:
+      tags:
+        - 비상 인계
+      operationId: endHandover
+      summary: 남은 업무 확인 후 인계 종료
+      description: >-
+        **HAND-05 · 인계를 종료할까요? → 인계 종료 확정**
+
+
+        본인·대리인 · BE B
+
+
+        본인 또는 실행한 대리인이 종료합니다. 완료·거절 기록은 남기고 미완료 요청은 회수합니다. 모든 링크를 닫고 이번에 쓴 업무의 기한만 비웁니다. 최초 종료와 동일한 주체·키의 재시도에는 종료 확인만 반환합니다.
+
+
+        성공 시 종료 응답으로 완료 화면을 표시합니다. 대리인은 종료 후 상세를 다시 조회하지 않습니다.
+      security:
+        - Member: []
+      parameters:
+        - name: handoverId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: ho_41
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: 41552081-ece7-4d5e-8df1-4b98bdbef341
+          description: 버튼을 누른 시점에 새 UUID를 생성한다. 네트워크 재시도는 같은 키를 사용한다. 동일 주체·경로·키의 다른 본문은
+            409.
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ended"
+              example:
+                handoverId: ho_41
+                status: ENDED
+                endedAt: 2027-01-11T10:00:00+09:00
+                clearedTaskIds:
+                  - tk_31
+                  - tk_32
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_HANDOVER_ENDED_IDEMPOTENCY_KEY_REUSED"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
+      x-priority: P0
+      x-backend: B
+      x-actor: 본인·대리인
+      x-api-id: HAND-05
+      x-screen: 인계를 종료할까요?
+      x-action: 인계 종료 확정
+      x-on-success: 종료 응답으로 완료 화면을 표시합니다. 대리인은 종료 후 상세를 다시 조회하지 않습니다.
+  /guest/request:
+    get:
+      tags:
+        - 문자 링크
+      operationId: previewRequest
+      summary: 응답 전 요청 요약 및 상태
+      description: >-
+        **LINK-01 · 업무 요청에 응답 → 문자 링크 열기**
+
+
+        담당자 · BE B
+
+
+        문자 링크를 여는 것만으로 응답을 처리하지 않습니다. 수락 전에는 업무명, 본인 이름, 요청 ID, 기한과 응답 상태만 제공합니다.
+
+
+        성공 시 PENDING이면 선택 버튼, REJECTED면 거절 화면을 표시합니다. 수락 이후 상태라면 공유 정보를 조회합니다.
+      security:
+        - TaskLink: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Preview"
+              example:
+                requestId: rq_51
+                ownerName: 민지
+                title: 고양이 돌봄
+                status: PENDING
+                expiresAt: 2027-02-01T00:00:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_INVALID_LINK"
+        "403":
+          $ref: "#/components/responses/E403_REQUEST_FORBIDDEN"
+        "410":
+          $ref: "#/components/responses/E410_ACCESS_ENDED"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 담당자
+      x-api-id: LINK-01
+      x-screen: 업무 요청에 응답
+      x-action: 문자 링크 열기
+      x-on-success: PENDING이면 선택 버튼, REJECTED면 거절 화면을 표시합니다. 수락 이후 상태라면 공유 정보를 조회합니다.
+  /guest/request/decision:
+    post:
+      tags:
+        - 문자 링크
+      operationId: answerRequest
+      summary: 업무 수락 또는 거절
+      description: >-
+        **LINK-02 · 업무 요청에 응답 → 업무 수락 또는 거절**
+
+
+        담당자 · BE B
+
+
+        응답 대기 중인 업무만 수락하거나 거절할 수 있습니다. 같은 결정을 다시 보내면 기존 결과를 반환하고 반대 결정은 409로 처리합니다. 거절 알림은 한 번만 전송합니다.
+
+
+        성공 시 수락하면 업무 정보를 불러옵니다. 거절하면 거절 완료 화면을 열고 본인에게 알립니다.
+      security:
+        - TaskLink: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Decision"
+            examples:
+              primary:
+                summary: 수락
+                value:
+                  decision: ACCEPT
+              alternative:
+                summary: 거절
+                value:
+                  decision: REJECT
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Answer"
+              examples:
+                primary:
+                  summary: 수락
+                  value:
+                    requestId: rq_51
+                    status: ACCEPTED
+                alternative:
+                  summary: 거절
+                  value:
+                    requestId: rq_51
+                    status: REJECTED
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_INVALID_LINK"
+        "403":
+          $ref: "#/components/responses/E403_REQUEST_FORBIDDEN"
+        "409":
+          $ref: "#/components/responses/E409_REQUEST_DECIDED"
+        "410":
+          $ref: "#/components/responses/E410_ACCESS_ENDED"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 담당자
+      x-api-id: LINK-02
+      x-screen: 업무 요청에 응답
+      x-action: 업무 수락 또는 거절
+      x-on-success: 수락하면 업무 정보를 불러옵니다. 거절하면 거절 완료 화면을 열고 본인에게 알립니다.
+  /guest/request/work:
+    get:
+      tags:
+        - 문자 링크
+      operationId: readWork
+      summary: 수락한 업무의 공유 정보 조회
+      description: >-
+        **LINK-03 · 고양이 돌봄 · 집 관리 → 공유 정보 확인**
+
+
+        담당자 · BE B
+
+
+        수락·진행·완료 상태에서만 공개된 항목을 조회합니다. 미수락과 거절은 403입니다. 서버는 매번 기한과 종료 여부를 확인하고 열람을 기록합니다.
+
+
+        성공 시 sharedInfo에 포함된 값만 표시합니다. 완료한 업무는 추가 작성 버튼을 숨깁니다.
+      security:
+        - TaskLink: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Work"
+              example:
+                requestId: rq_51
+                title: 고양이 돌봄
+                status: IN_PROGRESS
+                expiresAt: 2027-02-01T00:00:00+09:00
+                sharedInfo:
+                  - label: 사료 위치
+                    value: 주방 왼쪽 두 번째 서랍
+                  - label: 급식 시간
+                    value: 매일 저녁 7시
+                records:
+                  - type: NOTE
+                    note: 오늘 저녁 사료를 주었습니다.
+                    createdAt: 2027-01-10T19:05:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_INVALID_LINK"
+        "403":
+          $ref: "#/components/responses/E403_REQUEST_FORBIDDEN"
+        "410":
+          $ref: "#/components/responses/E410_ACCESS_ENDED"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 담당자
+      x-api-id: LINK-03
+      x-screen: 고양이 돌봄 · 집 관리
+      x-action: 공유 정보 확인
+      x-on-success: sharedInfo에 포함된 값만 표시합니다. 완료한 업무는 추가 작성 버튼을 숨깁니다.
+  /guest/request/records:
+    post:
+      tags:
+        - 문자 링크
+      operationId: writeProgress
+      summary: 진행 메모 저장 또는 완료
+      description: >-
+        **LINK-04 · 담당자 업무 화면 → 진행 저장 또는 업무 완료**
+
+
+        담당자 · BE B
+
+
+        수락 또는 진행 중에만 기록합니다. NOTE는 메모가 필수입니다. COMPLETE는 메모 없이도 가능합니다. 재시도 시에도 기한과 종료 여부를 먼저 확인합니다.
+
+
+        성공 시 응답에 담긴 전체 records로 목록을 교체합니다. 완료한 업무는 읽기 전용으로 전환합니다.
+      security:
+        - TaskLink: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: 41552081-ece7-4d5e-8df1-4b98bdbef341
+          description: 버튼을 누른 시점에 새 UUID를 생성한다. 네트워크 재시도는 같은 키를 사용한다. 동일 주체·경로·키의 다른 본문은
+            409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Progress"
+            examples:
+              primary:
+                summary: 진행 저장
+                value:
+                  type: NOTE
+                  note: 오늘 저녁 사료를 주었습니다.
+              alternative:
+                summary: 업무 완료
+                value:
+                  type: COMPLETE
+      responses:
+        "201":
+          description: 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Work"
+              examples:
+                primary:
+                  summary: 진행 저장
+                  value:
+                    requestId: rq_51
+                    title: 고양이 돌봄
+                    status: IN_PROGRESS
+                    expiresAt: 2027-02-01T00:00:00+09:00
+                    sharedInfo:
+                      - label: 사료 위치
+                        value: 주방 왼쪽 두 번째 서랍
+                      - label: 급식 시간
+                        value: 매일 저녁 7시
+                    records:
+                      - type: NOTE
+                        note: 오늘 저녁 사료를 주었습니다.
+                        createdAt: 2027-01-10T19:05:00+09:00
+                alternative:
+                  summary: 업무 완료
+                  value:
+                    requestId: rq_51
+                    title: 고양이 돌봄
+                    status: COMPLETED
+                    expiresAt: 2027-02-01T00:00:00+09:00
+                    sharedInfo:
+                      - label: 사료 위치
+                        value: 주방 왼쪽 두 번째 서랍
+                      - label: 급식 시간
+                        value: 매일 저녁 7시
+                    records:
+                      - type: NOTE
+                        note: 오늘 저녁 사료를 주었습니다.
+                        createdAt: 2027-01-10T19:05:00+09:00
+                      - type: COMPLETE
+                        createdAt: 2027-01-10T19:10:00+09:00
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_INVALID_LINK"
+        "403":
+          $ref: "#/components/responses/E403_REQUEST_FORBIDDEN"
+        "409":
+          $ref: "#/components/responses/E409_WORK_COMPLETED_IDEMPOTENCY_KEY_REUSED"
+        "410":
+          $ref: "#/components/responses/E410_ACCESS_ENDED"
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
+      x-priority: P0
+      x-backend: B
+      x-actor: 담당자
+      x-api-id: LINK-04
+      x-screen: 담당자 업무 화면
+      x-action: 진행 저장 또는 업무 완료
+      x-on-success: 응답에 담긴 전체 records로 목록을 교체합니다. 완료한 업무는 읽기 전용으로 전환합니다.
+  /me/notifications:
+    get:
+      tags:
+        - 알림
+      operationId: notifications
+      summary: 거절·만료 7일 전·연결 알림
+      description: |-
+        **NOTI-01 · 비상 인계 알림 → 알림 목록 보기**
+
+        회원 · BE B
+
+        수신자 본인 것만 최신순으로 반환한다. 거절과 만료 예정 알림은 소유자, 연결 요청은 초대받은 회원이 수신한다.
+
+        성공 시 연결 요청은 연결 목록, 거절은 인계 현황, 만료 예정은 공유 기간 관리로 연결합니다.
+      security:
+        - Member: []
+      responses:
+        "200":
+          description: 처리 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Notifications"
+              example:
+                items:
+                  - notificationId: nt_62
+                    type: EXPIRING_SOON
+                    message: 고양이 돌봄 공유 종료일까지 7일 남았습니다.
+                    createdAt: 2027-01-24T09:00:00+09:00
+                    read: false
+                    taskId: tk_31
+                  - notificationId: nt_61
+                    type: TASK_REJECTED
+                    message: 은영님이 집 관리 요청을 거절했습니다.
+                    createdAt: 2027-01-10T18:15:00+09:00
+                    read: false
+                    handoverId: ho_41
+                    taskId: tk_32
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P0
+      x-backend: B
+      x-actor: 회원
+      x-api-id: NOTI-01
+      x-screen: 비상 인계 알림
+      x-action: 알림 목록 보기
+      x-on-success: 연결 요청은 연결 목록, 거절은 인계 현황, 만료 예정은 공유 기간 관리로 연결합니다.
+  "/me/notifications/{notificationId}/read":
+    put:
+      tags:
+        - 알림
+      operationId: markRead
+      summary: 알림 읽음 표시
+      description: |-
+        **NOTI-02 · 비상 인계 알림 → 알림 읽음 처리**
+
+        회원 · BE B
+
+        이미 읽은 알림도 204를 반환한다.
+
+        성공 시 읽음으로 바꾸고 미확인 알림 수를 갱신합니다. 중복 요청으로 숫자를 두 번 줄이지 않습니다.
+      security:
+        - Member: []
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: nt_61
+            pattern: ^[A-Za-z0-9_-]+$
+          description: 알림 ID
+      responses:
+        "204":
+          description: 처리 성공, 응답 본문 없음
+          headers:
+            Cache-Control:
+              description: 개인 정보의 캐시 저장 금지
+              schema:
+                type: string
+                example: no-store
+        "400":
+          $ref: "#/components/responses/E400_INVALID_INPUT_PARAM"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+      x-priority: P1
+      x-backend: B
+      x-actor: 회원
+      x-api-id: NOTI-02
+      x-screen: 비상 인계 알림
+      x-action: 알림 읽음 처리
+      x-on-success: 읽음으로 바꾸고 미확인 알림 수를 갱신합니다. 중복 요청으로 숫자를 두 번 줄이지 않습니다.
+components:
+  securitySchemes:
+    Member:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 로그인한 회원 본인의 access token. 대리 권한은 연결 관계에서 확인한다.
+    TaskLink:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: 문자 링크의 임의 토큰. 업무 요청 1건으로 한정하며 일반 회원 API에는 쓸 수 없다.
+  schemas:
+    ApiError:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - traceId
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: INVALID_INPUT
+          description: 화면 분기에 사용하는 고정 오류 코드
+          enum:
+            - INVALID_INPUT
+            - TOO_MANY_REQUESTS
+            - INTERNAL_ERROR
+            - INVALID_VERIFICATION_CODE
+            - INVALID_PROOF
+            - PHONE_IN_USE
+            - INVALID_CREDENTIALS
+            - GENERAL_ACCOUNT_EXISTS
+            - AUTH_REQUIRED
+            - FORBIDDEN
+            - NOT_FOUND
+            - ENTRY_IN_USE
+            - ENTRY_REFERENCED
+            - SELF_INVITE
+            - DELEGATE_NOT_FOUND
+            - DELEGATION_EXISTS
+            - DELEGATION_DECIDED
+            - NO_ACTIVE_DELEGATE
+            - TASK_IN_USE
+            - TASK_NOT_ALLOWED
+            - SETTINGS_CHANGED
+            - HANDOVER_ACTIVE
+            - SHARE_DATE_PASSED
+            - IDEMPOTENCY_KEY_REUSED
+            - HANDOVER_ENDED
+            - INVALID_LINK
+            - REQUEST_FORBIDDEN
+            - ACCESS_ENDED
+            - REQUEST_DECIDED
+            - WORK_COMPLETED
+        message:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: 입력값을 확인해 주세요.
+          description: 화면에 표시할 안내 문구
+        traceId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: tr_01
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 문의 시 서버 로그를 찾기 위한 요청 식별자
+        fields:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - field
+              - reason
+            properties:
+              field:
+                type: string
+                minLength: 1
+                maxLength: 120
+                example: phone
+                description: 문제가 있는 필드명
+              reason:
+                type: string
+                minLength: 1
+                maxLength: 120
+                example: 휴대폰 번호 형식을 확인해 주세요.
+                description: 입력 오류의 원인
+          minItems: 0
+          description: 입력 오류가 발생한 항목
+    ChallengeInput:
+      type: object
+      additionalProperties: false
+      required:
+        - phone
+        - purpose
+      properties:
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 11
+          example: "01000000000"
+          pattern: ^010[0-9]{8}$
+          description: 휴대폰 번호 · 하이픈 없이 11자리
+        purpose:
+          type: string
+          enum:
+            - SIGNUP
+            - DELEGATE_AUTH
+          example: SIGNUP
+          description: SIGNUP은 일반 가입, DELEGATE_AUTH는 대리인 인증
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Challenge:
+      type: object
+      additionalProperties: false
+      required:
+        - challengeId
+        - expiresAt
+      properties:
+        challengeId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ch_01
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 인증번호를 요청할 때 받은 ID
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2027-01-10T18:03:00+09:00
+          description: 인증번호 만료 시각
+    VerifyInput:
+      type: object
+      additionalProperties: false
+      required:
+        - challengeId
+        - code
+      properties:
+        challengeId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ch_01
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 인증번호를 요청할 때 받은 ID
+        code:
+          type: string
+          minLength: 1
+          maxLength: 6
+          example: "000000"
+          pattern: ^[0-9]{6}$
+          description: 문자로 받은 인증번호 6자리
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Proof:
+      type: object
+      additionalProperties: false
+      required:
+        - proofToken
+        - expiresAt
+      properties:
+        proofToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+          example: example-signup-proof
+          description: 인증번호 확인에 성공하면 받는 일회용 증표
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2027-01-10T18:08:00+09:00
+          description: 인증 증표 만료 시각
+    Signup:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - proofToken
+        - password
+        - termsAccepted
+        - privacyAccepted
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 회원 이름
+        proofToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+          example: example-signup-proof
+          description: 인증번호 확인에 성공하면 받는 일회용 증표
+        password:
+          type: string
+          minLength: 10
+          maxLength: 128
+          example: example-only-password!
+          format: password
+          writeOnly: true
+          description: 비밀번호 · 최소 10자
+        termsAccepted:
+          type: boolean
+          enum:
+            - true
+          example: true
+          description: 필수 이용약관 동의
+        privacyAccepted:
+          type: boolean
+          enum:
+            - true
+          example: true
+          description: 개인정보 수집 및 이용 동의
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    DelegateAuth:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - proofToken
+        - termsAccepted
+        - privacyAccepted
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 수진
+          description: 회원 이름
+        proofToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+          example: example-delegate-proof
+          description: 인증번호 확인에 성공하면 받는 일회용 증표
+        termsAccepted:
+          type: boolean
+          enum:
+            - true
+          example: true
+          description: 필수 이용약관 동의
+        privacyAccepted:
+          type: boolean
+          enum:
+            - true
+          example: true
+          description: 개인정보 수집 및 이용 동의
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Login:
+      type: object
+      additionalProperties: false
+      required:
+        - phone
+        - password
+      properties:
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 11
+          example: "01000000000"
+          pattern: ^010[0-9]{8}$
+          description: 휴대폰 번호 · 하이픈 없이 11자리
+        password:
+          type: string
+          minLength: 10
+          maxLength: 128
+          example: example-only-password!
+          format: password
+          writeOnly: true
+          description: 비밀번호 · 최소 10자
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Profile:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - name
+        - phoneMasked
+        - accountType
+      properties:
+        userId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: u_01
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 회원 ID
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 회원 이름
+        phoneMasked:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: 010-****-0000
+          description: 가운데 자리를 가린 휴대폰 번호
+        accountType:
+          type: string
+          enum:
+            - GENERAL
+            - DELEGATE_ONLY
+          example: GENERAL
+          description: 계정 유형 · 일반 회원도 대리인으로 연결 가능
+    Session:
+      type: object
+      additionalProperties: false
+      required:
+        - accessToken
+        - expiresAt
+        - member
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          example: example-member-token
+          description: 회원용 JWT. 문자 링크용 토큰과 별도
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2027-01-10T19:00:00+09:00
+          description: 로그인 토큰 만료 시각
+        member:
+          $ref: "#/components/schemas/Profile"
+    DelegateSession:
+      $ref: "#/components/schemas/Session"
+    Home:
+      type: object
+      additionalProperties: false
+      required:
+        - lifeInfoReady
+        - delegateConnected
+        - emergencyReady
+        - activeHandoverIds
+        - unreadCount
+      properties:
+        lifeInfoReady:
+          type: boolean
+          example: true
+          description: 생활 정보 등록 여부
+        delegateConnected:
+          type: boolean
+          example: true
+          description: 승인된 대리인 유무
+        emergencyReady:
+          type: boolean
+          example: true
+          description: 생활 정보·대리인·실행할 업무가 모두 준비됐는지 여부
+        activeHandoverIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: ho_41
+            pattern: ^[A-Za-z0-9_-]+$
+          minItems: 0
+          description: 진행 중인 인계 ID 목록
+        unreadCount:
+          type: integer
+          minimum: 0
+          example: 0
+          description: 읽지 않은 알림 수
+    LifeInput:
+      type: object
+      additionalProperties: false
+      required:
+        - category
+        - label
+        - value
+      properties:
+        category:
+          type: string
+          enum:
+            - PET
+            - HOME
+            - BILL
+            - OTHER
+          example: PET
+          description: PET 반려동물 / HOME 주거 / BILL 계약·납부 / OTHER 기타
+        label:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 사료 위치
+          description: 공유할 항목명
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: 주방 왼쪽 두 번째 서랍
+          description: 항목에 입력한 내용
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    LifeEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - entryId
+        - category
+        - label
+        - value
+      properties:
+        entryId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: li_11
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 생활 정보 항목 ID
+        category:
+          type: string
+          enum:
+            - PET
+            - HOME
+            - BILL
+            - OTHER
+          example: PET
+          description: PET 반려동물 / HOME 주거 / BILL 계약·납부 / OTHER 기타
+        label:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 사료 위치
+          description: 공유할 항목명
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          example: 주방 왼쪽 두 번째 서랍
+          description: 항목에 입력한 내용
+    LifeList:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LifeEntry"
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+    Invite:
+      type: object
+      additionalProperties: false
+      required:
+        - phone
+      properties:
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 11
+          example: "01000000001"
+          pattern: ^010[0-9]{8}$
+          description: 연결을 요청할 상대방의 가입 번호
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Delegation:
+      type: object
+      additionalProperties: false
+      required:
+        - delegationId
+        - ownerName
+        - delegateName
+        - direction
+        - status
+      properties:
+        delegationId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: dl_21
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+        ownerName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 생활 정보 소유자 이름
+        delegateName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 수진
+          description: 대리인 이름
+        direction:
+          type: string
+          enum:
+            - RECEIVED
+            - SENT
+          example: RECEIVED
+          description: 현재 회원이 보냈으면 SENT, 받았으면 RECEIVED
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - PENDING
+            - REJECTED
+            - REVOKED
+          example: ACTIVE
+          description: 대리인 연결 상태
+    PendingInvite:
+      $ref: "#/components/schemas/Delegation"
+    Delegations:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delegation"
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+    Decision:
+      type: object
+      additionalProperties: false
+      required:
+        - decision
+      properties:
+        decision:
+          type: string
+          enum:
+            - ACCEPT
+            - REJECT
+          example: ACCEPT
+          description: 수락은 ACCEPT, 거절은 REJECT
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    TaskInput:
+      type: object
+      additionalProperties: false
+      required:
+        - category
+        - title
+        - assigneeName
+        - assigneePhone
+        - sharedEntryIds
+        - allowDelegate
+        - shareEndDate
+      properties:
+        category:
+          type: string
+          enum:
+            - PET
+            - HOME
+            - BILL
+            - OTHER
+          example: PET
+          description: PET 반려동물 / HOME 주거 / BILL 계약·납부 / OTHER 기타
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 고양이 돌봄
+          description: 업무 이름
+        assigneeName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 지훈
+          description: 담당자 이름
+        assigneePhone:
+          type: string
+          minLength: 1
+          maxLength: 11
+          example: "01000000002"
+          pattern: ^010[0-9]{8}$
+          description: 담당자 문자 수신 번호 · 하이픈 제외
+        sharedEntryIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: li_11
+            pattern: ^[A-Za-z0-9_-]+$
+          minItems: 1
+          uniqueItems: true
+          description: 공개할 생활 정보 ID 목록 · LIFE-01에서 선택
+        allowDelegate:
+          type: boolean
+          example: true
+          description: 현재 연결된 대리인에게 요청 권한 부여
+        shareEndDate:
+          type: string
+          format: date
+          example: 2027-01-31
+          nullable: true
+          description: 마지막 열람 가능일 · 한국 시간 기준 · 미설정 또는 인계 종료 후 null
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - taskId
+        - category
+        - title
+        - assigneeName
+        - assigneePhone
+        - sharedEntryIds
+        - allowDelegate
+        - shareEndDate
+      properties:
+        taskId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: tk_31
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 사전에 등록한 업무 ID
+        category:
+          type: string
+          enum:
+            - PET
+            - HOME
+            - BILL
+            - OTHER
+          example: PET
+          description: PET 반려동물 / HOME 주거 / BILL 계약·납부 / OTHER 기타
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 고양이 돌봄
+          description: 업무 이름
+        assigneeName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 지훈
+          description: 담당자 이름
+        assigneePhone:
+          type: string
+          minLength: 1
+          maxLength: 11
+          example: "01000000002"
+          pattern: ^010[0-9]{8}$
+          description: 담당자 문자 수신 번호 · 하이픈 제외
+        sharedEntryIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: li_11
+            pattern: ^[A-Za-z0-9_-]+$
+          minItems: 1
+          uniqueItems: true
+          description: 공개할 생활 정보 ID 목록 · LIFE-01에서 선택
+        allowDelegate:
+          type: boolean
+          example: true
+          description: 현재 연결된 대리인에게 요청 권한 부여
+        shareEndDate:
+          type: string
+          format: date
+          example: 2027-01-31
+          nullable: true
+          description: 마지막 열람 가능일 · 한국 시간 기준 · 미설정 또는 인계 종료 후 null
+    Tasks:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+    AllowedTasks:
+      type: object
+      additionalProperties: false
+      required:
+        - ownerName
+        - delegationId
+        - settingsVersion
+        - items
+      properties:
+        ownerName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 생활 정보 소유자 이름
+        delegationId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: dl_21
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 본인과 대리인의 연결 ID
+        settingsVersion:
+          type: integer
+          minimum: 1
+          example: 3
+          description: 허용 업무를 조회할 때 받은 설정 버전
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - taskId
+              - title
+              - assigneeName
+              - shareEndDate
+            properties:
+              taskId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: tk_31
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 사전에 등록한 업무 ID
+              title:
+                type: string
+                minLength: 1
+                maxLength: 50
+                example: 고양이 돌봄
+                description: 업무 이름
+              assigneeName:
+                type: string
+                minLength: 1
+                maxLength: 30
+                example: 지훈
+                description: 담당자 이름
+              shareEndDate:
+                type: string
+                format: date
+                example: 2027-01-31
+                description: 마지막 열람 가능일 · 한국 시간 기준
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+    StartInput:
+      type: object
+      additionalProperties: false
+      required:
+        - settingsVersion
+        - taskIds
+      properties:
+        settingsVersion:
+          type: integer
+          minimum: 1
+          example: 3
+          description: 허용 업무를 조회할 때 받은 설정 버전
+        taskIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: tk_31
+            pattern: ^[A-Za-z0-9_-]+$
+          minItems: 1
+          uniqueItems: true
+          description: HAND-01에서 선택한 업무 ID 목록
+      description: 요청 본문 · 명세에 없는 필드는 허용하지 않습니다.
+    Started:
+      type: object
+      additionalProperties: false
+      required:
+        - handoverId
+        - status
+        - requests
+      properties:
+        handoverId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ho_41
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+        status:
+          type: string
+          enum:
+            - ACTIVE
+          example: ACTIVE
+          description: 인계 전체의 상태
+        requests:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - requestId
+              - title
+              - assigneeName
+              - status
+              - deliveryStatus
+              - expiresAt
+            properties:
+              requestId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: rq_51
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 이번 인계에 생성된 개별 업무 요청 ID
+              title:
+                type: string
+                minLength: 1
+                maxLength: 50
+                example: 고양이 돌봄
+                description: 업무 이름
+              assigneeName:
+                type: string
+                minLength: 1
+                maxLength: 30
+                example: 지훈
+                description: 담당자 이름
+              status:
+                type: string
+                enum:
+                  - PENDING
+                example: PENDING
+                description: 해당 담당자의 업무 처리 상태
+              deliveryStatus:
+                type: string
+                enum:
+                  - QUEUED
+                example: QUEUED
+                description: 문자 발송 상태 · 업무 응답과 별개
+              expiresAt:
+                type: string
+                format: date-time
+                example: 2027-02-01T00:00:00+09:00
+                description: 이 시각부터 사용할 수 없음
+          minItems: 1
+          description: 담당자별 업무 요청 목록
+    Progress:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - NOTE
+            - COMPLETE
+          example: NOTE
+          description: NOTE는 진행 메모, COMPLETE는 업무 완료
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          example: 오늘 저녁 사료를 주었습니다.
+          description: NOTE는 필수, COMPLETE는 생략 가능
+      description: NOTE에는 note 필수. COMPLETE에는 메모를 생략할 수 있다.
+      oneOf:
+        - type: object
+          required:
+            - type
+            - note
+          properties:
+            type:
+              type: string
+              enum:
+                - NOTE
+        - type: object
+          required:
+            - type
+          properties:
+            type:
+              type: string
+              enum:
+                - COMPLETE
+    Handover:
+      type: object
+      additionalProperties: false
+      required:
+        - handoverId
+        - ownerName
+        - status
+        - startedAt
+        - requests
+      properties:
+        handoverId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ho_41
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+        ownerName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 생활 정보 소유자 이름
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - ENDED
+          example: ACTIVE
+          description: 인계 전체의 상태
+        startedAt:
+          type: string
+          format: date-time
+          example: 2027-01-10T18:00:00+09:00
+          description: 인계 시작 시각
+        requests:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - requestId
+              - title
+              - assigneeName
+              - status
+              - deliveryStatus
+              - expiresAt
+              - records
+            properties:
+              requestId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: rq_51
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 이번 인계에 생성된 개별 업무 요청 ID
+              title:
+                type: string
+                minLength: 1
+                maxLength: 50
+                example: 고양이 돌봄
+                description: 업무 이름
+              assigneeName:
+                type: string
+                minLength: 1
+                maxLength: 30
+                example: 지훈
+                description: 담당자 이름
+              status:
+                type: string
+                enum:
+                  - ACCEPTED
+                  - PENDING
+                  - REJECTED
+                  - IN_PROGRESS
+                  - COMPLETED
+                  - EXPIRED
+                  - REVOKED
+                example: ACCEPTED
+                description: 해당 담당자의 업무 처리 상태
+              deliveryStatus:
+                type: string
+                enum:
+                  - SENT
+                  - QUEUED
+                  - FAILED
+                example: SENT
+                description: 문자 발송 상태 · 업무 응답과 별개
+              expiresAt:
+                type: string
+                format: date-time
+                example: 2027-02-01T00:00:00+09:00
+                description: 이 시각부터 사용할 수 없음
+              records:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - type
+                    - createdAt
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                        - NOTE
+                        - COMPLETE
+                      example: NOTE
+                      description: NOTE는 진행 메모, COMPLETE는 업무 완료
+                    note:
+                      type: string
+                      minLength: 1
+                      maxLength: 500
+                      example: 오늘 저녁 사료를 주었습니다.
+                      description: 진행 또는 완료 메모. 완료 시 생략 가능
+                    createdAt:
+                      type: string
+                      format: date-time
+                      example: 2027-01-10T19:05:00+09:00
+                      description: 기록한 시각
+                minItems: 0
+                description: 담당자의 진행 및 완료 기록
+          minItems: 1
+          description: 담당자별 업무 요청 목록
+    Ended:
+      type: object
+      additionalProperties: false
+      required:
+        - handoverId
+        - status
+        - endedAt
+        - clearedTaskIds
+      properties:
+        handoverId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ho_41
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+        status:
+          type: string
+          enum:
+            - ENDED
+          example: ENDED
+          description: 인계 전체의 상태
+        endedAt:
+          type: string
+          format: date-time
+          example: 2027-01-11T10:00:00+09:00
+          description: 인계 종료 시각
+        clearedTaskIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            example: tk_31
+            pattern: ^[A-Za-z0-9_-]+$
+          minItems: 0
+          description: 공유 종료일을 초기화한 업무 ID 목록
+    Summary:
+      type: object
+      additionalProperties: false
+      required:
+        - handoverId
+        - ownerName
+        - status
+        - startedAt
+        - myRole
+      properties:
+        handoverId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: ho_41
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계의 ID
+        ownerName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 생활 정보 소유자 이름
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - ENDED
+          example: ACTIVE
+          description: 인계 전체의 상태
+        startedAt:
+          type: string
+          format: date-time
+          example: 2027-01-10T18:00:00+09:00
+          description: 인계 시작 시각
+        myRole:
+          type: string
+          enum:
+            - DELEGATE
+            - OWNER
+          example: DELEGATE
+          description: 해당 인계에서 본인 또는 대리인
+    HandoverList:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Summary"
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+    Preview:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - ownerName
+        - title
+        - status
+        - expiresAt
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: rq_51
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계에 생성된 개별 업무 요청 ID
+        ownerName:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 민지
+          description: 생활 정보 소유자 이름
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 고양이 돌봄
+          description: 업무 이름
+        status:
+          type: string
+          enum:
+            - PENDING
+            - ACCEPTED
+            - IN_PROGRESS
+            - COMPLETED
+            - REJECTED
+          example: PENDING
+          description: 이 업무 요청의 상태
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2027-02-01T00:00:00+09:00
+          description: 이 시각부터 사용할 수 없음
+    Answer:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - status
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: rq_51
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계에 생성된 개별 업무 요청 ID
+        status:
+          type: string
+          enum:
+            - ACCEPTED
+            - REJECTED
+          example: ACCEPTED
+          description: 이 업무 요청의 상태
+    Work:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - title
+        - status
+        - expiresAt
+        - sharedInfo
+        - records
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: rq_51
+          pattern: ^[A-Za-z0-9_-]+$
+          description: 이번 인계에 생성된 개별 업무 요청 ID
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: 고양이 돌봄
+          description: 업무 이름
+        status:
+          type: string
+          enum:
+            - IN_PROGRESS
+            - ACCEPTED
+            - COMPLETED
+          example: IN_PROGRESS
+          description: 이 업무 요청의 상태
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2027-02-01T00:00:00+09:00
+          description: 이 시각부터 사용할 수 없음
+        sharedInfo:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - label
+              - value
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 50
+                example: 사료 위치
+                description: 공유할 항목명
+              value:
+                type: string
+                minLength: 1
+                maxLength: 1000
+                example: 주방 왼쪽 두 번째 서랍
+                description: 항목에 입력한 내용
+          minItems: 0
+          description: 본인이 이 업무에 공개한 항목
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - type
+              - createdAt
+            properties:
+              type:
+                type: string
+                enum:
+                  - NOTE
+                  - COMPLETE
+                example: NOTE
+                description: NOTE는 진행 메모, COMPLETE는 업무 완료
+              note:
+                type: string
+                minLength: 1
+                maxLength: 500
+                example: 오늘 저녁 사료를 주었습니다.
+                description: 진행 또는 완료 메모. 완료 시 생략 가능
+              createdAt:
+                type: string
+                format: date-time
+                example: 2027-01-10T19:05:00+09:00
+                description: 기록한 시각
+          minItems: 0
+          description: 담당자의 진행 및 완료 기록
+    Notifications:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - notificationId
+              - type
+              - message
+              - createdAt
+              - read
+            properties:
+              notificationId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: nt_61
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 알림 ID
+              type:
+                type: string
+                enum:
+                  - TASK_REJECTED
+                  - EXPIRING_SOON
+                  - DELEGATION_INVITED
+                  - DELIVERY_FAILED
+                example: TASK_REJECTED
+                description: 거절 / 만료 예정 / 연결 요청 / 발송 실패
+              message:
+                type: string
+                minLength: 1
+                maxLength: 200
+                example: 집 관리 요청을 거절했습니다.
+                description: 화면에 표시할 안내 문구
+              createdAt:
+                type: string
+                format: date-time
+                example: 2027-01-10T18:00:00+09:00
+                description: 기록한 시각
+              read:
+                type: boolean
+                example: false
+                description: 읽음 여부
+              handoverId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: ho_41
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 이번 인계의 ID
+              delegationId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: dl_21
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 본인과 대리인의 연결 ID
+              taskId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                example: tk_31
+                pattern: ^[A-Za-z0-9_-]+$
+                description: 사전에 등록한 업무 ID
+          minItems: 0
+          description: 결과 목록. 데이터가 없으면 빈 배열
+  responses:
+    E400_INVALID_INPUT:
+      description: INVALID_INPUT · 입력값을 확인해 주세요. fields가 있으면 해당 입력란에 사유를 표시합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_INPUT:
+              summary: 입력값을 확인해 주세요.
+              value:
+                code: INVALID_INPUT
+                message: 입력값을 확인해 주세요.
+                traceId: tr_01
+    E429_TOO_MANY_REQUESTS:
+      description: TOO_MANY_REQUESTS · 잠시 후 다시 시도해 주세요. 연속 호출을 중지하고 잠시 후 재시도합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            TOO_MANY_REQUESTS:
+              summary: 잠시 후 다시 시도해 주세요.
+              value:
+                code: TOO_MANY_REQUESTS
+                message: 잠시 후 다시 시도해 주세요.
+                traceId: tr_01
+    E500_INTERNAL_ERROR:
+      description: INTERNAL_ERROR · 요청을 처리하지 못했습니다. traceId로 문의할 수 있게 안내합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INTERNAL_ERROR:
+              summary: 요청을 처리하지 못했습니다.
+              value:
+                code: INTERNAL_ERROR
+                message: 요청을 처리하지 못했습니다.
+                traceId: tr_01
+    E400_INVALID_INPUT_INVALID_VERIFICATION_CODE:
+      description: |-
+        INVALID_INPUT · 입력값을 확인해 주세요. fields가 있으면 해당 입력란에 사유를 표시합니다.
+
+        INVALID_VERIFICATION_CODE · 인증번호가 틀렸거나 만료되었습니다. 번호를 확인하거나 새 인증번호를 요청합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_INPUT:
+              summary: 입력값을 확인해 주세요.
+              value:
+                code: INVALID_INPUT
+                message: 입력값을 확인해 주세요.
+                traceId: tr_01
+            INVALID_VERIFICATION_CODE:
+              summary: 인증번호가 틀렸거나 만료되었습니다.
+              value:
+                code: INVALID_VERIFICATION_CODE
+                message: 인증번호가 틀렸거나 만료되었습니다.
+                traceId: tr_01
+    E400_INVALID_INPUT_INVALID_PROOF:
+      description: |-
+        INVALID_INPUT · 입력값을 확인해 주세요. fields가 있으면 해당 입력란에 사유를 표시합니다.
+
+        INVALID_PROOF · 인증 증표가 만료되었거나 목적이 맞지 않습니다. 휴대폰 인증부터 다시 진행합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_INPUT:
+              summary: 입력값을 확인해 주세요.
+              value:
+                code: INVALID_INPUT
+                message: 입력값을 확인해 주세요.
+                traceId: tr_01
+            INVALID_PROOF:
+              summary: 인증 증표가 만료되었거나 목적이 맞지 않습니다.
+              value:
+                code: INVALID_PROOF
+                message: 인증 증표가 만료되었거나 목적이 맞지 않습니다.
+                traceId: tr_01
+    E409_PHONE_IN_USE:
+      description: PHONE_IN_USE · 이미 가입한 번호입니다. 일반 로그인으로 이동합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            PHONE_IN_USE:
+              summary: 이미 가입한 번호입니다.
+              value:
+                code: PHONE_IN_USE
+                message: 이미 가입한 번호입니다.
+                traceId: tr_01
+    E401_INVALID_CREDENTIALS:
+      description: INVALID_CREDENTIALS · 휴대폰 번호 또는 비밀번호를 확인해 주세요. 입력값을 확인하고 로그인 화면을 유지합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_CREDENTIALS:
+              summary: 휴대폰 번호 또는 비밀번호를 확인해 주세요.
+              value:
+                code: INVALID_CREDENTIALS
+                message: 휴대폰 번호 또는 비밀번호를 확인해 주세요.
+                traceId: tr_01
+    E409_GENERAL_ACCOUNT_EXISTS:
+      description: GENERAL_ACCOUNT_EXISTS · 일반 회원으로 가입된 번호입니다. 일반 로그인으로 이동합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            GENERAL_ACCOUNT_EXISTS:
+              summary: 일반 회원으로 가입된 번호입니다.
+              value:
+                code: GENERAL_ACCOUNT_EXISTS
+                message: 일반 회원으로 가입된 번호입니다.
+                traceId: tr_01
+    E401_AUTH_REQUIRED:
+      description: AUTH_REQUIRED · 로그인 정보가 유효하지 않습니다. 다시 로그인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            AUTH_REQUIRED:
+              summary: 로그인 정보가 유효하지 않습니다.
+              value:
+                code: AUTH_REQUIRED
+                message: 로그인 정보가 유효하지 않습니다.
+                traceId: tr_01
+    E403_FORBIDDEN:
+      description: FORBIDDEN · 허용되지 않은 작업입니다. 조작을 멈추고 접근 가능한 목록으로 돌아갑니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            FORBIDDEN:
+              summary: 허용되지 않은 작업입니다.
+              value:
+                code: FORBIDDEN
+                message: 허용되지 않은 작업입니다.
+                traceId: tr_01
+    E404_NOT_FOUND:
+      description: NOT_FOUND · 대상을 찾을 수 없습니다. 목록을 갱신합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            NOT_FOUND:
+              summary: 대상을 찾을 수 없습니다.
+              value:
+                code: NOT_FOUND
+                message: 대상을 찾을 수 없습니다.
+                traceId: tr_01
+    E409_ENTRY_IN_USE:
+      description: ENTRY_IN_USE · 현재 공유 중인 항목입니다. 인계 종료 후 수정하도록 안내합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            ENTRY_IN_USE:
+              summary: 현재 공유 중인 항목입니다.
+              value:
+                code: ENTRY_IN_USE
+                message: 현재 공유 중인 항목입니다.
+                traceId: tr_01
+    E400_INVALID_INPUT_PARAM:
+      description: INVALID_INPUT · 요청의 경로 또는 헤더를 확인해 주세요. 화면을 갱신하고 식별자가 올바른지 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_INPUT:
+              summary: 요청의 경로 또는 헤더를 확인해 주세요.
+              value:
+                code: INVALID_INPUT
+                message: 요청의 경로 또는 헤더를 확인해 주세요.
+                traceId: tr_01
+    E409_ENTRY_REFERENCED:
+      description: ENTRY_REFERENCED · 업무에 연결된 항목입니다. 업무 설정에서 연결을 먼저 해제합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            ENTRY_REFERENCED:
+              summary: 업무에 연결된 항목입니다.
+              value:
+                code: ENTRY_REFERENCED
+                message: 업무에 연결된 항목입니다.
+                traceId: tr_01
+    E400_INVALID_INPUT_SELF_INVITE:
+      description: |-
+        INVALID_INPUT · 입력값을 확인해 주세요. fields가 있으면 해당 입력란에 사유를 표시합니다.
+
+        SELF_INVITE · 본인을 대리인으로 지정할 수 없습니다. 상대방의 번호를 입력합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_INPUT:
+              summary: 입력값을 확인해 주세요.
+              value:
+                code: INVALID_INPUT
+                message: 입력값을 확인해 주세요.
+                traceId: tr_01
+            SELF_INVITE:
+              summary: 본인을 대리인으로 지정할 수 없습니다.
+              value:
+                code: SELF_INVITE
+                message: 본인을 대리인으로 지정할 수 없습니다.
+                traceId: tr_01
+    E404_DELEGATE_NOT_FOUND:
+      description: DELEGATE_NOT_FOUND · 연결할 계정을 찾을 수 없습니다. 전화번호와 상대방의 가입 여부를 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            DELEGATE_NOT_FOUND:
+              summary: 연결할 계정을 찾을 수 없습니다.
+              value:
+                code: DELEGATE_NOT_FOUND
+                message: 연결할 계정을 찾을 수 없습니다.
+                traceId: tr_01
+    E409_DELEGATION_EXISTS:
+      description: DELEGATION_EXISTS · 이미 대기 중이거나 연결된 대리인이 있습니다. 대리인 목록을 갱신합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            DELEGATION_EXISTS:
+              summary: 이미 대기 중이거나 연결된 대리인이 있습니다.
+              value:
+                code: DELEGATION_EXISTS
+                message: 이미 대기 중이거나 연결된 대리인이 있습니다.
+                traceId: tr_01
+    E409_DELEGATION_DECIDED:
+      description: DELEGATION_DECIDED · 이미 처리한 연결 요청입니다. 연결 목록에서 결과를 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            DELEGATION_DECIDED:
+              summary: 이미 처리한 연결 요청입니다.
+              value:
+                code: DELEGATION_DECIDED
+                message: 이미 처리한 연결 요청입니다.
+                traceId: tr_01
+    E409_NO_ACTIVE_DELEGATE:
+      description: NO_ACTIVE_DELEGATE · 승인된 대리인이 없습니다. 연결을 먼저 완료하거나 대리 허용을 끕니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            NO_ACTIVE_DELEGATE:
+              summary: 승인된 대리인이 없습니다.
+              value:
+                code: NO_ACTIVE_DELEGATE
+                message: 승인된 대리인이 없습니다.
+                traceId: tr_01
+    E409_TASK_IN_USE_NO_ACTIVE_DELEGATE:
+      description: |-
+        TASK_IN_USE · 인계가 진행 중인 업무입니다. 인계 종료 후 수정합니다.
+
+        NO_ACTIVE_DELEGATE · 승인된 대리인이 없습니다. 대리인 연결 상태를 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            TASK_IN_USE:
+              summary: 인계가 진행 중인 업무입니다.
+              value:
+                code: TASK_IN_USE
+                message: 인계가 진행 중인 업무입니다.
+                traceId: tr_01
+            NO_ACTIVE_DELEGATE:
+              summary: 승인된 대리인이 없습니다.
+              value:
+                code: NO_ACTIVE_DELEGATE
+                message: 승인된 대리인이 없습니다.
+                traceId: tr_01
+    E409_TASK_IN_USE:
+      description: TASK_IN_USE · 인계가 진행 중인 업무입니다. 인계 종료 후 삭제합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            TASK_IN_USE:
+              summary: 인계가 진행 중인 업무입니다.
+              value:
+                code: TASK_IN_USE
+                message: 인계가 진행 중인 업무입니다.
+                traceId: tr_01
+    E403_TASK_NOT_ALLOWED:
+      description: TASK_NOT_ALLOWED · 대리 권한이 없거나 허용되지 않은 업무가 있습니다. 전체 요청이 취소됩니다. 연결 및
+        허용 목록을 다시 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            TASK_NOT_ALLOWED:
+              summary: 대리 권한이 없거나 허용되지 않은 업무가 있습니다.
+              value:
+                code: TASK_NOT_ALLOWED
+                message: 대리 권한이 없거나 허용되지 않은 업무가 있습니다.
+                traceId: tr_01
+    E409_SETTINGS_CHANGED_HANDOVER_ACTIVE_SHARE_DATE_PASSED_IDEMPOTENCY_KEY_REUSED:
+      description: >-
+        SETTINGS_CHANGED · 업무 설정이 변경되었습니다. HAND-01을 다시 조회하고 업무를 다시 선택합니다.
+
+
+        HANDOVER_ACTIVE · 진행 중인 인계가 있습니다. HAND-03에서 기존 인계를 엽니다.
+
+
+        SHARE_DATE_PASSED · 공유 기한이 지났습니다. 업무를 다시 조회하고 기한 재설정을 안내합니다.
+
+
+        IDEMPOTENCY_KEY_REUSED · 같은 요청 키가 다른 내용에 사용됐습니다. 기존 결과를 먼저 확인합니다. 새 작업에만 새 키를 씁니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            SETTINGS_CHANGED:
+              summary: 업무 설정이 변경되었습니다.
+              value:
+                code: SETTINGS_CHANGED
+                message: 업무 설정이 변경되었습니다.
+                traceId: tr_01
+            HANDOVER_ACTIVE:
+              summary: 진행 중인 인계가 있습니다.
+              value:
+                code: HANDOVER_ACTIVE
+                message: 진행 중인 인계가 있습니다.
+                traceId: tr_01
+            SHARE_DATE_PASSED:
+              summary: 공유 기한이 지났습니다.
+              value:
+                code: SHARE_DATE_PASSED
+                message: 공유 기한이 지났습니다.
+                traceId: tr_01
+            IDEMPOTENCY_KEY_REUSED:
+              summary: 같은 요청 키가 다른 내용에 사용됐습니다.
+              value:
+                code: IDEMPOTENCY_KEY_REUSED
+                message: 같은 요청 키가 다른 내용에 사용됐습니다.
+                traceId: tr_01
+    E500_INTERNAL_ERROR_RETRY:
+      description: INTERNAL_ERROR · 요청을 처리하지 못했습니다. 처리 상태를 조회한 뒤 동일 본문과 동일 요청 키로 재시도합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INTERNAL_ERROR:
+              summary: 요청을 처리하지 못했습니다.
+              value:
+                code: INTERNAL_ERROR
+                message: 요청을 처리하지 못했습니다.
+                traceId: tr_01
+    E409_HANDOVER_ENDED_IDEMPOTENCY_KEY_REUSED:
+      description: >-
+        HANDOVER_ENDED · 이미 종료된 인계입니다. 인계 목록으로 돌아갑니다.
+
+
+        IDEMPOTENCY_KEY_REUSED · 같은 요청 키가 다른 내용에 사용됐습니다. 기존 결과를 먼저 확인합니다. 새 작업에만 새 키를 씁니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            HANDOVER_ENDED:
+              summary: 이미 종료된 인계입니다.
+              value:
+                code: HANDOVER_ENDED
+                message: 이미 종료된 인계입니다.
+                traceId: tr_01
+            IDEMPOTENCY_KEY_REUSED:
+              summary: 같은 요청 키가 다른 내용에 사용됐습니다.
+              value:
+                code: IDEMPOTENCY_KEY_REUSED
+                message: 같은 요청 키가 다른 내용에 사용됐습니다.
+                traceId: tr_01
+    E401_INVALID_LINK:
+      description: INVALID_LINK · 유효하지 않은 문자 링크입니다. 회원 로그인으로 이동하지 않고 원본 문자 링크를 다시 열도록 안내합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            INVALID_LINK:
+              summary: 유효하지 않은 문자 링크입니다.
+              value:
+                code: INVALID_LINK
+                message: 유효하지 않은 문자 링크입니다.
+                traceId: tr_01
+    E403_REQUEST_FORBIDDEN:
+      description: REQUEST_FORBIDDEN · 현재 상태에서는 이 업무에 접근할 수 없습니다. 요청 요약 화면에서 현재 상태를 확인합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            REQUEST_FORBIDDEN:
+              summary: 현재 상태에서는 이 업무에 접근할 수 없습니다.
+              value:
+                code: REQUEST_FORBIDDEN
+                message: 현재 상태에서는 이 업무에 접근할 수 없습니다.
+                traceId: tr_01
+    E410_ACCESS_ENDED:
+      description: ACCESS_ENDED · 공유 기한이 지났거나 인계가 종료되었습니다. 화면과 캐시에서 공유 정보를 지우고 열람 종료를 표시합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            ACCESS_ENDED:
+              summary: 공유 기한이 지났거나 인계가 종료되었습니다.
+              value:
+                code: ACCESS_ENDED
+                message: 공유 기한이 지났거나 인계가 종료되었습니다.
+                traceId: tr_01
+    E409_REQUEST_DECIDED:
+      description: REQUEST_DECIDED · 이미 응답한 업무입니다. LINK-01을 다시 조회해 기존 결과를 표시합니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            REQUEST_DECIDED:
+              summary: 이미 응답한 업무입니다.
+              value:
+                code: REQUEST_DECIDED
+                message: 이미 응답한 업무입니다.
+                traceId: tr_01
+    E409_WORK_COMPLETED_IDEMPOTENCY_KEY_REUSED:
+      description: >-
+        WORK_COMPLETED · 이미 완료한 업무입니다. 다시 조회하고 작성 버튼을 숨깁니다.
+
+
+        IDEMPOTENCY_KEY_REUSED · 같은 요청 키가 다른 내용에 사용됐습니다. 기존 결과를 먼저 확인합니다. 새 작업에만 새 키를 씁니다.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            WORK_COMPLETED:
+              summary: 이미 완료한 업무입니다.
+              value:
+                code: WORK_COMPLETED
+                message: 이미 완료한 업무입니다.
+                traceId: tr_01
+            IDEMPOTENCY_KEY_REUSED:
+              summary: 같은 요청 키가 다른 내용에 사용됐습니다.
+              value:
+                code: IDEMPOTENCY_KEY_REUSED
+                message: 같은 요청 키가 다른 내용에 사용됐습니다.
+                traceId: tr_01
