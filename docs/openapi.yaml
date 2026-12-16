@@ -1,0 +1,6 @@
+openapi: 3.0.3
+info:
+  title: Life Kit | 비상 대리 인계
+  version: 0.1.0
+paths:
+  /auth/challenges:
