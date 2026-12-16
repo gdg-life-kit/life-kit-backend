@@ -11,26 +11,25 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http)
+            throws Exception {
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
-                        "/api/v1/auth/verifications"
-                ))
-                .sessionManagement(session -> session
-                        .sessionCreationPolicy(
-                                SessionCreationPolicy.STATELESS
-                        ))
+                        "/api/v1/auth/verifications",
+                        "/api/v1/auth/signup"))
+                .sessionManagement(session -> session.sessionCreationPolicy(
+                        SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/challenges",
-                                "/api/v1/auth/verifications"
-                        ).permitAll()
-                        .anyRequest().denyAll()
-                )
+                                "/api/v1/auth/verifications",
+                                "/api/v1/auth/signup")
+                        .permitAll()
+                        .anyRequest()
+                        .denyAll())
                 .build();
     }
 }

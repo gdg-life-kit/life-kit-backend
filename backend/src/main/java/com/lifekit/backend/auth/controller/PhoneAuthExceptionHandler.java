@@ -1,31 +1,28 @@
 package com.lifekit.backend.auth.controller;
 
 import com.lifekit.backend.auth.service.AuthException;
-
+import java.util.Map;
+import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
-import java.util.UUID;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice(
-        assignableTypes = PhoneVerificationController.class
-)
+        assignableTypes = {
+                PhoneVerificationController.class,
+                SignupController.class
+        })
 public class PhoneAuthExceptionHandler {
 
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<Map<String, Object>> handleAuth(
             AuthException e) {
 
-        return error(
-                e.getStatus(),
-                e.getCode(),
-                e.getMessage()
-        );
+        return error(e.getStatus(), e.getCode(), e.getMessage());
     }
 
     @ExceptionHandler({
@@ -38,8 +35,7 @@ public class PhoneAuthExceptionHandler {
         return error(
                 400,
                 "INVALID_INPUT",
-                "입력값을 확인해 주세요."
-        );
+                "입력값을 확인해 주세요.");
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -47,10 +43,9 @@ public class PhoneAuthExceptionHandler {
             DataIntegrityViolationException e) {
 
         return error(
-                429,
-                "TOO_MANY_REQUESTS",
-                "잠시 후 다시 시도해 주세요."
-        );
+                409,
+                "STATE_CONFLICT",
+                "데이터 상태가 변경되었습니다. 다시 확인해 주세요.");
     }
 
     private ResponseEntity<Map<String, Object>> error(
@@ -61,7 +56,6 @@ public class PhoneAuthExceptionHandler {
                 .body(Map.of(
                         "code", code,
                         "message", message,
-                        "traceId", "tr_" + UUID.randomUUID()
-                ));
+                        "traceId", "tr_" + UUID.randomUUID()));
     }
 }
