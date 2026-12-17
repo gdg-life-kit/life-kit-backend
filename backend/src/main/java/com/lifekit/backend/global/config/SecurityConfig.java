@@ -28,7 +28,10 @@ public class SecurityConfig {
                         "/api/v1/auth/delegate-sessions",
                         "/api/v1/auth/session",
                         "/api/v1/me/life-entries",
-                        "/api/v1/me/life-entries/*"))
+                        "/api/v1/me/life-entries/*",
+                        "/api/v1/delegations",
+                        "/api/v1/delegations/*",
+                        "/api/v1/delegations/*/decision"))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -57,6 +60,18 @@ public class SecurityConfig {
                         .authenticated()
                         .requestMatchers(
                                 HttpMethod.DELETE, "/api/v1/me/life-entries/*")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/delegations")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/delegations")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/delegations/*/decision")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.DELETE, "/api/v1/delegations/*")
                         .authenticated()
                         .anyRequest()
                         .denyAll())
