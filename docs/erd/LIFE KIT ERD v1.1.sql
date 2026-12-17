@@ -2,61 +2,89 @@
 -- 빈 스키마 기준의 설계 문서. 기존 DB에 적용하는 Flyway 변경 스크립트가 아님.
 -- A 영역의 공개 ID와 설정 버전은 공동 검토 대상. 상세 기준은 ERD-v1.1.md 참조.
 
--- 회원과 인증
+-- PR #19 (742f711)의 Flyway V1~V5 기준. 이후 테이블은 공동 검토안.
 
+-- V1
 CREATE TABLE `users` (
     id BIGINT NOT NULL AUTO_INCREMENT,
-    public_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    public_id VARCHAR(64) NOT NULL,
     name VARCHAR(50) NOT NULL,
     phone_number VARCHAR(20) NOT NULL,
-    password_hash VARCHAR(255) NULL,
-    account_type VARCHAR(20) NOT NULL DEFAULT 'GENERAL',
+    password_hash VARCHAR(255),
+    account_type VARCHAR(20) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
-    phone_verified_at DATETIME NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    phone_verified_at DATETIME(6),
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_users_public_id (public_id),
-    UNIQUE KEY uk_users_phone (phone_number)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    UNIQUE KEY uk_users_phone_number (phone_number)
+);
 
+-- V2
 CREATE TABLE `phone_verifications` (
     id BIGINT NOT NULL AUTO_INCREMENT,
+    challenge_id VARCHAR(64) NOT NULL,
     phone_number VARCHAR(20) NOT NULL,
-    code_hash VARCHAR(255) NOT NULL,
-    purpose VARCHAR(30) NOT NULL,
+    purpose VARCHAR(20) NOT NULL,
+    code_hash VARCHAR(255),
     attempt_count INT NOT NULL DEFAULT 0,
-    expires_at DATETIME NOT NULL,
-    verified_at DATETIME NULL,
-    consumed_at DATETIME NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    send_count INT NOT NULL DEFAULT 1,
+    send_window_started_at DATETIME(6) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    verified_at DATETIME(6),
+    proof_token_hash VARCHAR(255),
+    proof_expires_at DATETIME(6),
+    consumed_at DATETIME(6),
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_challenge_id (challenge_id),
+    UNIQUE KEY uk_phone_purpose (phone_number, purpose),
+    UNIQUE KEY uk_proof_token_hash (proof_token_hash)
+);
 
+-- V3
 CREATE TABLE `user_consents` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     user_id BIGINT NOT NULL,
     consent_type VARCHAR(30) NOT NULL,
-    version VARCHAR(20) NOT NULL,
+    policy_version VARCHAR(30) NOT NULL,
     agreed BOOLEAN NOT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    agreed_at DATETIME(6) NOT NULL,
     PRIMARY KEY (id),
-    FOREIGN KEY (user_id) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    UNIQUE KEY uk_user_consent (user_id, consent_type, policy_version),
+    CONSTRAINT fk_user_consents_user
+        FOREIGN KEY (user_id) REFERENCES users(id)
+);
 
-CREATE TABLE `refresh_tokens` (
+-- V4
+CREATE TABLE `revoked_member_sessions` (
+    token_id VARCHAR(64) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    revoked_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (token_id),
+    INDEX idx_revoked_sessions_expires_at (expires_at)
+);
+
+-- V5
+CREATE TABLE `life_entries` (
     id BIGINT NOT NULL AUTO_INCREMENT,
-    user_id BIGINT NOT NULL,
-    token_hash VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME NOT NULL,
-    revoked_at DATETIME NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    public_id VARCHAR(64) NOT NULL,
+    owner_id BIGINT NOT NULL,
+    category VARCHAR(20) NOT NULL,
+    label_ciphertext VARCHAR(512) NOT NULL,
+    value_ciphertext TEXT NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_refresh_tokens_token_hash (token_hash),
-    FOREIGN KEY (user_id) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    UNIQUE KEY uk_life_entries_public_id (public_id),
+    INDEX idx_life_entries_owner_id (owner_id),
+    CONSTRAINT fk_life_entries_owner
+        FOREIGN KEY (owner_id) REFERENCES users(id)
+);
 
--- 생활 정보와 업무 설정
+-- 연락처와 업무 설정
 
 CREATE TABLE `contacts` (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -68,30 +96,6 @@ CREATE TABLE `contacts` (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     FOREIGN KEY (user_id) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE `life_information` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    user_id BIGINT NOT NULL,
-    category VARCHAR(30) NOT NULL,
-    title VARCHAR(100) NOT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted_at DATETIME NULL,
-    PRIMARY KEY (id),
-    FOREIGN KEY (user_id) REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE `life_information_fields` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    life_information_id BIGINT NOT NULL,
-    field_key VARCHAR(50) NOT NULL,
-    field_label VARCHAR(100) NOT NULL,
-    encrypted_value TEXT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    FOREIGN KEY (life_information_id) REFERENCES life_information (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `task_templates` (
@@ -126,11 +130,11 @@ CREATE TABLE `task_share_settings` (
 CREATE TABLE `task_share_fields` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     share_setting_id BIGINT NOT NULL,
-    information_field_id BIGINT NOT NULL,
+    life_entry_id BIGINT NOT NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_shared_field (share_setting_id, information_field_id),
+    UNIQUE KEY uk_shared_field (share_setting_id, life_entry_id),
     FOREIGN KEY (share_setting_id) REFERENCES task_share_settings (id),
-    FOREIGN KEY (information_field_id) REFERENCES life_information_fields (id)
+    FOREIGN KEY (life_entry_id) REFERENCES life_entries (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `delegations` (
@@ -230,15 +234,19 @@ CREATE TABLE `handover_tasks` (
     FOREIGN KEY (task_template_id) REFERENCES task_templates (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 원본 삭제 후에도 유지되는 snapshot_uid를 암호화 문맥에 사용한다.
 CREATE TABLE `handover_task_fields` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     handover_task_id BIGINT NOT NULL,
-    information_field_id BIGINT NOT NULL,
-    field_label VARCHAR(100) NOT NULL,
-    encrypted_value TEXT NULL,
+    life_entry_id BIGINT NULL,
+    snapshot_uid CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    label_ciphertext VARCHAR(512) NOT NULL,
+    value_ciphertext TEXT NOT NULL,
+    UNIQUE KEY uk_snapshot_uid (snapshot_uid),
+    UNIQUE KEY uk_snapshot_entry (handover_task_id, life_entry_id),
     PRIMARY KEY (id),
     FOREIGN KEY (handover_task_id) REFERENCES handover_tasks (id),
-    FOREIGN KEY (information_field_id) REFERENCES life_information_fields (id)
+    FOREIGN KEY (life_entry_id) REFERENCES life_entries (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `task_progress_logs` (

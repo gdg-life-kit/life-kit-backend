@@ -1,7 +1,7 @@
 # Life Kit ERD v1.1 공동 검토안
 
 [v1.0 원본](LIFE%20KIT%20ERD%20v1.0.sql)과 [팀 OpenAPI v0.2.0](https://github.com/gdg-life-kit/life-kit-backend/blob/53649572f2708cb54c5766a11eb0a79fb6328c96/docs/openapi.yaml)의 백엔드 B 담당 API 11개를 기준으로 작성했습니다.
-[v1.1 SQL](LIFE%20KIT%20ERD%20v1.1.sql)은 빈 스키마를 가정한 23개 테이블의 설계안입니다. 기존 DB에 직접 실행하지 않습니다.
+[v1.1 SQL](LIFE%20KIT%20ERD%20v1.1.sql)은 빈 스키마를 가정한 22개 테이블의 설계안입니다. 앞의 5개는 [PR #19의 Flyway V1~V5](https://github.com/gdg-life-kit/life-kit-backend/tree/742f711467e11f4973ac06c7ac0f5a98fd152851/backend/src/main/resources/db/migration)와 동일한 정의이며 나머지 17개는 공동 검토 대상입니다. 기존 DB에 직접 실행하지 않습니다.
 
 **핵심 결정은 업무 요청 한 건마다 문자와 토큰을 분리하는 것입니다.** 같은 담당자가 두 업무를 맡으면 문자를 두 통 받습니다. 한 업무의 발송 실패나 거절이 다른 업무의 상태와 열람 권한에 영향을 주지 않습니다.
 
@@ -9,7 +9,12 @@
 
 | 대상 | v1.0 | v1.1 제안 |
 |---|---|---|
-| 식별자 | BIGINT 기본 키 | 자동 증가 PK와 별도로 회원·연결·업무 템플릿·인계·업무 요청·알림에 고유한 public_id 사용 |
+| 회원과 식별자 | BIGINT 기본 키 | V1의 회원 식별자와 고유 제약을 반영하고 연결·업무 템플릿·인계·업무 요청·알림에도 public_id 사용 |
+| phone_verifications | 인증번호와 시도 횟수 중심 | V2의 challenge_id, 재전송 횟수·시간 구간, 일회성 증표 해시·기한 및 전화번호와 목적별 유일성 반영 |
+| user_consents | version, created_at | V3의 policy_version, agreed_at 사용. 회원·동의 유형·버전별 중복 방지 |
+| 세션 | refresh_tokens | V4의 revoked_member_sessions로 로그아웃한 세션 관리. 미구현 refresh_tokens는 설계에서 제외 |
+| 생활 정보 | life_information과 life_information_fields | V5의 life_entries 한 행에 항목명과 값을 각각 암호화해 저장 |
+| 공유 항목 | information_field_id 참조 | task_share_fields와 handover_task_fields 모두 life_entries.id를 참조하며 삭제 정책은 아래와 같이 구분 |
 | delegations | 설정 버전 없음 | settings_version을 1부터 시작해 연결별로 관리 |
 | handovers | 기본 PENDING | 시작 시 ACTIVE, 종료 시 ENDED |
 | handover_tasks | 내부 ID만 보유 | public_id를 requestId로 사용하고 업무 상태 7종을 제한 |
@@ -19,6 +24,22 @@
 | notifications | 인계만 연결 | 연결 요청에 delegation_id, 기한 알림에 task_template_id 추가 |
 | idempotency_keys | 없음 | 주체 유형·내부 ID·경로·요청 키 조합을 고유하게 관리 |
 | 공통 제약 | 기본 키만 선언 | 외래 키와 조회 인덱스 추가. 업무별 공유 설정 한 건, 설정별 공개 항목 중복 방지 |
+
+## 생활 정보 변경과 인계 이력 보존 제안
+
+| 동작 | 담당 및 처리 기준 |
+|---|---|
+| LIFE-03 수정 | A가 소유권을 확인하고 B가 제공하는 진행 중 인계의 공유 여부를 검사합니다. 공유 중이면 409 ENTRY_IN_USE를 반환합니다. 수정 가능한 연결 업무가 있으면 같은 트랜잭션에서 영향을 받는 연결별 settings_version을 한 번씩 올립니다. |
+| LIFE-04 삭제 | A가 task_share_fields 참조를 확인하고 참조 중이면 409 ENTRY_REFERENCED를 반환합니다. 동시에 참조가 추가되는 경우도 ON DELETE RESTRICT로 차단하고 같은 오류로 응답합니다. |
+| HAND-02 시작 | B가 A와 동일한 순서로 연결과 대상 항목을 잠그고 설정 버전과 소유권을 다시 확인합니다. 허용된 항목만 handover_task_fields에 복사합니다. |
+| 공유 설정 해제 후 원본 삭제 | 과거 인계의 life_entry_id만 ON DELETE SET NULL로 비웁니다. 업무 요청, 사본 식별자와 두 암호문은 유지합니다. 사본 보존이 종료된 링크의 접근 권한을 연장하지 않습니다. |
+
+### 암호화된 사본
+
+PR #19의 원본 암호문은 소유자·원본 항목의 공개 ID와 필드 종류에 묶여 있습니다. B는 인계 시작 시 A의 생활 정보 서비스를 통해 허용된 항목을 읽고, 사본마다 변경하지 않는 UUID인 `snapshot_uid`를 생성합니다. 항목명과 값은 기존 암호화 서비스를 사용해 각각 새로 암호화합니다.
+
+- 추가 인증 데이터(AAD)는 `handover:v1:{업무 요청 public_id}:{snapshot_uid}:{label 또는 value}`를 UTF-8로 인코딩합니다. 원본 행이나 삭제될 수 있는 외래 키에 의존하지 않습니다.
+- LINK-03에서는 권한과 기한을 재검사한 후 해당 업무의 사본만 복호화합니다. 원본 변경·삭제 후에도 인계 시점 값이 유지되고, 다른 사본이나 필드의 암호문으로 바꾸면 인증에 실패해야 합니다.
 
 ## API별 검증 기준
 
@@ -48,6 +69,6 @@
 
 1. 회원 구현의 내부 PK와 공개 ID 규칙을 연결·업무에도 적용할지 확인합니다. taskId는 원본 업무, requestId는 인계 시 생성한 요청입니다.
 2. 권한·담당자·공개 항목·기한 변경 시 영향을 받는 연결의 버전을 같은 트랜잭션에서 올리는 방안을 검토합니다. HAND-05의 기한 초기화도 포함합니다.
-3. 회원·연결·연락처·업무·생활 정보 필드를 참조하는 이력의 보존 방식과 삭제 정책을 합의합니다. 제안 SQL은 참조 중인 원본의 물리 삭제를 제한합니다.
+3. LIFE-03·04와 HAND-02가 함께 사용할 공유 상태 조회 방식과 잠금 순서를 확정합니다. 업무 공유 설정 해제 후 원본 삭제 시 인계 사본의 보존 기간도 합의합니다.
 4. 알림 설정의 담당자와 연결 초대·만료 7일 전 알림의 생성 주체를 정합니다. 동일 담당자에게 업무별로 문자를 보내는 방식과 비용도 확인합니다.
 5. 기존 Flyway 이력과 진행 중인 PR의 버전을 대조해 신규 버전을 배정합니다. A 영역 변경은 해당 담당자와 합의한 뒤 별도 마이그레이션에 반영합니다.
