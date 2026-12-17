@@ -1,6 +1,7 @@
 package com.lifekit.backend.auth.controller;
 
 import com.lifekit.backend.auth.service.AuthException;
+import com.lifekit.backend.life.controller.LifeEntryController;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,7 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
                 SignupController.class,
                 LoginController.class,
                 DelegateAuthController.class,
-                MemberSessionController.class
+                MemberSessionController.class,
+                LifeEntryController.class
         }
 )
 public class PhoneAuthExceptionHandler {
