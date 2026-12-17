@@ -1,11 +1,12 @@
 package com.lifekit.backend.auth.service;
 
 import com.lifekit.backend.auth.dto.ChallengeRequest;
+import com.lifekit.backend.auth.entity.VerificationPurpose;
+import org.springframework.transaction.annotation.Propagation;
 import com.lifekit.backend.auth.dto.ChallengeResponse;
 import com.lifekit.backend.auth.dto.ProofResponse;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.entity.PhoneVerification;
-import com.lifekit.backend.auth.entity.VerificationPurpose;
 import com.lifekit.backend.auth.repository.PhoneVerificationRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -23,7 +24,6 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -36,15 +36,19 @@ public class PhoneVerificationService {
 
     private final PhoneVerificationRepository repository;
     private final Environment environment;
+    private final VerificationSmsSender smsSender;
     private final String otpSecret;
     private final SecureRandom random = new SecureRandom();
 
     public PhoneVerificationService(
             PhoneVerificationRepository repository,
             Environment environment,
+            VerificationSmsSender smsSender,
             @Value("${AUTH_OTP_SECRET:}") String otpSecret) {
+
         this.repository = repository;
         this.environment = environment;
+        this.smsSender = smsSender;
         this.otpSecret = otpSecret;
     }
 
@@ -59,6 +63,7 @@ public class PhoneVerificationService {
         LocalDateTime expiresAt = now.plusMinutes(3);
 
         String challengeId = "ch_" + UUID.randomUUID();
+
         String code = String.format(
                 Locale.ROOT, "%06d", random.nextInt(1000000));
 
@@ -102,7 +107,7 @@ public class PhoneVerificationService {
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        System.out.println("[LOCAL SMS] CODE: " + code);
+                        smsSender.sendCode(request.phone(), code);
                     }
                 });
 
@@ -122,6 +127,7 @@ public class PhoneVerificationService {
         if (!now.isBefore(verification.getExpiresAt())
                 || verification.getVerifiedAt() != null
                 || verification.getCodeHash() == null) {
+
             throw new AuthException(
                     400,
                     "INVALID_VERIFICATION_CODE",
@@ -204,7 +210,6 @@ public class PhoneVerificationService {
 
         return verification;
     }
-
     private String hash(String value) {
         if (otpSecret.length() < 32) {
             throw new AuthException(
