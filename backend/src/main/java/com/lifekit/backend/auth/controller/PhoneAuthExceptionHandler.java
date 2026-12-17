@@ -16,7 +16,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
                 PhoneVerificationController.class,
                 SignupController.class,
                 LoginController.class,
-                DelegateAuthController.class
+                DelegateAuthController.class,
+                MemberSessionController.class
         }
 )
 public class PhoneAuthExceptionHandler {
