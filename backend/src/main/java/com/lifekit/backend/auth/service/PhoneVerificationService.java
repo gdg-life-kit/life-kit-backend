@@ -123,7 +123,9 @@ public class PhoneVerificationService {
                 || verification.getVerifiedAt() != null
                 || verification.getCodeHash() == null) {
             throw new AuthException(
-                    400, "INVALID_VERIFICATION_CODE", "만료되었거나 이미 인증된 요청입니다.");
+                    400,
+                    "INVALID_VERIFICATION_CODE",
+                    "만료되었거나 이미 인증된 요청입니다.");
         }
 
         if (verification.getAttemptCount() >= MAX_ATTEMPTS) {
@@ -169,6 +171,18 @@ public class PhoneVerificationService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumeSignupProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.SIGNUP);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeDelegateProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
+    }
+
+    private PhoneVerification consumeProof(
+            String proofToken,
+            VerificationPurpose purpose) {
+
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         PhoneVerification verification = repository
@@ -180,7 +194,7 @@ public class PhoneVerificationService {
                 || verification.getConsumedAt() != null
                 || verification.getProofExpiresAt() == null
                 || !now.isBefore(verification.getProofExpiresAt())
-                || verification.getPurpose() != VerificationPurpose.SIGNUP) {
+                || verification.getPurpose() != purpose) {
 
             throw new AuthException(
                     400, "INVALID_PROOF", "사용할 수 없는 인증 증표입니다.");

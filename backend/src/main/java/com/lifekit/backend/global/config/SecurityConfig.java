@@ -19,7 +19,8 @@ public class SecurityConfig {
                         "/api/v1/auth/challenges",
                         "/api/v1/auth/verifications",
                         "/api/v1/auth/signup",
-                        "/api/v1/auth/login"))
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/delegate-sessions"))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -28,7 +29,8 @@ public class SecurityConfig {
                                 "/api/v1/auth/challenges",
                                 "/api/v1/auth/verifications",
                                 "/api/v1/auth/signup",
-                                "/api/v1/auth/login")
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/delegate-sessions")
                         .permitAll()
                         .anyRequest()
                         .denyAll())
