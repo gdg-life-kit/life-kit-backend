@@ -25,11 +25,13 @@ public class DelegateAuthService {
     private final JdbcTemplate jdbcTemplate;
     private final String termsVersion;
     private final String privacyVersion;
+    private final DelegateAuthRateLimiter rateLimiter;
 
     public DelegateAuthService(
             UserRepository userRepository,
             PhoneVerificationService verificationService,
             JwtTokenService jwtTokenService,
+            DelegateAuthRateLimiter rateLimiter,
             JdbcTemplate jdbcTemplate,
             @Value("${LIFE_KIT_TERMS_VERSION:}") String termsVersion,
             @Value("${LIFE_KIT_PRIVACY_VERSION:}") String privacyVersion) {
@@ -40,6 +42,7 @@ public class DelegateAuthService {
         this.jdbcTemplate = jdbcTemplate;
         this.termsVersion = termsVersion;
         this.privacyVersion = privacyVersion;
+        this.rateLimiter = rateLimiter;
     }
 
     @Transactional
@@ -59,6 +62,7 @@ public class DelegateAuthService {
                 verificationService.consumeDelegateProof(request.proofToken());
 
         String phone = verification.getPhoneNumber();
+        rateLimiter.checkPhone(phone);
 
         User user = userRepository.findByPhoneNumber(phone).orElse(null);
 
