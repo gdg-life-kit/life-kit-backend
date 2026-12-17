@@ -1,0 +1,13 @@
+**
+!gradlew
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!build.gradle
+!settings.gradle
+!src/main/java/**
+!src/main/resources/**
+# The working copy may contain personal DB credentials.
+src/main/resources/application*.yaml
+src/main/resources/application*.yml
+src/main/resources/application*.properties
+**/.env*
