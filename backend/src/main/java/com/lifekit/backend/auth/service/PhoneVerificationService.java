@@ -13,6 +13,7 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
@@ -52,18 +53,13 @@ public class PhoneVerificationService {
 
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
-        if (!environment.matchesProfiles("local")) {
-            throw new AuthException(
-                    500, "INTERNAL_ERROR", "문자 발송 서비스가 준비되지 않았습니다.");
-        }
+        requireLocalProfile();
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime expiresAt = now.plusMinutes(3);
 
         String challengeId = "ch_" + UUID.randomUUID();
-
-        String code = String.format(
-                Locale.ROOT, "%06d", random.nextInt(1000000));
+        String code = generateCode(request.phone());
 
         String codeHash = hash("otp:" + challengeId + ":" + code);
 
@@ -85,7 +81,9 @@ public class PhoneVerificationService {
 
             if (now.isBefore(lastSentAt.plusSeconds(60))) {
                 throw new AuthException(
-                        429, "TOO_MANY_REQUESTS", "60초 후 다시 요청해 주세요.");
+                        429,
+                        "TOO_MANY_REQUESTS",
+                        "60초 후 다시 요청해 주세요.");
             }
 
             boolean withinHour = now.isBefore(
@@ -93,7 +91,9 @@ public class PhoneVerificationService {
 
             if (withinHour && verification.getSendCount() >= MAX_SEND_COUNT) {
                 throw new AuthException(
-                        429, "TOO_MANY_REQUESTS", "인증번호 요청 횟수를 초과했습니다.");
+                        429,
+                        "TOO_MANY_REQUESTS",
+                        "인증번호 요청 횟수를 초과했습니다.");
             }
 
             verification.resend(challengeId, codeHash, now, expiresAt);
@@ -115,12 +115,20 @@ public class PhoneVerificationService {
 
     @Transactional(noRollbackFor = AuthException.class)
     public ProofResponse verifyCode(VerifyRequest request) {
+        requireLocalProfile();
+
+        if (isLocalTestEnabled()) {
+            validateLocalTestConfiguration();
+        }
+
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         PhoneVerification verification = repository
                 .findByChallengeId(request.challengeId())
                 .orElseThrow(() -> new AuthException(
-                        400, "INVALID_VERIFICATION_CODE", "유효하지 않은 인증번호입니다."));
+                        400,
+                        "INVALID_VERIFICATION_CODE",
+                        "유효하지 않은 인증번호입니다."));
 
         if (!now.isBefore(verification.getExpiresAt())
                 || verification.getVerifiedAt() != null
@@ -134,7 +142,9 @@ public class PhoneVerificationService {
 
         if (verification.getAttemptCount() >= MAX_ATTEMPTS) {
             throw new AuthException(
-                    429, "TOO_MANY_REQUESTS", "인증 시도 횟수를 초과했습니다.");
+                    429,
+                    "TOO_MANY_REQUESTS",
+                    "인증 시도 횟수를 초과했습니다.");
         }
 
         String inputHash = hash(
@@ -148,11 +158,15 @@ public class PhoneVerificationService {
 
             if (verification.getAttemptCount() >= MAX_ATTEMPTS) {
                 throw new AuthException(
-                        429, "TOO_MANY_REQUESTS", "인증 시도 횟수를 초과했습니다.");
+                        429,
+                        "TOO_MANY_REQUESTS",
+                        "인증 시도 횟수를 초과했습니다.");
             }
 
             throw new AuthException(
-                    400, "INVALID_VERIFICATION_CODE", "인증번호가 일치하지 않습니다.");
+                    400,
+                    "INVALID_VERIFICATION_CODE",
+                    "인증번호가 일치하지 않습니다.");
         }
 
         byte[] tokenBytes = new byte[32];
@@ -173,10 +187,74 @@ public class PhoneVerificationService {
                 proofToken, toKoreaTime(proofExpiresAt));
     }
 
+    private void requireLocalProfile() {
+        if (!environment.matchesProfiles("local")) {
+            throw new AuthException(
+                    500,
+                    "INTERNAL_ERROR",
+                    "문자 인증 서비스가 준비되지 않았습니다.");
+        }
+    }
+
+    private boolean isLocalTestEnabled() {
+        return Boolean.TRUE.equals(
+                environment.getProperty(
+                        "AUTH_LOCAL_TEST_ENABLED", Boolean.class, false));
+    }
+
+    private String generateCode(String phone) {
+        if (!isLocalTestEnabled()) {
+            return String.format(
+                    Locale.ROOT, "%06d", random.nextInt(1000000));
+        }
+
+        validateLocalTestConfiguration();
+
+        String testPhone =
+                environment.getProperty("AUTH_LOCAL_TEST_PHONE", "");
+
+        if (!testPhone.equals(phone)) {
+            throw new AuthException(
+                    400,
+                    "INVALID_INPUT",
+                    "지정된 로컬 테스트 번호만 사용할 수 있습니다.");
+        }
+
+        return environment.getProperty("AUTH_LOCAL_TEST_CODE", "");
+    }
+
+    private void validateLocalTestConfiguration() {
+        boolean localOnly = Arrays.equals(
+                environment.getActiveProfiles(),
+                new String[] {"local"});
+
+        String serverAddress =
+                environment.getProperty("server.address", "");
+
+        String testPhone =
+                environment.getProperty("AUTH_LOCAL_TEST_PHONE", "");
+
+        String testCode =
+                environment.getProperty("AUTH_LOCAL_TEST_CODE", "");
+
+        if (!localOnly
+                || !"127.0.0.1".equals(serverAddress)
+                || !testPhone.matches("^010[0-9]{8}$")
+                || !testCode.matches("^[0-9]{6}$")) {
+
+            throw new AuthException(
+                    500,
+                    "INTERNAL_ERROR",
+                    "로컬 인증 테스트 설정을 확인해 주세요.");
+        }
+    }
+
     private String hash(String value) {
         if (otpSecret.length() < 32) {
             throw new AuthException(
-                    500, "INTERNAL_ERROR", "인증 서비스 설정을 확인해 주세요.");
+                    500,
+                    "INTERNAL_ERROR",
+                    "인증 서비스 설정을 확인해 주세요.");
         }
 
         try {
