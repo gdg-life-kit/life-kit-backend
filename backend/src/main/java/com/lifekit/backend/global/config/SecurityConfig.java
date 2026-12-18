@@ -91,6 +91,9 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.DELETE, "/api/v1/me/tasks/*")
                         .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/me/home")
+                        .authenticated()
                         .anyRequest()
                         .denyAll())
                 .exceptionHandling(exception -> exception
