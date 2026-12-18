@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
@@ -176,13 +177,121 @@ class DelegationControllerTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void missingNameReturnsBadRequest() throws Exception {
+
+        mockMvc.perform(post(PATH)
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+              {"phone": "%s"}
+              """.formatted(delegate.getPhoneNumber())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    void relationshipCanBeOmitted() throws Exception {
+
+        mockMvc.perform(post(PATH)
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+              {
+                "name": "지정한 대리인",
+                "phone": "%s"
+              }
+              """.formatted(delegate.getPhoneNumber())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.delegateName").value("지정한 대리인"))
+                .andExpect(jsonPath("$.requestedAt").exists())
+                .andExpect(jsonPath("$.relationship").doesNotExist())
+                .andExpect(jsonPath("$.respondedAt").doesNotExist());
+    }
+
+    @Test
+    void detailCanOnlyBeReadByParticipants() throws Exception {
+
+        invite(ownerToken, delegate.getPhoneNumber())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.delegateName").value("지정한 대리인"))
+                .andExpect(jsonPath("$.relationship").value("FAMILY"));
+
+        String delegationId = getDelegationId();
+        String detailPath = PATH + "/" + delegationId;
+
+        mockMvc.perform(get(detailPath)
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.direction").value("SENT"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.requestedAt").exists());
+
+        mockMvc.perform(get(detailPath)
+                        .header("Authorization", bearer(delegateToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.direction").value("RECEIVED"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.respondedAt").doesNotExist());
+
+        mockMvc.perform(get(detailPath)
+                        .header("Authorization", bearer(outsiderToken)))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get(detailPath))
+                .andExpect(status().isUnauthorized());
+
+        String savedStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM delegations WHERE public_id = ?",
+                String.class,
+                delegationId);
+
+        assertThat(savedStatus).isEqualTo("PENDING");
+    }
+
+    @Test
+    void firstRespondedAtIsPreservedAfterRetryAndRevoke() throws Exception {
+
+        invite(ownerToken, delegate.getPhoneNumber())
+                .andExpect(status().isCreated());
+
+        String delegationId = getDelegationId();
+
+        String firstResponse = decide(delegateToken, delegationId, "ACCEPT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.respondedAt").exists())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String respondedAt = JsonPath.read(firstResponse, "$.respondedAt");
+
+        decide(delegateToken, delegationId, "ACCEPT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.respondedAt").value(respondedAt));
+
+        mockMvc.perform(delete(PATH + "/" + delegationId)
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get(PATH + "/" + delegationId)
+                        .header("Authorization", bearer(delegateToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVOKED"))
+                .andExpect(jsonPath("$.respondedAt").value(respondedAt));
+    }
+
     private ResultActions invite(Jwt token, String phone) throws Exception {
         return mockMvc.perform(post(PATH)
                 .header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-            {"phone": "%s"}
-            """.formatted(phone)));
+          {
+            "name": "지정한 대리인",
+            "phone": "%s",
+            "relationship": "FAMILY"
+          }
+          """.formatted(phone)));
     }
 
     private ResultActions decide(

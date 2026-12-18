@@ -48,6 +48,17 @@ public class DelegationController {
                 .body(delegationService.getDelegations(jwt.getSubject()));
     }
 
+    @GetMapping("/{delegationId}")
+    public ResponseEntity<DelegationResponse> getDelegation(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String delegationId) {
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(delegationService.getDelegation(
+                        jwt.getSubject(), delegationId));
+    }
+
     @PostMapping("/{delegationId}/decision")
     public ResponseEntity<DelegationResponse> answer(
             @AuthenticationPrincipal Jwt jwt,

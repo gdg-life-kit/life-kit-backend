@@ -20,6 +20,8 @@ public interface DelegationRepository
             Long ownerId,
             Long delegateId);
 
+    Optional<Delegation> findOneByPublicId(String publicId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Delegation> findByPublicId(String publicId);
 }

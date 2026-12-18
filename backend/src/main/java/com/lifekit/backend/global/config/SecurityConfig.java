@@ -73,6 +73,9 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.DELETE, "/api/v1/delegations/*")
                         .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/delegations/*")
+                        .authenticated()
                         .anyRequest()
                         .denyAll())
                 .exceptionHandling(exception -> exception

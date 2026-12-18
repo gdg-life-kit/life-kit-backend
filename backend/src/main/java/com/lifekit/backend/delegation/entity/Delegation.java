@@ -14,6 +14,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -40,6 +41,13 @@ public class Delegation {
     @JoinColumn(name = "delegate_id", nullable = false)
     private User delegate;
 
+    @Column(name = "delegate_name", nullable = false, length = 50)
+    private String delegateName;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private DelegationRelationship relationship;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private DelegationStatus status;
@@ -50,27 +58,54 @@ public class Delegation {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "responded_at")
+    private LocalDateTime respondedAt;
+
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    public Delegation(User owner, User delegate) {
+    public Delegation(
+            User owner,
+            User delegate,
+            String delegateName,
+            DelegationRelationship relationship) {
+
         this.publicId = "dl_" + UUID.randomUUID();
         this.owner = owner;
         this.delegate = delegate;
+        this.delegateName = delegateName;
+        this.relationship = relationship;
         this.status = DelegationStatus.PENDING;
         this.settingsVersion = 1L;
-        this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
+        this.createdAt = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MICROS);
         this.updatedAt = this.createdAt;
     }
 
     public void accept() {
-        this.status = DelegationStatus.ACTIVE;
-        this.updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        respond(DelegationStatus.ACTIVE);
     }
 
     public void reject() {
-        this.status = DelegationStatus.REJECTED;
-        this.updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        respond(DelegationStatus.REJECTED);
+    }
+
+    private void respond(DelegationStatus targetStatus) {
+
+        if (status != DelegationStatus.PENDING) {
+            throw new IllegalStateException("이미 처리된 연결 요청입니다.");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MICROS);
+
+        this.status = targetStatus;
+
+        if (this.respondedAt == null) {
+            this.respondedAt = now;
+        }
+
+        this.updatedAt = now;
     }
 
     public void revoke() {
@@ -80,6 +115,7 @@ public class Delegation {
 
     public void increaseSettingsVersion() {
         this.settingsVersion++;
-        this.updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        this.updatedAt = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MICROS);
     }
 }

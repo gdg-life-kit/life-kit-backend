@@ -13,7 +13,11 @@ import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.entity.UserStatus;
 import com.lifekit.backend.user.repository.UserRepository;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -65,10 +69,15 @@ public class DelegationService {
 
         User delegate = userRepository.findByPhoneNumber(request.phone())
                 .filter(user -> user.getStatus() == UserStatus.ACTIVE)
+                .filter(user -> user.getPhoneVerifiedAt() != null)
                 .orElseThrow(() -> new AuthException(
                         404, "DELEGATE_NOT_FOUND", "연결할 계정을 찾을 수 없습니다."));
 
-        Delegation delegation = new Delegation(owner, delegate);
+        Delegation delegation = new Delegation(
+                owner,
+                delegate,
+                request.name().strip(),
+                request.relationship());
 
         try {
             delegationRepository.saveAndFlush(delegation);
@@ -99,6 +108,18 @@ public class DelegationService {
         return new DelegationListResponse(items);
     }
 
+    @Transactional(readOnly = true)
+    public DelegationResponse getDelegation(
+            String userId, String delegationId) {
+
+        User member = getActiveMember(userId);
+
+        Delegation delegation =
+                findParticipantDelegation(member, delegationId, false);
+
+        return toResponse(delegation, member);
+    }
+
     @Transactional
     public DelegationResponse answer(
             String userId,
@@ -106,7 +127,9 @@ public class DelegationService {
             DelegationDecisionRequest request) {
 
         User member = getActiveMember(userId);
-        Delegation delegation = findParticipantDelegation(member, delegationId);
+
+        Delegation delegation =
+                findParticipantDelegation(member, delegationId, true);
 
         if (!delegation.getDelegate().getId().equals(member.getId())) {
             throw new AuthException(
@@ -132,6 +155,7 @@ public class DelegationService {
                 throw new AuthException(
                         403, "FORBIDDEN", "현재 수락할 수 없는 연결 요청입니다.");
             }
+
             delegation.accept();
         } else {
             delegation.reject();
@@ -146,7 +170,9 @@ public class DelegationService {
     public void revoke(String userId, String delegationId) {
 
         User member = getActiveMember(userId);
-        Delegation delegation = findParticipantDelegation(member, delegationId);
+
+        Delegation delegation =
+                findParticipantDelegation(member, delegationId, true);
 
         if (delegation.getStatus() == DelegationStatus.REVOKED
                 || delegation.getStatus() == DelegationStatus.REJECTED) {
@@ -159,6 +185,7 @@ public class DelegationService {
     }
 
     private User getActiveMember(String userId) {
+
         return userRepository.findByPublicId(userId)
                 .filter(user -> user.getStatus() == UserStatus.ACTIVE)
                 .orElseThrow(() -> new AuthException(
@@ -166,7 +193,7 @@ public class DelegationService {
     }
 
     private Delegation findParticipantDelegation(
-            User member, String delegationId) {
+            User member, String delegationId, boolean forUpdate) {
 
         if (delegationId == null
                 || !delegationId.matches("^[A-Za-z0-9_-]{1,64}$")) {
@@ -174,9 +201,12 @@ public class DelegationService {
                     400, "INVALID_INPUT", "연결 ID를 확인해 주세요.");
         }
 
-        Delegation delegation = delegationRepository.findByPublicId(delegationId)
-                .orElseThrow(() -> new AuthException(
-                        404, "NOT_FOUND", "대상을 찾을 수 없습니다."));
+        Optional<Delegation> result = forUpdate
+                ? delegationRepository.findByPublicId(delegationId)
+                : delegationRepository.findOneByPublicId(delegationId);
+
+        Delegation delegation = result.orElseThrow(() -> new AuthException(
+                404, "NOT_FOUND", "대상을 찾을 수 없습니다."));
 
         boolean isOwner = delegation.getOwner().getId().equals(member.getId());
         boolean isDelegate = delegation.getDelegate().getId().equals(member.getId());
@@ -189,7 +219,8 @@ public class DelegationService {
         return delegation;
     }
 
-    private DelegationResponse toResponse(Delegation delegation, User member) {
+    private DelegationResponse toResponse(
+            Delegation delegation, User member) {
 
         String direction = delegation.getOwner().getId().equals(member.getId())
                 ? "SENT"
@@ -198,12 +229,26 @@ public class DelegationService {
         return new DelegationResponse(
                 delegation.getPublicId(),
                 delegation.getOwner().getName(),
-                delegation.getDelegate().getName(),
+                delegation.getDelegateName(),
                 direction,
-                delegation.getStatus());
+                delegation.getStatus(),
+                delegation.getRelationship(),
+                toKoreaTime(delegation.getCreatedAt()),
+                toKoreaTime(delegation.getRespondedAt()));
+    }
+
+    private OffsetDateTime toKoreaTime(LocalDateTime dateTime) {
+
+        if (dateTime == null) {
+            return null;
+        }
+
+        return dateTime.atOffset(ZoneOffset.UTC)
+                .withOffsetSameInstant(ZoneOffset.ofHours(9));
     }
 
     private void publishEvent(Delegation delegation) {
+
         eventPublisher.publishEvent(new DelegationChangedEvent(
                 delegation.getId(),
                 delegation.getPublicId(),
@@ -213,6 +258,7 @@ public class DelegationService {
     }
 
     private AuthException delegationExists() {
+
         return new AuthException(
                 409,
                 "DELEGATION_EXISTS",
@@ -220,6 +266,7 @@ public class DelegationService {
     }
 
     private boolean isActiveOwnerViolation(Throwable exception) {
+
         Throwable cause = exception;
 
         while (cause != null) {
