@@ -24,4 +24,7 @@ public interface DelegationRepository
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Delegation> findByPublicId(String publicId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Delegation> findByOwnerIdAndStatus(
+            Long ownerId, DelegationStatus status);
 }

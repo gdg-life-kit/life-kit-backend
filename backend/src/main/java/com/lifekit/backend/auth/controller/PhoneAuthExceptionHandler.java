@@ -5,6 +5,8 @@ import com.lifekit.backend.delegation.controller.DelegationController;
 import com.lifekit.backend.life.controller.LifeEntryController;
 import java.util.Map;
 import java.util.UUID;
+
+import com.lifekit.backend.task.controller.TaskController;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -21,7 +23,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
                 DelegateAuthController.class,
                 MemberSessionController.class,
                 LifeEntryController.class,
-                DelegationController.class
+                DelegationController.class,
+                TaskController.class
         }
 )
 public class PhoneAuthExceptionHandler {
