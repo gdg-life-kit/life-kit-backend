@@ -1,0 +1,61 @@
+package com.lifekit.backend.tasklink.service;
+
+import static com.lifekit.backend.tasklink.service.TaskLinkException.Code.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository;
+import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.Access;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class TaskAccessTokenServiceTest {
+
+    private final TaskAccessTokenRepository repository = mock(TaskAccessTokenRepository.class);
+    private final LocalDateTime midnightInKorea = LocalDateTime.of(2026, 12, 18, 15, 0);
+    private final TaskAccessTokenService service = at(midnightInKorea);
+
+    private TaskAccessTokenService at(LocalDateTime utc) {
+        return new TaskAccessTokenService(repository,
+                Clock.fixed(utc.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+    }
+
+    @Test
+    void rejectsMissingMalformedAndJwtShapedInputBeforeLookup() {
+        for (String value : new String[] {null, "", " ", "a.b.c", "x".repeat(44)}) {
+            assertThatThrownBy(() -> service.resolveTaskId(value))
+                    .isInstanceOf(TaskLinkException.class).hasMessage(INVALID_LINK.name());
+        }
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void expiryIsExclusiveEvenWithoutScheduledCleanup() {
+        var before = at(midnightInKorea.minusNanos(1000));
+        String token = before.issue(7, midnightInKorea).forDelivery();
+        when(repository.findByTokenHash(anyString())).thenReturn(
+                Optional.of(new Access(7, midnightInKorea, null)));
+        assertThat(before.resolveTaskId(token)).isEqualTo(7);
+        assertThatThrownBy(() -> service.resolveTaskId(token))
+                .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
+        assertThatThrownBy(() -> service.issue(7, midnightInKorea))
+                .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
+    }
+
+    @Test
+    void doesNotPrintTheDeliverySecret() {
+        var issued = service.issue(1, midnightInKorea.plusHours(1));
+        assertThat(issued.forDelivery().matches("[A-Za-z0-9_-]{43}")).isTrue();
+        assertThat(issued.toString()).isEqualTo("[REDACTED]");
+    }
+
+    @Test
+    void emptyRevocationHasNoSideEffects() {
+        assertThat(service.revokeForTasks(Set.of())).isZero();
+        verifyNoInteractions(repository);
+    }
+}
