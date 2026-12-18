@@ -1,5 +1,6 @@
 package com.lifekit.backend.auth.controller;
 
+import com.lifekit.backend.auth.kakao.controller.KakaoAuthController;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.delegation.controller.DelegationController;
 import com.lifekit.backend.home.controller.HomeController;
@@ -26,7 +27,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
                 LifeEntryController.class,
                 DelegationController.class,
                 TaskController.class,
-                HomeController.class
+                HomeController.class,
+                KakaoAuthController.class
         }
 )
 public class PhoneAuthExceptionHandler {
