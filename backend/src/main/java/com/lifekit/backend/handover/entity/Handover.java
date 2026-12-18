@@ -13,7 +13,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -78,6 +80,9 @@ public class Handover {
     // 외부 도메인은 ID로 참조한다. 호출자는 현재 대리인 연결과 허용 업무를 먼저 확인한다.
     public Handover(long ownerId, long initiatedBy, Long delegationId,
                     String handoverType, String situation, LocalDateTime now) {
+        if (ownerId != initiatedBy && delegationId == null) {
+            throw new IllegalArgumentException("대리인이 시작한 인계에는 연결 ID가 필요합니다.");
+        }
         this.publicId = "ho_" + UUID.randomUUID();
         this.ownerId = ownerId;
         this.initiatedBy = initiatedBy;
@@ -102,14 +107,39 @@ public class Handover {
         }
     }
 
-    public void end(long actorId, LocalDateTime now) {
+    // activeDelegationId는 요청 값이 아니라 현재 계정으로 검증한 활성 연결의 내부 ID다.
+    public boolean canView(long actorId, Long activeDelegationId) {
+        return actorId == ownerId || (status == HandoverStatus.ACTIVE
+                && actorId == initiatedBy && delegationId != null && delegationId.equals(activeDelegationId));
+    }
+
+    public Set<Long> end(long actorId, Long activeDelegationId, LocalDateTime now) {
         requireActive();
-        if (actorId != ownerId && actorId != initiatedBy) {
+        if (!canView(actorId, activeDelegationId)) {
             throw new IllegalArgumentException("인계 종료 권한이 없습니다.");
         }
+        return finish(actorId, now);
+    }
+
+    // DEL-04에서는 연결이 이미 비활성 상태다. 이전 연결의 이벤트가 새 인계를 종료하면 안 된다.
+    public Set<Long> endOnDelegationRevoked(long revokedDelegationId, long actorId, LocalDateTime now) {
+        if (delegationId == null || delegationId != revokedDelegationId || status == HandoverStatus.ENDED) {
+            return Set.of();
+        }
+        if (actorId != ownerId && actorId != initiatedBy) {
+            throw new IllegalArgumentException("연결 해제 권한이 없습니다.");
+        }
+        return finish(actorId, now);
+    }
+
+    private Set<Long> finish(long actorId, LocalDateTime now) {
         endedAt = Objects.requireNonNull(now);
         endedBy = actorId;
         status = HandoverStatus.ENDED;
         recipients.forEach(recipient -> recipient.revokeAccess(now));
+        // HAND-05에서 공유 기한을 지울 대상만 반환한다. 공개 ID 변환은 업무 서비스가 담당한다.
+        return recipients.stream()
+                .flatMap(HandoverRecipient::taskTemplateIds)
+                .collect(Collectors.toUnmodifiableSet());
     }
 }

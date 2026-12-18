@@ -9,6 +9,8 @@ CREATE TABLE `handovers` (
     handover_type VARCHAR(20) NOT NULL,
     situation VARCHAR(30) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    -- HAND-02의 동시 요청에도 소유자별 진행 중인 인계를 한 건으로 제한한다.
+    active_owner_id BIGINT GENERATED ALWAYS AS (CASE WHEN status = 'ACTIVE' THEN owner_id END) STORED,
     reason VARCHAR(255) NULL,
     scheduled_at DATETIME(6) NULL,
     started_at DATETIME(6) NULL,
@@ -18,6 +20,7 @@ CREATE TABLE `handovers` (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uk_handovers_public_id (public_id),
+    UNIQUE KEY uk_handovers_active_owner (active_owner_id),
     KEY ix_owner_history (owner_id, status, started_at),
     KEY ix_initiator_history (initiated_by, status, started_at),
     CHECK (status IN ('ACTIVE', 'ENDED')),

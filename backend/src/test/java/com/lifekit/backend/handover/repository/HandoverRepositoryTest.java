@@ -4,13 +4,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.lifekit.backend.handover.entity.Handover;
 import com.lifekit.backend.handover.entity.HandoverRecipient;
-import com.lifekit.backend.handover.entity.HandoverStatus;
 import com.lifekit.backend.handover.entity.HandoverTask;
 import com.lifekit.backend.handover.entity.HandoverTaskField;
 import com.lifekit.backend.handover.entity.HandoverTaskStatus;
 import com.lifekit.backend.handover.entity.ProgressRecordType;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +27,13 @@ import org.springframework.transaction.annotation.Transactional;
 @SpringBootTest
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "CREATE TABLE users (id BIGINT PRIMARY KEY)",
+        // V1 병합 전 브랜치에서도 동일한 회원 입력으로 외래 키를 검증한다.
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id BIGINT PRIMARY KEY, public_id VARCHAR(64), name VARCHAR(50), phone_number VARCHAR(20),
+            account_type VARCHAR(20), created_at DATETIME(6), updated_at DATETIME(6)
+        );
+        """,
         "CREATE TABLE delegations (id BIGINT PRIMARY KEY)",
         "CREATE TABLE contacts (id BIGINT PRIMARY KEY)",
         "CREATE TABLE task_templates (id BIGINT PRIMARY KEY)",
@@ -36,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_handover_tables.sql")
 class HandoverRepositoryTest {
 
-    // 선행 마이그레이션 병합 전까지 일회성 MySQL에서 외부 테이블의 참조 키만 제공한다.
+    // 외부 테이블을 포함한 검증은 개발 DB와 격리된 일회성 MySQL에서 수행한다.
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///handover");
@@ -59,7 +65,11 @@ class HandoverRepositoryTest {
 
     @BeforeEach
     void setUp() {
-        jdbc.update("INSERT INTO users VALUES (1), (2)");
+        jdbc.update("""
+                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (1, 'u_owner', '소유자', 'dummy-owner', 'GENERAL', NOW(), NOW()),
+                       (2, 'u_delegate', '대리인', 'dummy-delegate', 'GENERAL', NOW(), NOW())
+                """);
         jdbc.update("INSERT INTO delegations VALUES (3)");
         jdbc.update("INSERT INTO contacts VALUES (4)");
         jdbc.update("INSERT INTO task_templates VALUES (5), (6)");
@@ -77,13 +87,17 @@ class HandoverRepositoryTest {
         logs.save(task.record(ProgressRecordType.COMPLETE, null, now));
         flushAndClear();
 
-        assertTrue(handovers.existsByOwnerIdAndStatus(1L, HandoverStatus.ACTIVE));
-        assertTrue(handovers.findAllByOwnerIdOrderByStartedAtDescIdDesc(2L).isEmpty());
-        assertEquals(1, activeDelegatedCount());
-        handovers.findByPublicId(handover.getPublicId()).orElseThrow().end(2, now.plusHours(1));
+        assertEquals(1, handovers.findVisibleTo(1, Set.of()).size());
+        assertTrue(handovers.findVisibleTo(2, Set.of()).isEmpty());
+        assertTrue(handovers.findVisibleTo(2, Set.of(4L)).isEmpty());
+        assertTrue(handovers.findVisibleTo(99, Set.of(3L)).isEmpty());
+        assertEquals(1, handovers.findVisibleTo(2, Set.of(3L)).size());
+        var active = handovers.findByPublicId(handover.getPublicId()).orElseThrow();
+        assertEquals(Set.of(5L, 6L), active.end(2, 3L, now.plusHours(1)));
         flushAndClear();
 
-        assertEquals(0, activeDelegatedCount());
+        assertTrue(handovers.findVisibleTo(2, Set.of(3L)).isEmpty());
+        assertEquals(1, handovers.findVisibleTo(1, Set.of()).size());
         assertEquals(1, recipients.findAllByHandoverIdOrderByIdAsc(handover.getId()).size());
         var saved = tasks.findAllByRecipientHandoverIdOrderByIdAsc(handover.getId());
         assertEquals(HandoverTaskStatus.COMPLETED, saved.get(0).getStatus());
@@ -98,7 +112,7 @@ class HandoverRepositoryTest {
     void staleResponseCannotOverwriteRevocation() {
         // 첫 조회 결과를 분리한 뒤 다른 요청이 먼저 인계를 종료한 상황을 재현한다.
         flushAndClear();
-        handovers.findByPublicId(handover.getPublicId()).orElseThrow().end(1, now);
+        handovers.findByPublicId(handover.getPublicId()).orElseThrow().end(1, null, now);
         flushAndClear();
 
         task.accept(now);
@@ -107,12 +121,13 @@ class HandoverRepositoryTest {
 
     @Test
     void deletingSourceKeepsSnapshot() {
+        task.accept(now);
         UUID uid = UUID.randomUUID();
         fields.saveAndFlush(new HandoverTaskField(task, 7L, uid, "label-cipher", "value-cipher"));
         jdbc.update("DELETE FROM life_entries WHERE id = 7");
         em.clear();
 
-        var snapshot = fields.findAllByHandoverTaskIdOrderByIdAsc(task.getId()).getFirst();
+        var snapshot = fields.findReadableForTask(task.getId(), now).getFirst();
         assertNull(snapshot.getLifeEntryId());
         assertEquals(uid.toString(), snapshot.getSnapshotUid());
         assertEquals("label-cipher", snapshot.getLabelCiphertext());
@@ -125,9 +140,35 @@ class HandoverRepositoryTest {
                 tasks.saveAndFlush(recipient.assign(5, "중복", null, now.plusDays(1), now)));
     }
 
-    private int activeDelegatedCount() {
-        return handovers.findAllByDelegationIdAndInitiatedByAndStatusOrderByStartedAtDescIdDesc(
-                3L, 2L, HandoverStatus.ACTIVE).size();
+    @Test
+    void onlyOneHandoverCanBeActivePerOwner() {
+        assertThrows(DataIntegrityViolationException.class, () ->
+                handovers.saveAndFlush(new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now)));
+    }
+
+    @Test
+    void revokingTheMatchingConnectionEndsAccessButKeepsHistory() {
+        fields.save(new HandoverTaskField(task, 7L, UUID.randomUUID(), "label", "value"));
+        assertTrue(fields.isInActiveHandover(7L));
+        assertFalse(fields.isInActiveHandover(8L));
+        assertTrue(fields.findReadableForTask(task.getId(), now).isEmpty());
+        task.accept(now);
+        assertEquals(1, fields.findReadableForTask(task.getId(), now).size());
+        assertTrue(fields.findReadableForTask(task.getId(), now.plusDays(1)).isEmpty());
+        assertTrue(handovers.findActiveForRevocation(99).isEmpty());
+        var active = handovers.findActiveForRevocation(3).orElseThrow();
+        assertTrue(active.endOnDelegationRevoked(99, 2, now).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> active.endOnDelegationRevoked(3, 99, now));
+        assertEquals(Set.of(5L), active.endOnDelegationRevoked(3, 1, now));
+        assertTrue(active.endOnDelegationRevoked(3, 1, now).isEmpty());
+        flushAndClear();
+        assertTrue(handovers.findActiveForRevocation(3).isEmpty());
+        assertFalse(fields.isInActiveHandover(7L));
+        assertTrue(fields.findReadableForTask(task.getId(), now).isEmpty());
+        assertEquals(1, fields.count());
+        handovers.saveAndFlush(new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now.plusHours(1)));
+        assertEquals(2, handovers.findVisibleTo(1, Set.of()).size());
+        assertEquals(1, handovers.findVisibleTo(2, Set.of(3L)).size());
     }
 
     private void flushAndClear() {

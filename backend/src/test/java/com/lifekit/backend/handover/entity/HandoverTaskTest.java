@@ -2,7 +2,9 @@ package com.lifekit.backend.handover.entity;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class HandoverTaskTest {
@@ -23,7 +25,7 @@ class HandoverTaskTest {
         assertEquals("거절", task.getRejectionReason());
         assertThrows(IllegalStateException.class, () -> task.accept(now));
         assertFalse(task.canReadSharedInfo(now));
-        handover.end(1, now);
+        handover.end(1, null, now);
         assertEquals(HandoverTaskStatus.REJECTED, task.getStatus());
     }
 
@@ -40,7 +42,7 @@ class HandoverTaskTest {
         task.record(ProgressRecordType.COMPLETE, null, now);
         assertTrue(task.canReadSharedInfo(now));
         assertThrows(IllegalStateException.class, () -> task.record(ProgressRecordType.NOTE, "메모", now));
-        handover.end(2, now);
+        handover.end(2, 3L, now);
         assertFalse(task.canReadSharedInfo(now));
         assertEquals(HandoverTaskStatus.COMPLETED, task.getStatus());
         assertEquals(now, task.getAccessRevokedAt());
@@ -65,7 +67,7 @@ class HandoverTaskTest {
         assertThrows(IllegalStateException.class, () -> task.accept(until));
         assertThrows(IllegalStateException.class, () -> task.record(ProgressRecordType.COMPLETE, null, until));
         task.expire(until);
-        handover.end(1, until.plusHours(1));
+        handover.end(1, null, until.plusHours(1));
         assertEquals(HandoverTaskStatus.EXPIRED, task.getStatus());
         assertEquals(until, task.getAccessRevokedAt());
     }
@@ -75,14 +77,41 @@ class HandoverTaskTest {
         HandoverTask other = handover.addRecipient(7, "테스트", "dummy", now)
                 .assign(8, "다른 업무", null, until, now);
         task.accept(now);
-        assertThrows(IllegalArgumentException.class, () -> handover.end(99, now));
+        assertThrows(IllegalArgumentException.class, () -> handover.end(99, 3L, now));
         assertTrue(task.canReadSharedInfo(now));
-        handover.end(1, now);
+        assertEquals(Set.of(5L, 8L), handover.end(1, null, now));
         assertEquals(HandoverTaskStatus.REVOKED, task.getStatus());
         assertEquals(HandoverTaskStatus.REVOKED, other.getStatus());
         assertThrows(IllegalStateException.class, () -> task.record(ProgressRecordType.COMPLETE, null, now));
         assertThrows(IllegalStateException.class, () -> other.accept(now));
         assertThrows(IllegalStateException.class, () -> recipient.assign(9, "업무", null, until, now));
-        assertThrows(IllegalStateException.class, () -> handover.end(1, now));
+        assertThrows(IllegalStateException.class, () -> handover.end(1, null, now));
+    }
+
+    @Test
+    void delegateMustHaveTheSameActiveConnection() {
+        assertTrue(handover.canView(1, null));
+        assertTrue(handover.canView(2, 3L));
+        assertFalse(handover.canView(2, null));
+        assertFalse(handover.canView(2, 4L));
+        assertFalse(handover.canView(99, 3L));
+        assertThrows(IllegalArgumentException.class, () -> handover.end(2, null, now));
+        assertThrows(IllegalArgumentException.class, () -> handover.end(2, 4L, now));
+        handover.end(2, 3L, now);
+        assertFalse(handover.canView(2, 3L));
+        assertTrue(handover.canView(1, null));
+    }
+
+    @Test
+    void shareEndDateIncludesTheWholeLastDayInKorea() {
+        var lastDay = LocalDate.of(2027, 1, 31);
+        var midnightUtc = LocalDateTime.of(2027, 1, 31, 15, 0);
+        var assigned = recipient.assignThrough(6, "업무", null, lastDay, now);
+        assigned.accept(now);
+        assertEquals(midnightUtc, assigned.getShareUntil());
+        assertTrue(assigned.canReadSharedInfo(midnightUtc.minusNanos(1000)));
+        assertFalse(assigned.canReadSharedInfo(midnightUtc));
+        assertThrows(IllegalArgumentException.class,
+                () -> recipient.assignThrough(7, "업무", null, lastDay, midnightUtc));
     }
 }

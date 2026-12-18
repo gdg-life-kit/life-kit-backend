@@ -10,10 +10,14 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -56,6 +60,14 @@ public class HandoverRecipient {
         this.createdAt = Objects.requireNonNull(now);
     }
 
+    // shareEndDate 당일까지 열람할 수 있으므로 다음 날 한국 자정을 UTC로 저장한다.
+    public HandoverTask assignThrough(long templateId, String title, String description,
+                                      LocalDate shareEndDate, LocalDateTime nowUtc) {
+        LocalDateTime expiresAt = shareEndDate.plusDays(1).atStartOfDay(ZoneId.of("Asia/Seoul"))
+                .withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        return assign(templateId, title, description, expiresAt, nowUtc);
+    }
+
     public HandoverTask assign(long templateId, String title, String description,
                                LocalDateTime shareUntil, LocalDateTime now) {
         handover.requireActive();
@@ -66,5 +78,9 @@ public class HandoverRecipient {
 
     void revokeAccess(LocalDateTime now) {
         tasks.forEach(task -> task.revokeAccess(now));
+    }
+
+    Stream<Long> taskTemplateIds() {
+        return tasks.stream().map(HandoverTask::getTaskTemplateId);
     }
 }
