@@ -25,7 +25,8 @@ public class ShareExpiryScheduler {
         processor.expireTasks(service.currentPolicy());
     }
 
-    @Scheduled(cron = "${lifekit.expiry.reminder-cron:0 0 9 * * *}", zone = ShareExpiryService.KOREA)
+    // 오전 9시 이후 등록·재시작된 업무도 당일 다시 확인한다. 중복 차단은 처리 트랜잭션에서 수행한다.
+    @Scheduled(cron = "${lifekit.expiry.reminder-cron:0 * 9-23 * * *}", zone = ShareExpiryService.KOREA)
     public void notifyOwners() {
         processor.notifyOwners(service.currentPolicy());
     }

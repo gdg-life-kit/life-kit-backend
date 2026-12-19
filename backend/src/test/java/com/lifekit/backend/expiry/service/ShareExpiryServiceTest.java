@@ -16,6 +16,15 @@ class ShareExpiryServiceTest {
     private static final LocalDateTime MIDNIGHT = LocalDateTime.of(2027, 1, 24, 15, 0);
     private final ShareExpiryPolicy policy = at("2027-01-24T00:00:00Z", 7);
 
+    @Test
+    void lateRegistrationAndRestartUseActualRemainingDays() {
+        var late = at("2027-01-24T14:59:00Z", 7);
+        assertThat(late.shouldNotify(MIDNIGHT, null, false, true)).isTrue();
+        assertThat(late.shouldNotify(MIDNIGHT, late.nowUtc(), false, true)).isFalse();
+        assertThat(late.reminderMessage(MIDNIGHT)).contains("오늘");
+        assertThat(late.reminderMessage(MIDNIGHT.plusDays(2))).contains("2일");
+    }
+
     private ShareExpiryPolicy at(String instant, int days) {
         return new ShareExpiryService(Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), days).currentPolicy();
     }

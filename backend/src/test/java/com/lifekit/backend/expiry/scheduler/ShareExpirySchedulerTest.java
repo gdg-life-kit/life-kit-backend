@@ -41,7 +41,7 @@ class ShareExpirySchedulerTest {
     }
 
     @Test
-    void registersEveryMinuteAndNineAmInKorea() {
+    void registersEveryMinuteAndStartsRemindersAtNineInKorea() {
         // 한국 시간 08:58:30부터 두 작업의 다음 실행 시각을 실제 대기 없이 확인한다.
         var clock = Clock.fixed(Instant.parse("2027-01-23T23:58:30Z"), ZoneOffset.UTC);
         var scheduler = mock(TaskScheduler.class);
@@ -53,6 +53,10 @@ class ShareExpirySchedulerTest {
                     assertThat(ctx).hasNotFailed().hasSingleBean(ShareExpiryScheduler.class);
                     var triggers = ArgumentCaptor.forClass(Trigger.class);
                     verify(scheduler, times(2)).schedule(any(Runnable.class), triggers.capture());
+                    var late = Clock.fixed(Instant.parse("2027-01-24T11:25:30Z"), ZoneOffset.UTC);
+                    assertThat(triggers.getAllValues())
+                            .extracting(trigger -> trigger.nextExecution(new SimpleTriggerContext(late)))
+                            .containsOnly(Instant.parse("2027-01-24T11:26:00Z"));
                     assertThat(triggers.getAllValues())
                             .extracting(trigger -> trigger.nextExecution(new SimpleTriggerContext(clock)))
                             .containsExactlyInAnyOrder(Instant.parse("2027-01-23T23:59:00Z"),

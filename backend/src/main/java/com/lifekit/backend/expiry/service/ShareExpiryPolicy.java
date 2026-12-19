@@ -1,6 +1,9 @@
 package com.lifekit.backend.expiry.service;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 /**
  * 시각은 모두 UTC다. 요청 처리 시에는 스케줄러와 무관하게 현재 정책을 다시 얻어 검사한다.
@@ -20,6 +23,18 @@ public record ShareExpiryPolicy(LocalDateTime nowUtc, LocalDateTime reminderLimi
     public boolean shouldRevokeAccess(LocalDateTime shareUntilUtc, LocalDateTime accessRevokedAt) {
         // 완료·거절 업무도 열람 권한은 회수한다. 응답 상태 보존은 HandoverTask.expire에 맡긴다.
         return accessRevokedAt == null && isExpired(shareUntilUtc);
+    }
+
+    // 종료 시각은 마지막 공유일 다음 날 0시다. 남은 시간 대신 한국 날짜 차이를 사용한다.
+    public String reminderMessage(LocalDateTime shareUntilUtc) {
+        if (!isWithinDeadline(shareUntilUtc)) {
+            throw new IllegalArgumentException("유효한 공유 기한이 필요합니다.");
+        }
+        var zone = ZoneId.of(ShareExpiryService.KOREA);
+        var today = nowUtc.atOffset(ZoneOffset.UTC).atZoneSameInstant(zone).toLocalDate();
+        var lastDay = shareUntilUtc.minusNanos(1).atOffset(ZoneOffset.UTC).atZoneSameInstant(zone).toLocalDate();
+        long days = ChronoUnit.DAYS.between(today, lastDay);
+        return days == 0 ? "오늘 업무 공유가 종료됩니다." : "업무 공유 종료까지 " + days + "일 남았습니다.";
     }
 
     public boolean shouldNotify(LocalDateTime shareUntilUtc, LocalDateTime expiryNotifiedAt,
