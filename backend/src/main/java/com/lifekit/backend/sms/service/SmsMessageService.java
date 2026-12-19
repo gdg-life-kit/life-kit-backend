@@ -61,17 +61,36 @@ public class SmsMessageService {
         SmsSender.Result result = send(claimed, sender);
         transaction.executeWithoutResult(status -> {
             SmsMessage message = repository.lockById(id).orElseThrow();
-            switch (result) {
-                case SmsSender.Accepted accepted -> message.sent(accepted.providerMessageId(), now());
-                case SmsSender.Rejected rejected -> message.failed(rejected.reason(), now(), delays);
-            }
+            applyResult(message, result);
         });
         return true;
     }
 
+    // 제공자 조회로 접수 여부가 확정된 경우에만 호출한다. 조회 자체는 DB 잠금 밖에서 수행한다.
+    @Transactional
+    public boolean reconcile(SmsSender.Attempt attempt, SmsSender.Result result) {
+        Objects.requireNonNull(result);
+        if (result instanceof SmsSender.Rejected rejected && rejected.reason() == SmsMessage.Failure.UNKNOWN) {
+            return false;
+        }
+        var message = repository.lockById(attempt.messageId()).orElseThrow();
+        if (!message.reopenUnknown(attempt.number())) {
+            return false;
+        }
+        applyResult(message, result);
+        return true;
+    }
+
+    private void applyResult(SmsMessage message, SmsSender.Result result) {
+        switch (result) {
+            case SmsSender.Accepted accepted -> message.sent(accepted.providerMessageId(), now());
+            case SmsSender.Rejected rejected -> message.failed(rejected.reason(), now(), delays);
+        }
+    }
+
     private SmsSender.Result send(SmsMessage message, SmsSender sender) {
         try {
-            return Objects.requireNonNull(sender.sendTaskRequest(message.getId(),
+            return Objects.requireNonNull(sender.sendTaskRequest(new SmsSender.Attempt(message.getId(), message.getRetryCount() + 1),
                     message.getHandoverTaskId(), message.getRecipientPhoneNumber()));
         } catch (RuntimeException e) {
             // 제공자가 접수한 뒤 응답만 유실됐을 수도 있다. 예외 원문에는 개인정보가 포함될 수 있다.

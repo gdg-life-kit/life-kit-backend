@@ -98,6 +98,15 @@ public class SmsMessage {
         }
     }
 
+    // UNKNOWN 상태의 동일 시도만 복구한다. 늦게 도착한 이전 시도의 결과는 무시한다.
+    public boolean reopenUnknown(int attemptNumber) {
+        if (failureCode != Failure.UNKNOWN || attemptNumber != retryCount + 1) {
+            return false;
+        }
+        failureCode = null;
+        return true;
+    }
+
     private void requireClaim() {
         if (status != SmsDeliveryStatus.QUEUED || lastAttemptAt == null
                 || nextRetryAt != null || failureCode != null) {

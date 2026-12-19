@@ -8,7 +8,14 @@ public interface SmsSender {
 
     // #29 연동 시 발송 직전에 업무 접근 권한을 확인하고 링크를 생성한다.
     // 대기열에는 링크 원문을 남기지 않는다.
-    Result sendTaskRequest(long messageId, long handoverTaskId, String phone);
+    // 동일 시도의 접수 조회에는 같은 키를 쓰고, 확정 실패 후 재시도에만 번호를 증가시킨다.
+    record Attempt(long messageId, int number) {
+        public String providerKey() {
+            return messageId + "-" + number;
+        }
+    }
+
+    Result sendTaskRequest(Attempt attempt, long handoverTaskId, String phone);
 
     sealed interface Result permits Accepted, Rejected {}
 

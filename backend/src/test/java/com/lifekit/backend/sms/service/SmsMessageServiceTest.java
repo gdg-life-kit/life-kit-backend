@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "CREATE TABLE handover_tasks (id BIGINT PRIMARY KEY)",
-        "INSERT INTO handover_tasks VALUES (1),(2),(3),(4),(5),(6),(7)"
+        "INSERT INTO handover_tasks VALUES (1),(2),(3),(4),(5),(6),(7),(8)"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_sms_messages.sql")
 class SmsMessageServiceTest {
@@ -55,7 +55,7 @@ class SmsMessageServiceTest {
         assertThat(repository.findById(first).orElseThrow().getStatus()).isEqualTo(FAILED);
         var sent = repository.findById(second).orElseThrow();
         assertThat(sent.getStatus()).isEqualTo(SENT);
-        assertThat(sent.getProviderMessageId()).isEqualTo("local-" + second);
+        assertThat(sent.getProviderMessageId()).isEqualTo("local-" + second + "-1");
         assertThat(service.dueIds(20)).doesNotContain(first, second);
     }
 
@@ -91,6 +91,29 @@ class SmsMessageServiceTest {
         assertThat(held.getNextRetryAt()).isNull();
         assertThat(service.dueIds(20)).doesNotContain(id);
         assertThat(service.dispatch(id, local)).isFalse();
+        var attempt = new SmsSender.Attempt(id, 1);
+        var accepted = new SmsSender.Accepted("confirmed");
+        assertThat(service.reconcile(attempt, accepted)).isTrue();
+        assertThat(service.reconcile(attempt, accepted)).isFalse();
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(SENT);
+    }
+
+    @Test
+    void confirmedRejectionReschedulesOnlyTheMatchingAttempt() {
+        long id = service.enqueue(8, "dummy-test");
+        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(UNKNOWN));
+        var rejected = new SmsSender.Rejected(TEMPORARY);
+        assertThat(service.reconcile(new SmsSender.Attempt(id, 2), rejected)).isFalse();
+        assertThat(service.reconcile(new SmsSender.Attempt(id, 1), rejected)).isTrue();
+        assertThat(repository.findById(id).orElseThrow().getNextRetryAt()).isNotNull();
+    }
+
+    @Test
+    void disablesMockSenderForMixedProfiles() {
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withInitializer(ctx -> ctx.getEnvironment().setActiveProfiles("local", "prod"))
+                .withUserConfiguration(LocalSmsSender.class)
+                .run(ctx -> assertThat(ctx).hasNotFailed().doesNotHaveBean(LocalSmsSender.class));
     }
 
     @Test
