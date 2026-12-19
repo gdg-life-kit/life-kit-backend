@@ -34,7 +34,7 @@ docker compose logs --tail 100 backend
 
 MySQL 8.4에서 애플리케이션 계정의 쿼리가 성공하면 백엔드가 시작됩니다. Java 25 빌드 단계에서 Gradle Wrapper로 `bootJar`를 만들고 실행 이미지에는 JRE와 JAR만 넣습니다. 이미지 빌드와 테스트는 별도로 실행합니다.
 
-백엔드는 컨테이너 내부에서 `mysql:3306`을 사용합니다. 로컬 DB 설정 유입을 막기 위해 리소스 루트의 `application*.yaml`, `application*.yml`, `application*.properties`는 이미지에서 제외합니다. 필요한 설정은 Compose의 백엔드 환경변수로 전달합니다. 추후 인증·암호화 기능 병합 시 해당 기능의 필수 환경변수도 추가해야 합니다.
+백엔드는 컨테이너 내부에서 `mysql:3306`을 사용합니다. 로컬 DB 설정 유입을 막기 위해 리소스 루트의 `application*.yaml`, `application*.yml`, `application*.properties`는 기본적으로 이미지에서 제외합니다. 예외로 공통 기본값 전용 `application-common.yaml`은 포함하고 Compose에서 선택적으로 불러옵니다. 개인 환경값은 이 파일에 넣지 않습니다. DB 접속 정보 등은 Compose의 백엔드 환경변수로 전달합니다. 추후 인증·암호화 기능 병합 시 해당 기능의 필수 환경변수도 추가해야 합니다.
 
 로그에서 `Started BackendApplication`과 Flyway 초기화 결과를 확인합니다. `docker compose ps`에서 백엔드가 실행 중이어도 Spring 초기화에는 시간이 걸립니다. 초기 프로젝트의 경우 `curl -i -H "Accept: application/json" http://127.0.0.1:8080/` 요청에 Spring Security가 401을 반환할 수 있습니다. Windows PowerShell에서는 `curl.exe`를 사용합니다.
 
@@ -56,22 +56,35 @@ IntelliJ의 BackendApplication 실행 구성에 아래 환경변수를 지정합
 
 DB_PORT 또는 DB_NAME을 변경했다면 JDBC URL에도 반영합니다. 전체 실행으로 돌아갈 때는 같은 포트의 IntelliJ 서버를 먼저 중지합니다.
 
+### 로컬 휴대폰 인증 (#7 반영 후)
+
+`docker compose up -d --wait mysql`로 DB만 시작합니다. IntelliJ에서는 local 프로필만 활성화하고 `SERVER_ADDRESS=127.0.0.1`로 바인딩합니다. 실행 구성에 `AUTH_OTP_SECRET`, `AUTH_LOCAL_TEST_ENABLED=true`, `AUTH_LOCAL_TEST_PHONE`, `AUTH_LOCAL_TEST_CODE`를 지정합니다. 테스트 전용 번호와 코드는 개인 실행 구성에서 관리하고 공유하지 않습니다. 컨테이너에 로컬 인증 설정을 전달하지 않습니다.
+
 ## 테스트 및 종료
 
-Gradle 테스트 프로세스에도 위 환경변수를 전달합니다. 예를 들어 기본 예시 파일 형식과 영문·숫자 암호를 사용하는 PowerShell에서는 다음과 같이 실행합니다.
+개발 DB와 분리하려면 루트에서 `.env.example`을 `.env.test`로 복사한 뒤 DB_NAME을 life_kit_test, DB_PORT를 3308, DB_USERNAME을 lifekit_test로 바꾸고 두 암호를 테스트 전용으로 설정합니다. 새 PowerShell에서 실행합니다. 아래 예시는 영문·숫자 암호를 사용합니다. Compose 프로젝트 이름을 분리해 테스트용 볼륨만 사용합니다.
 
 ```powershell
-$config = Get-Content .env -Raw | ConvertFrom-StringData
-$env:SPRING_DATASOURCE_URL = "jdbc:mysql://127.0.0.1:$($config.DB_PORT)/$($config.DB_NAME)"
-$env:SPRING_DATASOURCE_USERNAME = $config.DB_USERNAME
-$env:SPRING_DATASOURCE_PASSWORD = $config.DB_PASSWORD
+$config = Get-Content .env.test -Raw | ConvertFrom-StringData
+if ($config.DB_NAME -ne 'life_kit_test' -or $config.DB_PORT -ne '3308') { throw '테스트 DB 설정을 확인하세요.' }
+docker compose -p life-kit-test --env-file .env.test up -d --wait mysql
+if ($LASTEXITCODE) { throw '테스트 DB 시작 실패' }
+$env:TEST_DB_URL = 'jdbc:mysql://127.0.0.1:3308/life_kit_test'
+$env:TEST_DB_USERNAME = $config.DB_USERNAME
+$env:TEST_DB_PASSWORD = $config.DB_PASSWORD
+$env:SPRING_DATASOURCE_URL = $env:TEST_DB_URL
+$env:SPRING_DATASOURCE_USERNAME = $env:TEST_DB_USERNAME
+$env:SPRING_DATASOURCE_PASSWORD = $env:TEST_DB_PASSWORD
 $env:SPRING_JPA_HIBERNATE_DDL_AUTO = 'none'
 Set-Location backend
 .\gradlew.bat build
 Set-Location ..
+docker compose -p life-kit-test --env-file .env.test down
 ```
 
 macOS/Linux에서는 같은 환경변수를 설정하고 `backend`에서 `./gradlew build`를 실행합니다. Flyway SQL은 `backend/src/main/resources/db/migration`에 포함된 버전만 적용됩니다. 최초 브랜치에 SQL이 없다면 이력 테이블이 비어 있어도 정상입니다.
+
+인증·생활 정보·카카오 기능을 병합할 때는 해당 브랜치의 필수 환경변수와 Flyway 버전을 대조합니다. `flyway_schema_history`에서 성공 여부를 확인하고 회원·인증 테스트가 건너뛰어지지 않았는지 Gradle 보고서를 확인합니다.
 
 - 종료할 때는 `docker compose down`을 사용합니다. 다음 실행에서도 `mysql-data` 볼륨을 재사용합니다.
 - `down -v`는 DB 볼륨까지 삭제하므로 일반 종료에 사용하지 않습니다.

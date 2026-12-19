@@ -6,8 +6,10 @@
 !settings.gradle
 !src/main/java/**
 !src/main/resources/**
-# The working copy may contain personal DB credentials.
+# Never copy a locally edited datasource or profile into an image.
 src/main/resources/application*.yaml
 src/main/resources/application*.yml
 src/main/resources/application*.properties
+# Only reviewed, non-secret shared defaults are imported by Compose.
+!src/main/resources/application-common.yaml
 **/.env*
