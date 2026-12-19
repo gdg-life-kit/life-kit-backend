@@ -41,6 +41,22 @@ class IdempotencyServiceTest {
     private final String key = UUID.randomUUID().toString();
     private final Runnable allowed = () -> {};
 
+    @Test
+    void replayBypassesOnlyTheNewOperationGuard() {
+        Runnable closed = () -> { throw new IllegalStateException("이미 완료"); };
+        var end = IdempotencyRequest.end(1, "ho_a", key);
+        service.execute(end, allowed, allowed, () -> 1);
+        service.execute(progress(1), allowed, allowed, () -> 4);
+        assertThat(service.execute(end, allowed, closed, () -> 2))
+                .isEqualTo(new IdempotencyService.Result(1, true));
+        assertThat(service.execute(progress(1), allowed, closed, () -> 5))
+                .isEqualTo(new IdempotencyService.Result(4, true));
+        var other = IdempotencyRequest.progress(1, UUID.randomUUID().toString(),
+                json.createObjectNode().put("type", "COMPLETE"));
+        assertThatThrownBy(() -> service.execute(other, allowed, closed, () -> 5))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     private IdempotencyRequest start(int version) {
         var body = json.createObjectNode().put("settingsVersion", version);
         body.putArray("taskIds").add("t1");
