@@ -1,9 +1,17 @@
 # Life Kit ERD v1.1 공동 검토안
 
-[v1.0 원본](LIFE%20KIT%20ERD%20v1.0.sql)과 [팀 OpenAPI v0.2.0](https://github.com/gdg-life-kit/life-kit-backend/blob/53649572f2708cb54c5766a11eb0a79fb6328c96/docs/openapi.yaml)의 백엔드 B 담당 API 11개를 기준으로 작성했습니다.
-[v1.1 SQL](LIFE%20KIT%20ERD%20v1.1.sql)은 빈 스키마를 가정한 22개 테이블의 설계안입니다. 앞의 5개는 [PR #19의 Flyway V1~V5](https://github.com/gdg-life-kit/life-kit-backend/tree/742f711467e11f4973ac06c7ac0f5a98fd152851/backend/src/main/resources/db/migration)와 동일한 정의이며 나머지 17개는 공동 검토 대상입니다. 기존 DB에 직접 실행하지 않습니다.
+[v1.0 원본](LIFE%20KIT%20ERD%20v1.0.sql)과 팀 OpenAPI v0.3.0을 기준으로 작성했습니다.
+[v1.1 SQL](LIFE%20KIT%20ERD%20v1.1.sql)은 빈 스키마용 25개 테이블 검토안입니다. 기존 DB에 직접 적용하지 않습니다.
 
-**핵심 결정은 업무 요청 한 건마다 문자와 토큰을 분리하는 것입니다.** 같은 담당자가 두 업무를 맡으면 문자를 두 통 받습니다. 한 업무의 발송 실패나 거절이 다른 업무의 상태와 열람 권한에 영향을 주지 않습니다.
+## 마이그레이션과 연동 기준
+
+- V1~V5는 #19 기준입니다. V6~V9는 [#39의 3be67b5](https://github.com/gdg-life-kit/life-kit-backend/tree/3be67b5/backend/src/main/resources/db/migration) 기준이며 병합 시 버전을 재확인합니다.
+- V6·V7은 대리인 표시 이름, 관계와 최초 응답 시각을 포함합니다. 본인별 PENDING 또는 ACTIVE 연결을 합쳐 한 건만 허용합니다. 응답 재처리 시 responded_at을 덮어쓰지 않습니다.
+- V8은 연락처, 업무, 공개 설정, 공유 항목 및 대리인 권한을 관리합니다. 공유 종료일이 바뀔 때만 expiry_notified_at을 초기화합니다.
+- V9 후보는 kakao_accounts, kakao_auth_flows, kakao_signup_tokens입니다. B 영역의 마이그레이션 번호는 아직 배정하지 않습니다.
+- notification_settings는 회원당 한 행입니다. 알림 재시도에는 수신자·유형·이벤트 키를 유지합니다. 만료 예고 키에는 업무와 공유 기한을 함께 사용합니다.
+- 잠금 순서 제안은 멱등성 키 → 소유자 → 연결 → 인계 → 업무 → 생활 정보 → 토큰입니다. 같은 종류는 내부 ID 오름차순으로 잠급니다. LIFE-03과 TASK 변경에서 연결의 settings_version을 같은 트랜잭션에 갱신하고 HAND-02는 잠금 후 다시 비교합니다. 실제 순서는 A 담당자와 통합 전에 확정합니다.
+- HAND-05 재시도는 최초 종료의 ended_at과 해당 인계에 배정한 업무의 공개 ID 목록으로 응답을 복원합니다. 현재 설정의 기한을 다시 초기화하지 않습니다. 업무 삭제 후에도 해당 ID를 복원할 수 있는지 통합 시 검증합니다.
 
 ## v1.0 대비 변경
 
