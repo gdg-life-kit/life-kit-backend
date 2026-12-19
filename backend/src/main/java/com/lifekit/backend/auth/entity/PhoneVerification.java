@@ -1,0 +1,128 @@
+package com.lifekit.backend.auth.entity;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Table(name = "phone_verifications")
+public class PhoneVerification {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "challenge_id",
+            nullable = false, unique = true, length = 64)
+    private String challengeId;
+
+    @Column(name = "phone_number",
+            nullable = false, length = 20)
+    private String phoneNumber;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private VerificationPurpose purpose;
+
+    @Column(name = "code_hash")
+    private String codeHash;
+
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount;
+
+    @Column(name = "send_count", nullable = false)
+    private int sendCount;
+
+    @Column(name = "send_window_started_at", nullable = false)
+    private LocalDateTime sendWindowStartedAt;
+
+    @Column(name = "expires_at", nullable = false)
+    private LocalDateTime expiresAt;
+
+    @Column(name = "verified_at")
+    private LocalDateTime verifiedAt;
+
+    @Column(name = "proof_token_hash", unique = true)
+    private String proofTokenHash;
+
+    @Column(name = "proof_expires_at")
+    private LocalDateTime proofExpiresAt;
+
+    @Column(name = "consumed_at")
+    private LocalDateTime consumedAt;
+
+    @Column(name = "created_at", nullable = false)
+    private LocalDateTime createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
+    public PhoneVerification(
+            String challengeId,
+            String phoneNumber,
+            VerificationPurpose purpose,
+            String codeHash,
+            LocalDateTime now,
+            LocalDateTime expiresAt) {
+
+        this.challengeId = challengeId;
+        this.phoneNumber = phoneNumber;
+        this.purpose = purpose;
+        this.codeHash = codeHash;
+        this.expiresAt = expiresAt;
+        this.attemptCount = 0;
+        this.sendCount = 1;
+        this.sendWindowStartedAt = now;
+        this.createdAt = now;
+        this.updatedAt = now;
+    }
+
+    public void resend(
+            String challengeId,
+            String codeHash,
+            LocalDateTime now,
+            LocalDateTime expiresAt) {
+
+        if (!now.isBefore(sendWindowStartedAt.plusHours(1))) {
+            this.sendCount = 0;
+            this.sendWindowStartedAt = now;
+        }
+
+        this.challengeId = challengeId;
+        this.codeHash = codeHash;
+        this.expiresAt = expiresAt;
+        this.attemptCount = 0;
+        this.sendCount++;
+        this.verifiedAt = null;
+        this.proofTokenHash = null;
+        this.proofExpiresAt = null;
+        this.consumedAt = null;
+        this.updatedAt = now;
+    }
+
+    public void increaseAttemptCount(LocalDateTime now) {
+        this.attemptCount++;
+        this.updatedAt = now;
+    }
+
+    public void verify(String proofTokenHash,
+                       LocalDateTime proofExpiresAt,
+                       LocalDateTime now) {
+
+        this.verifiedAt = now;
+        this.proofTokenHash = proofTokenHash;
+        this.proofExpiresAt = proofExpiresAt;
+        this.codeHash = null;
+        this.updatedAt = now;
+    }
+
+    public void consume(LocalDateTime now) {
+        this.consumedAt = now;
+        this.updatedAt = now;
+    }
+}
