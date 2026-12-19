@@ -15,8 +15,8 @@ class NotificationTest {
     @EnumSource(value = NotificationType.class, names = "DELEGATION_.*", mode = EnumSource.Mode.MATCH_ALL)
     void delegationNotificationsNeedADetailTarget(NotificationType type) {
         assertThatIllegalArgumentException().isThrownBy(() ->
-                new Notification(1, type, "제목", "내용", null, null, null, now));
-        Notification saved = new Notification(1, type, "제목", "내용", 2L, null, null, now);
+                new Notification("event", 1, type, "제목", "내용", null, null, null, now));
+        Notification saved = new Notification("event", 1, type, "제목", "내용", 2L, null, null, now);
         assertThat(saved.getDelegationId()).isEqualTo(2L);
         assertThat(saved.isRead()).isFalse();
         assertThat(saved.getPublicId()).startsWith("nt_");
@@ -33,7 +33,15 @@ class NotificationTest {
         assertThatIllegalArgumentException().isThrownBy(() -> create(title, null));
     }
 
+    @Test
+    void requiresNavigationTargetForRejectionAndExpiry() {
+        for (var type : java.util.List.of(NotificationType.TASK_REJECTED, NotificationType.EXPIRING_SOON)) {
+            assertThatIllegalArgumentException().isThrownBy(() ->
+                    new Notification("event", 1, type, "제목", "내용", null, null, null, now));
+        }
+    }
+
     private Notification create(String title, String message) {
-        return new Notification(1, NotificationType.EXPIRING_SOON, title, message, null, null, 1L, now);
+        return new Notification("event", 1, NotificationType.EXPIRING_SOON, title, message, null, null, 1L, now);
     }
 }

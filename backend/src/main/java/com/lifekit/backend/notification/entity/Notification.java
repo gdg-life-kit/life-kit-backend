@@ -40,11 +40,14 @@ public class Notification {
     @Column(name = "is_read", nullable = false)
     private boolean read;
 
+    @Column(name = "event_key", nullable = false, length = 128, updatable = false)
+    private String eventKey;
+
     private Long delegationId;
     private Long handoverId;
     private Long taskTemplateId;
 
-    public Notification(long userId, NotificationType type, String title, String message,
+    public Notification(String eventKey, long userId, NotificationType type, String title, String message,
                         Long delegationId, Long handoverId, Long taskTemplateId, LocalDateTime createdAt) {
         this.type = Objects.requireNonNull(type);
         if (userId <= 0 || invalidId(delegationId) || invalidId(handoverId) || invalidId(taskTemplateId)) {
@@ -54,6 +57,16 @@ public class Notification {
         if (type.requiresDelegation() && delegationId == null) {
             throw new IllegalArgumentException("대리인 지정 알림에는 연결 ID가 필요합니다.");
         }
+        if (type == NotificationType.TASK_REJECTED && handoverId == null) {
+            throw new IllegalArgumentException("업무 거절 알림에는 인계 ID가 필요합니다.");
+        }
+        if (type == NotificationType.EXPIRING_SOON && taskTemplateId == null) {
+            throw new IllegalArgumentException("만료 예정 알림에는 업무 ID가 필요합니다.");
+        }
+        if (eventKey == null || !eventKey.matches("[A-Za-z0-9:._-]{1,128}")) {
+            throw new IllegalArgumentException("알림 이벤트 키가 올바르지 않습니다.");
+        }
+        this.eventKey = eventKey;
         this.publicId = "nt_" + UUID.randomUUID();
         this.userId = userId;
         this.title = validateText(title, 100);

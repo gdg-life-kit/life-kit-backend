@@ -64,14 +64,28 @@ class NotificationRepositoryTest {
         assertThat(items.getFirst().taskId()).isEqualTo("tk_example");
     }
 
+    @Test
+    void replayPreservesReadStateAndAllowsNewDeadline() {
+        var first = service.create("5:20270101", 1, EXPIRING_SOON, "예정", "내용", null, null, 5L);
+        service.markRead(1, first);
+        assertThat(service.create("5:20270101", 1, EXPIRING_SOON, "재시도", "내용", null, null, 5L))
+                .isEqualTo(first);
+        assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
+            assertThat(item.read()).isTrue();
+            assertThat(item.title()).isEqualTo("예정");
+        });
+        assertThat(service.create("5:20270102", 1, EXPIRING_SOON, "예정", "내용", null, null, 5L))
+                .isNotEqualTo(first);
+    }
+
     private String saveAt(LocalDateTime time) {
-        return repository.save(new Notification(1, TASK_REJECTED, "업무 거절", "내용", null, 4L, 5L, time))
+        return repository.save(new Notification(java.util.UUID.randomUUID().toString(), 1, TASK_REJECTED, "업무 거절", "내용", null, 4L, 5L, time))
                 .getPublicId();
     }
 
     @Test
     void returnsPublicDelegationIdAndOmitsAbsentLinks() {
-        String id = service.create(1, DELEGATION_INVITED, "지정 요청", "내용", 3L, null, null);
+        String id = service.create("event", 1, DELEGATION_INVITED, "지정 요청", "내용", 3L, null, null);
         String json = mapper.writeValueAsString(service.inbox(1));
         assertThat(json).contains(id, "dl_example", "DELEGATION_INVITED")
                 .doesNotContain("userId", "taskId", "handoverId", "null");
@@ -79,7 +93,7 @@ class NotificationRepositoryTest {
 
     @Test
     void repeatedReadChangesOneRowOnly() {
-        String id = service.create(1, DELIVERY_FAILED, "발송 실패", "내용", null, 4L, 5L);
+        String id = service.create("event", 1, DELIVERY_FAILED, "발송 실패", "내용", null, 4L, 5L);
         service.markRead(1, id);
         service.markRead(1, id);
         assertThat(repository.markUnreadAsRead(1, id)).isZero();
@@ -90,7 +104,7 @@ class NotificationRepositoryTest {
 
     @Test
     void hidesForeignAndMissingNotifications() {
-        String id = service.create(1, EXPIRING_SOON, "만료 예정", "내용", null, null, 5L);
+        String id = service.create("event", 1, EXPIRING_SOON, "만료 예정", "내용", null, null, 5L);
         assertThatThrownBy(() -> service.markRead(2, id)).isInstanceOf(NoSuchElementException.class);
         assertThatThrownBy(() -> service.markRead(1, "nt_missing")).isInstanceOf(NoSuchElementException.class);
         assertThat(service.inbox(1).items().getFirst().read()).isFalse();

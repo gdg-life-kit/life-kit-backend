@@ -11,6 +11,24 @@ public interface NotificationRepository extends Repository<Notification, Long> {
 
     Notification save(Notification notification);
 
+    // 최초 알림의 공개 ID, 문구, 읽음 상태를 유지한다. 동시 생성도 DB 유니크 키로 직렬화한다.
+    @Modifying
+    @Query(value = """
+            INSERT INTO notifications (public_id, user_id, event_key, notification_type, title, message,
+                                       delegation_id, handover_id, task_template_id, created_at)
+            VALUES (:#{#item.publicId}, :#{#item.userId}, :#{#item.eventKey}, :#{#item.type.name()},
+                    :#{#item.title}, :#{#item.message}, :#{#item.delegationId}, :#{#item.handoverId},
+                    :#{#item.taskTemplateId}, :#{#item.createdAt})
+            ON DUPLICATE KEY UPDATE id = id
+            """, nativeQuery = true)
+    void insertOnce(Notification item);
+
+    @Query(value = """
+            SELECT public_id FROM notifications
+            WHERE user_id = :userId AND notification_type = :type AND event_key = :eventKey FOR UPDATE
+            """, nativeQuery = true)
+    java.util.Optional<String> findEventId(long userId, String type, String eventKey);
+
     interface InboxRow {
         String getNotificationId();
         String getType();

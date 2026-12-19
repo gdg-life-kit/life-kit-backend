@@ -16,7 +16,7 @@ class NotificationServiceTest {
     @Test
     void rejectsMissingDelegationBeforeSaving() {
         assertThatIllegalArgumentException().isThrownBy(() ->
-                service.create(1, NotificationType.DELEGATION_REJECTED, "제목", "내용", null, null, null));
+                service.create("event", 1, NotificationType.DELEGATION_REJECTED, "제목", "내용", null, null, null));
         verifyNoInteractions(repository);
     }
 

@@ -3,6 +3,7 @@ CREATE TABLE notifications (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     public_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     user_id BIGINT NOT NULL,
+    event_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     handover_id BIGINT NULL,
     delegation_id BIGINT NULL,
     task_template_id BIGINT NULL,
@@ -12,6 +13,9 @@ CREATE TABLE notifications (
     is_read BOOLEAN NOT NULL DEFAULT FALSE,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     UNIQUE KEY uk_notifications_public_id (public_id),
+    UNIQUE KEY uk_notification_event (user_id, notification_type, event_key),
+    CHECK (notification_type <> 'TASK_REJECTED' OR handover_id IS NOT NULL),
+    CHECK (notification_type <> 'EXPIRING_SOON' OR task_template_id IS NOT NULL),
     KEY ix_inbox (user_id, created_at, id),
     KEY ix_unread (user_id, is_read),
     CHECK (notification_type NOT IN ('DELEGATION_INVITED', 'DELEGATION_ACCEPTED', 'DELEGATION_REJECTED')

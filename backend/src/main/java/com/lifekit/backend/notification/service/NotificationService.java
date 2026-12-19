@@ -20,11 +20,14 @@ public class NotificationService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final NotificationRepository repository;
 
-    public String create(long userId, NotificationType type, String title, String message,
+    // 발행자가 검증한 수신자와 참조 ID를 전달한다. 재시도에는 같은 키(예: 업무 ID와 공유 기한)를 사용한다.
+    // 키와 문구에는 생활 정보 원문이나 문자 링크를 포함하지 않는다.
+    public String create(String eventKey, long userId, NotificationType type, String title, String message,
                          Long delegationId, Long handoverId, Long taskTemplateId) {
-        Notification notification = new Notification(userId, type, title, message,
+        Notification notification = new Notification(eventKey, userId, type, title, message,
                 delegationId, handoverId, taskTemplateId, LocalDateTime.now(ZoneOffset.UTC));
-        return repository.save(notification).getPublicId();
+        repository.insertOnce(notification);
+        return repository.findEventId(userId, type.name(), eventKey).orElseThrow();
     }
 
     // NOTI-01, 02의 userId는 인증된 회원의 내부 ID를 사용한다.
