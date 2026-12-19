@@ -61,11 +61,18 @@ public class TaskAccessTokenService {
         if (shareUntilUtc == null) {
             throw new IllegalArgumentException("공유 종료 시각이 필요합니다.");
         }
+        repository.lockActiveHandover(handoverTaskId).orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        var deadline = repository.lockPendingDeadline(handoverTaskId)
+                .orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        if (!deadline.equals(shareUntilUtc.truncatedTo(ChronoUnit.MICROS))) {
+            throw new TaskLinkException(ACCESS_ENDED);
+        }
         LocalDateTime now = nowUtc();
-        LocalDateTime deadline = shareUntilUtc.truncatedTo(ChronoUnit.MICROS);
         if (!now.isBefore(deadline)) {
             throw new TaskLinkException(ACCESS_ENDED);
         }
+        // 재발송이 확정된 경우에만 재발급한다. 새 토큰 저장 실패 시 회수도 함께 롤백된다.
+        repository.revokeByTaskIds(Set.of(handoverTaskId), now);
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String value = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -76,6 +83,14 @@ public class TaskAccessTokenService {
     // 업무 ID는 요청에서 받지 않는다. 이후 LINK 처리에서 해당 업무의 현재 상태와 인계 종료 여부를 검사한다.
     @Transactional(readOnly = true)
     public long resolveTaskId(String token) {
+        return resolve(token).handoverTaskId();
+    }
+
+    // 감사 기록 및 LINK-04 주체 식별용 내부 값이다. 외부 응답에는 노출하지 않는다.
+    public record VerifiedAccess(long tokenId, long handoverTaskId) {}
+
+    @Transactional(readOnly = true)
+    public VerifiedAccess resolve(String token) {
         if (token == null || !TOKEN_FORMAT.matcher(token).matches()) {
             throw new TaskLinkException(INVALID_LINK);
         }
@@ -84,7 +99,7 @@ public class TaskAccessTokenService {
         if (access.endedAt(nowUtc())) {
             throw new TaskLinkException(ACCESS_ENDED);
         }
-        return access.handoverTaskId();
+        return new VerifiedAccess(access.id(), access.handoverTaskId());
     }
 
     public int revokeForTasks(Set<Long> handoverTaskIds) {

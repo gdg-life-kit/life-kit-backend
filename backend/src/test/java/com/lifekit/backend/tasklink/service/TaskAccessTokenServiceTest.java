@@ -36,9 +36,11 @@ class TaskAccessTokenServiceTest {
     @Test
     void expiryIsExclusiveEvenWithoutScheduledCleanup() {
         var before = at(midnightInKorea.minusNanos(1000));
+        when(repository.lockActiveHandover(7)).thenReturn(Optional.of(1L));
+        when(repository.lockPendingDeadline(7)).thenReturn(Optional.of(midnightInKorea));
         String token = before.issue(7, midnightInKorea).forDelivery();
         when(repository.findByTokenHash(anyString())).thenReturn(
-                Optional.of(new Access(7, midnightInKorea, null)));
+                Optional.of(new Access(11, 7, midnightInKorea, null)));
         assertThat(before.resolveTaskId(token)).isEqualTo(7);
         assertThatThrownBy(() -> service.resolveTaskId(token))
                 .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
@@ -48,6 +50,8 @@ class TaskAccessTokenServiceTest {
 
     @Test
     void doesNotPrintTheDeliverySecret() {
+        when(repository.lockActiveHandover(1)).thenReturn(Optional.of(1L));
+        when(repository.lockPendingDeadline(1)).thenReturn(Optional.of(midnightInKorea.plusHours(1)));
         var issued = service.issue(1, midnightInKorea.plusHours(1));
         assertThat(issued.forDelivery().matches("[A-Za-z0-9_-]{43}")).isTrue();
         assertThat(issued.toString()).isEqualTo("[REDACTED]");

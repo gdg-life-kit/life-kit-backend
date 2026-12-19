@@ -10,10 +10,26 @@ import org.springframework.data.repository.Repository;
 
 public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, Long> {
 
+    // 종료 처리와 같은 순서로 인계 → 업무를 잠근 뒤 발급 가능 여부를 다시 읽는다.
+    @Query(value = """
+            SELECT id FROM handovers WHERE status = 'ACTIVE' AND id = (
+                SELECT r.handover_id FROM handover_recipients r
+                JOIN handover_tasks t ON t.handover_recipient_id = r.id WHERE t.id = :taskId
+            ) FOR UPDATE
+            """, nativeQuery = true)
+    Optional<Long> lockActiveHandover(long taskId);
+
+    @Query(value = """
+            SELECT share_until FROM handover_tasks
+            WHERE id = :taskId AND access_revoked_at IS NULL AND status = 'PENDING'
+            FOR UPDATE
+            """, nativeQuery = true)
+    Optional<LocalDateTime> lockPendingDeadline(long taskId);
+
     TaskAccessToken save(TaskAccessToken token);
 
     // 일괄 회수 직후에도 영속성 컨텍스트의 이전 엔티티 대신 DB의 유효 상태를 읽는다.
-    record Access(long handoverTaskId, LocalDateTime expiresAt, LocalDateTime revokedAt) {
+    record Access(long id, long handoverTaskId, LocalDateTime expiresAt, LocalDateTime revokedAt) {
         public boolean endedAt(LocalDateTime now) {
             return revokedAt != null || !now.isBefore(expiresAt);
         }
