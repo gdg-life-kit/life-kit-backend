@@ -70,7 +70,7 @@ public class HandoverRecipient {
 
     public HandoverTask assign(long templateId, String title, String description,
                                LocalDateTime shareUntil, LocalDateTime now) {
-        handover.requireActive();
+        handover.requireAssignable(templateId);
         HandoverTask task = new HandoverTask(this, templateId, title, description, shareUntil, now);
         tasks.add(task);
         return task;

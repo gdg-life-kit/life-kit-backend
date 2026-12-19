@@ -10,8 +10,13 @@ import com.lifekit.backend.handover.entity.HandoverTaskStatus;
 import com.lifekit.backend.handover.entity.ProgressRecordType;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,18 +27,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        // V1 병합 전 브랜치에서도 동일한 회원 입력으로 외래 키를 검증한다.
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id BIGINT PRIMARY KEY, public_id VARCHAR(64), name VARCHAR(50), phone_number VARCHAR(20),
-            account_type VARCHAR(20), created_at DATETIME(6), updated_at DATETIME(6)
-        );
-        """,
+        // users는 Flyway V1을 사용한다. 아직 병합되지 않은 참조 테이블만 대체한다.
         "CREATE TABLE delegations (id BIGINT PRIMARY KEY)",
         "CREATE TABLE contacts (id BIGINT PRIMARY KEY)",
         "CREATE TABLE task_templates (id BIGINT PRIMARY KEY)",
@@ -47,6 +50,9 @@ class HandoverRepositoryTest {
     static void database(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///handover");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
+        properties.add("spring.datasource.username", () -> "test");
+        properties.add("spring.datasource.password", () -> "test");
+        properties.add("spring.flyway.enabled", () -> "true");
         properties.add("spring.jpa.hibernate.ddl-auto", () -> "none");
     }
 
@@ -57,6 +63,7 @@ class HandoverRepositoryTest {
     @Autowired TaskProgressLogRepository logs;
     @Autowired EntityManager em;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactionManager;
 
     private final LocalDateTime now = LocalDateTime.of(2026, 12, 18, 1, 0);
     private Handover handover;
@@ -68,10 +75,11 @@ class HandoverRepositoryTest {
         jdbc.update("""
                 INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
                 VALUES (1, 'u_owner', '소유자', 'dummy-owner', 'GENERAL', NOW(), NOW()),
-                       (2, 'u_delegate', '대리인', 'dummy-delegate', 'GENERAL', NOW(), NOW())
+                       (2, 'u_delegate', '대리인', 'dummy-delegate', 'DELEGATE_ONLY', NOW(), NOW()),
+                       (8, 'u_other', '다른 회원', 'dummy-other', 'GENERAL', NOW(), NOW())
                 """);
-        jdbc.update("INSERT INTO delegations VALUES (3)");
-        jdbc.update("INSERT INTO contacts VALUES (4)");
+        jdbc.update("INSERT INTO delegations VALUES (3), (9)");
+        jdbc.update("INSERT INTO contacts VALUES (4), (10)");
         jdbc.update("INSERT INTO task_templates VALUES (5), (6)");
         jdbc.update("INSERT INTO life_entries VALUES (7)");
         handover = handovers.save(new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now));
@@ -135,9 +143,55 @@ class HandoverRepositoryTest {
     }
 
     @Test
+    void duplicateAssignmentIsRejectedAfterReload() {
+        flushAndClear();
+        var active = handovers.findByPublicId(handover.getPublicId()).orElseThrow();
+        var other = recipients.save(active.addRecipient(10, "다른 담당자", "dummy-other", now));
+        assertThrows(IllegalArgumentException.class, () -> other.assign(5, "중복", null, now.plusDays(1), now));
+        assertEquals(1, tasks.count());
+    }
+
+    @Test
     void sameTemplateCannotBeAssignedTwiceToOneRecipient() {
-        assertThrows(DataIntegrityViolationException.class, () ->
-                tasks.saveAndFlush(recipient.assign(5, "중복", null, now.plusDays(1), now)));
+        assertThrows(IllegalArgumentException.class, () -> recipient.assign(5, "중복", null, now.plusDays(1), now));
+        // 도메인 검증을 우회하는 직접 삽입도 기존 유니크 키가 막는지 확인한다.
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO handover_tasks (public_id, handover_recipient_id, task_template_id,
+                    title, share_until, created_at, updated_at)
+                VALUES ('duplicate', ?, 5, '중복', ?, ?, ?)
+                """, recipient.getId(), now.plusDays(1), now, now));
+    }
+
+    @Test
+    void allMemberReferencesMustExist() {
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("UPDATE handovers SET owner_id = 99 WHERE id = ?", handover.getId()));
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("UPDATE handovers SET initiated_by = 99 WHERE id = ?", handover.getId()));
+        assertThrows(DataIntegrityViolationException.class,
+                () -> jdbc.update("UPDATE handovers SET ended_by = 99 WHERE id = ?", handover.getId()));
+    }
+
+    @Test
+    void ownerCanAlsoInitiateAnotherMembersHandover() {
+        var other = handovers.save(new Handover(8, 1, 9L, "DELEGATE", "EMERGENCY", now.plusMinutes(1)));
+        assertEquals(List.of(other, handover), handovers.findVisibleTo(1, Set.of(9L)));
+        assertFalse(other.canView(2, 9L));
+        assertThrows(IllegalArgumentException.class, () -> other.end(2, 9L, now.plusMinutes(2)));
+        other.end(8, null, now.plusMinutes(2));
+        assertEquals(List.of(handover), handovers.findVisibleTo(1, Set.of(9L)));
+    }
+
+    @Test
+    void snapshotClosesAtTheExactDatabaseDeadline() {
+        task.accept(now);
+        fields.save(new HandoverTaskField(task, 7L, UUID.randomUUID(), "label", "value"));
+        flushAndClear();
+        var deadline = task.getShareUntil();
+        // MySQL DATETIME(6)의 최소 단위는 1마이크로초다.
+        assertEquals(1, fields.findReadableForTask(task.getId(), deadline.minusNanos(1000)).size());
+        assertTrue(fields.findReadableForTask(task.getId(), deadline).isEmpty());
+        assertTrue(fields.findReadableForTask(task.getId(), deadline.plusNanos(1000)).isEmpty());
     }
 
     @Test
@@ -169,6 +223,100 @@ class HandoverRepositoryTest {
         handovers.saveAndFlush(new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now.plusHours(1)));
         assertEquals(2, handovers.findVisibleTo(1, Set.of()).size());
         assertEquals(1, handovers.findVisibleTo(2, Set.of(3L)).size());
+    }
+
+    // 별도 트랜잭션이 초기 데이터를 볼 수 있도록 아래 테스트만 자동 롤백을 사용하지 않는다.
+    @AfterEach
+    void cleanCommittedFixtures() {
+        if (TestTransaction.isActive()) {
+            return;
+        }
+        for (String table : List.of("task_progress_logs", "handover_task_fields", "handover_tasks",
+                "handover_recipients", "handovers", "life_entries", "task_templates",
+                "contacts", "delegations", "users")) {
+            jdbc.update("DELETE FROM " + table);
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void duplicateAssignmentRollsBackEntireNewHandover() {
+        var tx = new TransactionTemplate(transactionManager);
+        assertThrows(IllegalArgumentException.class, () -> tx.executeWithoutResult(status -> {
+            var next = handovers.save(new Handover(8, 1, 9L, "DELEGATE", "EMERGENCY", now));
+            var first = recipients.save(next.addRecipient(4, "첫 담당자", "dummy", now));
+            tasks.save(first.assign(6, "업무", null, now.plusDays(1), now));
+            var second = recipients.save(next.addRecipient(10, "다른 담당자", "dummy-other", now));
+            second.assign(6, "중복", null, now.plusDays(1), now);
+        }));
+        assertTrue(handovers.findVisibleTo(8, Set.of()).isEmpty());
+        assertEquals(1, recipients.count());
+        assertEquals(1, tasks.count());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentStartsOnlyCreateOneActiveHandover() throws Exception {
+        Runnable start = () -> handovers.saveAndFlush(new Handover(8, 1, 9L, "DELEGATE", "EMERGENCY", now));
+        race(start, start, DataIntegrityViolationException.class);
+        assertEquals(1, handovers.findVisibleTo(8, Set.of()).size());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void recordStartedBeforeClosureCannotCommitAfterRevocation() {
+        var writer = new TransactionTemplate(transactionManager);
+        var closer = new TransactionTemplate(transactionManager);
+        closer.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
+        writer.executeWithoutResult(status -> tasks.findByPublicId(task.getPublicId()).orElseThrow().accept(now));
+
+        // 작성 요청이 업무를 읽은 뒤 종료 요청이 먼저 커밋되는 순서를 고정한다.
+        assertThrows(OptimisticLockingFailureException.class, () -> writer.executeWithoutResult(status -> {
+            var stale = tasks.findById(task.getId()).orElseThrow();
+            assertTrue(stale.isAccessOpen(now));
+            closer.executeWithoutResult(inner -> handovers.findByPublicId(handover.getPublicId())
+                    .orElseThrow().end(1, null, now.plusSeconds(1)));
+            logs.saveAndFlush(stale.record(ProgressRecordType.NOTE, "진행", now));
+        }));
+        assertEquals(0, logs.count());
+        assertEquals(HandoverTaskStatus.REVOKED, tasks.findById(task.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void conflictingDecisionsAreSerialized() throws Exception {
+        String id = task.getPublicId();
+        race(() -> tasks.findByPublicId(id).orElseThrow().accept(now),
+                () -> tasks.findByPublicId(id).orElseThrow().reject("거절", now), IllegalStateException.class);
+        var saved = tasks.findById(task.getId()).orElseThrow();
+        assertTrue(Set.of(HandoverTaskStatus.ACCEPTED, HandoverTaskStatus.REJECTED).contains(saved.getStatus()));
+        assertNotEquals(saved.getAcceptedAt() == null, saved.getRejectedAt() == null);
+    }
+
+    private void race(Runnable first, Runnable second, Class<? extends RuntimeException> expected) throws Exception {
+        var barrier = new CyclicBarrier(2);
+        var tx = new TransactionTemplate(transactionManager);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var results = List.of(first, second).stream().map(action -> pool.submit(() -> {
+                try {
+                    tx.executeWithoutResult(status -> {
+                        try {
+                            barrier.await(10, TimeUnit.SECONDS);
+                        } catch (Exception e) {
+                            throw new AssertionError(e);
+                        }
+                        action.run();
+                    });
+                    return true;
+                } catch (RuntimeException e) {
+                    if (!expected.isInstance(e)) {
+                        throw e;
+                    }
+                    return false;
+                }
+            })).toList();
+            assertNotEquals(results.getFirst().get(20, TimeUnit.SECONDS), results.getLast().get(20, TimeUnit.SECONDS));
+        }
     }
 
     private void flushAndClear() {

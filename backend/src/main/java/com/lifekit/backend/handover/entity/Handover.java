@@ -107,6 +107,15 @@ public class Handover {
         }
     }
 
+    // HAND-02의 taskIds는 담당자가 달라도 한 인계 안에서 중복될 수 없다.
+    void requireAssignable(long templateId) {
+        requireActive();
+        if (recipients.stream().flatMap(HandoverRecipient::taskTemplateIds)
+                .anyMatch(id -> id == templateId)) {
+            throw new IllegalArgumentException("이번 인계에 이미 배정된 업무입니다.");
+        }
+    }
+
     // activeDelegationId는 요청 값이 아니라 현재 계정으로 검증한 활성 연결의 내부 ID다.
     public boolean canView(long actorId, Long activeDelegationId) {
         return actorId == ownerId || (status == HandoverStatus.ACTIVE

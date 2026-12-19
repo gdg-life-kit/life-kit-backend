@@ -16,6 +16,29 @@ class HandoverTaskTest {
     private final HandoverTask task = recipient.assign(5, "업무", null, until, now);
 
     @Test
+    void assignmentIsUniqueAcrossRecipientsButScopedToOneHandover() {
+        var other = handover.addRecipient(8, "다른 담당자", "dummy-other", now);
+        assertThrows(IllegalArgumentException.class, () -> other.assign(5, "중복", null, until, now));
+        recipient.assign(6, "다른 업무", null, until, now);
+        assertEquals(Set.of(5L, 6L), handover.end(1, null, now));
+
+        var next = new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now);
+        next.addRecipient(8, "다른 담당자", "dummy-other", now).assign(5, "재배정", null, until, now);
+    }
+
+    @Test
+    void endingAtDeadlinePreservesExpiryRegardlessOfSchedulerOrder() {
+        var second = recipient.assign(6, "두 번째 업무", null, until, now);
+        task.expire(until);
+        handover.end(1, null, until);
+        second.expire(until.plusSeconds(1));
+        for (var expired : Set.of(task, second)) {
+            assertEquals(HandoverTaskStatus.EXPIRED, expired.getStatus());
+            assertEquals(until, expired.getAccessRevokedAt());
+        }
+    }
+
+    @Test
     void pendingAndRejectedTasksDoNotExposeSharedInfo() {
         assertFalse(task.canReadSharedInfo(now));
         assertThrows(IllegalStateException.class, () -> task.record(ProgressRecordType.NOTE, "메모", now));
