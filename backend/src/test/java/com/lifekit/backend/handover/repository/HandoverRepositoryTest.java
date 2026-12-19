@@ -262,9 +262,10 @@ class HandoverRepositoryTest {
         assertEquals(1, handovers.findVisibleTo(8, Set.of()).size());
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(ProgressRecordType.class)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    void recordStartedBeforeClosureCannotCommitAfterRevocation() {
+    void recordStartedBeforeClosureCannotCommitAfterRevocation(ProgressRecordType type) {
         var writer = new TransactionTemplate(transactionManager);
         var closer = new TransactionTemplate(transactionManager);
         closer.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
@@ -276,7 +277,7 @@ class HandoverRepositoryTest {
             assertTrue(stale.isAccessOpen(now));
             closer.executeWithoutResult(inner -> handovers.findByPublicId(handover.getPublicId())
                     .orElseThrow().end(1, null, now.plusSeconds(1)));
-            logs.saveAndFlush(stale.record(ProgressRecordType.NOTE, "진행", now));
+            logs.saveAndFlush(stale.record(type, type == ProgressRecordType.NOTE ? "진행" : null, now));
         }));
         assertEquals(0, logs.count());
         assertEquals(HandoverTaskStatus.REVOKED, tasks.findById(task.getId()).orElseThrow().getStatus());
