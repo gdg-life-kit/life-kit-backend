@@ -11,6 +11,7 @@ CREATE TABLE idempotency_keys (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uk_request (actor_type, actor_id, request_path, idempotency_key),
+    KEY ix_idempotency_retention (actor_type, created_at, id),
     CHECK (actor_id > 0),
     CHECK ((actor_type = 'MEMBER' AND result_progress_log_id IS NULL)
         OR (actor_type = 'TASK_LINK' AND result_handover_id IS NULL)),

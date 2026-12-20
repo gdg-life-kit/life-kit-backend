@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class IdempotencyService {
 
     private final IdempotencyKeyRepository repository;
+    private final IdempotencyAccessGuard guard;
 
     public record Result(long resultId, boolean replayed) {}
 
@@ -31,10 +32,12 @@ public class IdempotencyService {
         // 잠금 대기 중에도 기한이 지날 수 있다. 이전 결과를 반환하기 직전에도 조회 권한을 확인한다.
         // HAND-05는 동일 주체의 종료 확인 권한과 진행 중 인계의 상세 조회 권한을 구분한다.
         checkAccess.run();
+        var existing = claim.resultId();
+        // 재요청이면 결과가 현재 주체에게 속하는지도 확인한다. 종료된 링크에는 본문 충돌 여부도 노출하지 않는다.
+        guard.check(request, existing);
         if (!claim.matches(hash)) {
             throw new IdempotencyException(IdempotencyException.Code.IDEMPOTENCY_KEY_REUSED);
         }
-        var existing = claim.resultId();
         if (existing.isPresent()) {
             return new Result(existing.getAsLong(), true);
         }
