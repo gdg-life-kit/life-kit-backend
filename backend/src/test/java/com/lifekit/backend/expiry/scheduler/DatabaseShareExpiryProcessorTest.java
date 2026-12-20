@@ -1,0 +1,232 @@
+package com.lifekit.backend.expiry.scheduler;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+import com.lifekit.backend.expiry.repository.ShareExpiryRepository;
+import com.lifekit.backend.expiry.service.ExpiryReminderWriter;
+import com.lifekit.backend.expiry.service.ShareExpiryPolicy;
+import com.lifekit.backend.expiry.service.ShareExpiryService;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@SpringBootTest
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/expiry/references.sql")
+class DatabaseShareExpiryProcessorTest {
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2027, 1, 24, 0, 0);
+    private static final LocalDateTime TODAY_END = NOW.plusHours(15);
+    private static final ShareExpiryPolicy POLICY = new ShareExpiryPolicy(NOW, TODAY_END.plusDays(7));
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///expiry");
+        properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
+    }
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ShareExpiryRepository repository;
+    @Autowired PlatformTransactionManager manager;
+    @Autowired ShareExpiryProcessor withoutWriter;
+    private final ShareExpiryService service = mock(ShareExpiryService.class);
+    private final ExpiryReminderWriter writer = (key, owner, task, message) -> jdbc.update("""
+            INSERT INTO test_reminders VALUES (?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE event_key = event_key
+            """, key, owner, task, message);
+    private ShareExpiryScheduler scheduler;
+
+    @BeforeEach
+    void prepare() {
+        jdbc.update("DELETE FROM handover_tasks");
+        jdbc.update("DELETE FROM task_share_settings");
+        jdbc.update("DELETE FROM task_templates");
+        jdbc.update("DELETE FROM notification_settings");
+        jdbc.update("DELETE FROM test_reminders");
+        jdbc.update("UPDATE handovers SET status = 'ACTIVE'");
+        when(service.currentPolicy()).thenReturn(POLICY);
+        scheduler = scheduler(writer);
+    }
+
+    private ShareExpiryScheduler scheduler(ExpiryReminderWriter sink) {
+        // 두 건씩 조회해 한 실행 안에서 여러 페이지를 처리한다.
+        return new ShareExpiryScheduler(service, new DatabaseShareExpiryProcessor(
+                repository, service, Optional.of(sink), manager, 2));
+    }
+
+    private void task(long id, String status, LocalDateTime deadline) {
+        jdbc.update("INSERT INTO handover_tasks (id, handover_recipient_id, status, share_until) VALUES (?, 1, ?, ?)",
+                id, status, deadline);
+    }
+
+    private void setting(long id, LocalDateTime deadline) {
+        jdbc.update("INSERT INTO task_templates VALUES (?, ?, NULL)", id, 100 + id);
+        jdbc.update("INSERT INTO task_share_settings VALUES (?, ?, ?, NULL)", id + 10, id, deadline);
+    }
+
+    private List<Long> notified() {
+        return jdbc.queryForList("SELECT task_template_id FROM task_share_settings "
+                + "WHERE expiry_notified_at IS NOT NULL ORDER BY task_template_id", Long.class);
+    }
+
+    @Test
+    void catchesUpAfterRestartWithoutEndingHandoverOrOverwritingFinalResponses() {
+        task(1, "PENDING", NOW);
+        task(2, "ACCEPTED", NOW.minusDays(3));
+        task(3, "IN_PROGRESS", NOW.minusDays(1));
+        task(4, "COMPLETED", NOW);
+        task(5, "REJECTED", NOW);
+        task(6, "REVOKED", NOW);
+        task(7, "EXPIRED", NOW);
+        task(8, "PENDING", NOW.plusNanos(1000));
+        jdbc.update("UPDATE handover_tasks SET access_revoked_at = ? WHERE id IN (6, 7)", NOW.minusHours(1));
+        scheduler.expireTasks();
+        scheduler(writer).expireTasks();
+        assertThat(jdbc.queryForList("SELECT status FROM handover_tasks ORDER BY id", String.class))
+                .containsExactly("EXPIRED", "EXPIRED", "EXPIRED", "COMPLETED", "REJECTED", "REVOKED", "EXPIRED", "PENDING");
+        assertThat(jdbc.queryForList("SELECT version FROM handover_tasks ORDER BY id", Long.class))
+                .containsExactly(1L, 1L, 1L, 1L, 1L, 0L, 0L, 0L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM handover_tasks WHERE access_revoked_at = ?",
+                Long.class, NOW)).isEqualTo(5);
+        jdbc.update("UPDATE handover_tasks SET share_until = ? WHERE id = 8", NOW);
+        scheduler.expireTasks();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM handover_tasks WHERE access_revoked_at IS NULL",
+                Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM handovers", String.class)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void rechecksDeadlineAndHandoverAfterCandidateSelection() {
+        task(1, "PENDING", NOW);
+        task(2, "ACCEPTED", NOW);
+        var candidates = repository.expiredTaskIds(POLICY, 0, 2);
+        assertThat(candidates).containsExactly(1L, 2L);
+        jdbc.update("UPDATE handover_tasks SET share_until = ? WHERE id = 1", TODAY_END);
+        repository.expireIfDue(1, NOW);
+        jdbc.update("UPDATE handovers SET status = 'ENDED'");
+        assertThat(repository.lockActiveHandover(2)).isFalse();
+        scheduler.expireTasks();
+        assertThat(jdbc.queryForList("SELECT version FROM handover_tasks", Long.class)).containsOnly(0L);
+    }
+
+    @Test
+    void handoverEndingBetweenSelectionAndLockWins() throws Exception {
+        task(1, "ACCEPTED", NOW);
+        var selected = new CountDownLatch(1);
+        var observed = new ShareExpiryRepository(jdbc) {
+            @Override
+            public boolean lockActiveHandover(long id) {
+                selected.countDown();
+                return super.lockActiveHandover(id);
+            }
+        };
+        var processor = new DatabaseShareExpiryProcessor(observed, service, Optional.empty(), manager, 2);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var end = new TransactionTemplate(manager);
+            var job = end.execute(tx -> {
+                jdbc.update("UPDATE handovers SET status = 'ENDED' WHERE id = 1");
+                // 종료가 커밋되기 전에는 다른 연결의 일반 조회에 아직 활성 인계로 보인다.
+                var pending = worker.submit(() -> processor.expireTasks(POLICY));
+                try {
+                    assertThat(selected.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+                return pending;
+            });
+            job.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("SELECT version FROM handover_tasks", Long.class)).isZero();
+    }
+
+    @Test
+    void filtersRemindersAndUsesTaskAndDeadlineForDeduplication() {
+        setting(1, TODAY_END);
+        setting(2, POLICY.reminderLimitUtc());
+        setting(3, POLICY.reminderLimitUtc().plusNanos(1000));
+        setting(4, null);
+        setting(5, NOW);
+        setting(6, TODAY_END);
+        setting(7, TODAY_END);
+        jdbc.update("UPDATE task_templates SET deleted_at = ? WHERE id = 6", NOW);
+        jdbc.update("INSERT INTO notification_settings VALUES (107, FALSE), (102, TRUE)");
+        withoutWriter.notifyOwners(POLICY);
+        assertThat(notified()).isEmpty();
+        scheduler.notifyOwners();
+        assertThat(notified()).containsExactly(1L, 2L);
+        assertThat(jdbc.queryForObject("SELECT message FROM test_reminders WHERE owner_id = 101", String.class))
+                .contains("오늘");
+        // 같은 종료일을 다시 저장한 경우와 실제로 종료일이 바뀐 경우를 구분한다.
+        jdbc.update("UPDATE task_share_settings SET expiry_notified_at = NULL WHERE id = 11");
+        scheduler(writer).notifyOwners();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders", Long.class)).isEqualTo(2);
+        jdbc.update("UPDATE task_share_settings SET expiry_notified_at = NULL, share_until = ? WHERE id = 11",
+                TODAY_END.plusDays(1));
+        scheduler.notifyOwners();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders WHERE task_id = 1", Long.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void rechecksTimeWhenReminderWaitsForLock() {
+        setting(1, TODAY_END);
+        when(service.currentPolicy()).thenReturn(POLICY, new ShareExpiryPolicy(TODAY_END, TODAY_END.plusDays(7)));
+        scheduler.notifyOwners();
+        assertThat(notified()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders", Long.class)).isZero();
+    }
+
+    @Test
+    void failedWriteRollsBackAndDoesNotBlockOtherPages() {
+        for (int i = 1; i <= 3; i++) {
+            setting(i, TODAY_END);
+        }
+        scheduler((key, owner, task, message) -> {
+            writer.saveOnce(key, owner, task, message);
+            if (task == 1) {
+                throw new IllegalStateException();
+            }
+        }).notifyOwners();
+        assertThat(notified()).containsExactly(2L, 3L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders", Long.class)).isEqualTo(2);
+        scheduler.notifyOwners();
+        assertThat(notified()).containsExactly(1L, 2L, 3L);
+    }
+
+    @Test
+    void concurrentRunsRevokeAndNotifyOnce() throws Exception {
+        task(1, "PENDING", NOW);
+        setting(1, TODAY_END);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Void> run = () -> {
+                start.await();
+                scheduler.expireTasks();
+                scheduler.notifyOwners();
+                return null;
+            };
+            var first = pool.submit(run);
+            var second = pool.submit(run);
+            start.countDown();
+            first.get(15, TimeUnit.SECONDS);
+            second.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("SELECT version FROM handover_tasks", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders", Long.class)).isOne();
+        assertThat(notified()).containsExactly(1L);
+    }
+}

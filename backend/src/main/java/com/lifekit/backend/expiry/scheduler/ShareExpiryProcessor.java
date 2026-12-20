@@ -3,7 +3,7 @@ package com.lifekit.backend.expiry.scheduler;
 import com.lifekit.backend.expiry.service.ShareExpiryPolicy;
 
 /**
- * 인계·업무·알림 저장소가 병합되면 구현할 처리 경계.
+ * 인계 업무의 만료 처리와 원본 업무의 공유 기한 예고를 구분한다.
  * 조회 시점과 처리 시점 사이에 기한이 바뀔 수 있어 저장 직전에도 대상 여부를 재검사한다.
  */
 public interface ShareExpiryProcessor {

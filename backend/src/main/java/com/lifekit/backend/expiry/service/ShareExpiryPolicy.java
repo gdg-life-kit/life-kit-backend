@@ -21,7 +21,7 @@ public record ShareExpiryPolicy(LocalDateTime nowUtc, LocalDateTime reminderLimi
     }
 
     public boolean shouldRevokeAccess(LocalDateTime shareUntilUtc, LocalDateTime accessRevokedAt) {
-        // 완료·거절 업무도 열람 권한은 회수한다. 응답 상태 보존은 HandoverTask.expire에 맡긴다.
+        // 완료·거절 업무도 열람 권한은 회수한다. 응답 상태는 #21의 HandoverTask.expire 규칙에 따라 보존한다.
         return accessRevokedAt == null && isExpired(shareUntilUtc);
     }
 
