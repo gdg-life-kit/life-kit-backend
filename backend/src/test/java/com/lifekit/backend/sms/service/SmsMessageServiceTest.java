@@ -3,15 +3,30 @@ package com.lifekit.backend.sms.service;
 import static com.lifekit.backend.sms.entity.SmsDeliveryStatus.*;
 import static com.lifekit.backend.sms.entity.SmsMessage.Failure.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.sms.entity.SmsMessage.StopReason;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
+import com.lifekit.backend.sms.scheduler.SmsDispatchScheduler;
 import com.lifekit.backend.sms.sender.LocalSmsSender;
 import com.lifekit.backend.sms.sender.SmsSender;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -26,10 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "CREATE TABLE handover_tasks (id BIGINT PRIMARY KEY)",
-        "INSERT INTO handover_tasks VALUES (1),(2),(3),(4),(5),(6),(7),(8)"
-})
+@RecordApplicationEvents
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/sms/references.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_sms_messages.sql")
 class SmsMessageServiceTest {
 
@@ -44,6 +57,23 @@ class SmsMessageServiceTest {
     @Autowired LocalSmsSender local;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager manager;
+    @Autowired ApplicationEvents events;
+    @MockitoBean Clock clock;
+    @MockitoSpyBean JdbcSmsDispatchGuard guard;
+
+    private static final Instant START = Instant.parse("2026-12-20T00:00:00Z");
+
+    @BeforeEach
+    void resetFixtures() {
+        when(clock.instant()).thenReturn(START);
+        jdbc.update("DELETE FROM sms_messages");
+        jdbc.update("UPDATE handovers SET status = 'ACTIVE'");
+        jdbc.update("UPDATE delegations SET status = 'ACTIVE'");
+        jdbc.update("""
+                UPDATE handover_tasks SET status = 'PENDING', access_revoked_at = NULL,
+                share_until = '2026-12-21 00:00:00'
+                """);
+    }
 
     @Test
     void twoTasksForOneRecipientHaveIndependentResults() {
@@ -74,7 +104,7 @@ class SmsMessageServiceTest {
         assertThat(queued.getStatus()).isEqualTo(QUEUED);
         assertThat(queued.getNextRetryAt()).isAfter(queued.getLastAttemptAt());
         assertThat(service.dispatch(id, local)).isFalse();
-        jdbc.update("UPDATE sms_messages SET next_retry_at = UTC_TIMESTAMP(6) - INTERVAL 1 DAY WHERE id = ?", id);
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
         assertThat(service.dispatch(id, local)).isTrue();
         var sent = repository.findById(id).orElseThrow();
         assertThat(sent.getRetryCount()).isEqualTo(1);
@@ -141,6 +171,118 @@ class SmsMessageServiceTest {
         }
         assertThat(calls.get()).isOne();
         assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(SENT);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StopReason.class)
+    void stopsInvalidRequestsBeforeFirstAttempt(StopReason reason) {
+        String phone = reason == StopReason.RECIPIENT_MISMATCH ? "dummy-other" : "dummy-a";
+        long id = service.enqueue(1, phone);
+        switch (reason) {
+            case HANDOVER_ENDED -> jdbc.update("UPDATE handovers SET status = 'ENDED'");
+            case DELEGATION_ENDED -> jdbc.update("UPDATE delegations SET status = 'REVOKED'");
+            case SHARE_EXPIRED -> jdbc.update("UPDATE handover_tasks SET share_until = '2026-12-20 00:00:00'");
+            case ACCESS_REVOKED -> jdbc.update("UPDATE handover_tasks SET access_revoked_at = UTC_TIMESTAMP(6)");
+            case ALREADY_DECIDED -> jdbc.update("UPDATE handover_tasks SET status = 'ACCEPTED'");
+            case RECIPIENT_MISMATCH -> { /* 대기열에 다른 수신 번호를 입력했다. */ }
+        }
+        assertThat(service.dispatch(id, (attempt, task, number) -> { throw new AssertionError(); })).isFalse();
+        var stopped = repository.findById(id).orElseThrow();
+        assertThat(stopped.getStatus()).isEqualTo(FAILED);
+        assertThat(stopped.getStopReason()).isEqualTo(reason);
+        assertThat(stopped.getFailureCode()).isNull();
+        assertThat(stopped.getLastAttemptAt()).isNull();
+        assertThat(service.dueIds(10)).isEmpty();
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void retryAtExactDeadlineIsStoppedWithoutCountingAnotherAttempt() {
+        long id = service.enqueue(1, "dummy-a");
+        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(TEMPORARY));
+        jdbc.update("UPDATE handover_tasks SET share_until = '2026-12-20 00:01:00'");
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
+        new SmsDispatchScheduler(service, local, 10).dispatchDue();
+        var message = repository.findById(id).orElseThrow();
+        assertThat(message.getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);
+        assertThat(message.getRetryCount()).isZero();
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void interruptedClaimRequiresConfirmationEvenAfterTimeout() {
+        long id = service.enqueue(1, "dummy-a");
+        var attempt = new SmsSender.Attempt(id, 1);
+        new TransactionTemplate(manager).executeWithoutResult(tx ->
+                repository.lockById(id).orElseThrow().claim(LocalDateTime.ofInstant(START, ZoneOffset.UTC)));
+        when(clock.instant()).thenReturn(START.plusSeconds(600).minusNanos(1000));
+        assertThat(service.confirmationCandidates(0, 10)).isEmpty();
+        var rejection = new SmsSender.Rejected(PERMANENT);
+        assertThat(service.reconcile(attempt, rejection)).isFalse();
+        when(clock.instant()).thenReturn(START.plusSeconds(600));
+        assertThat(service.confirmationCandidates(0, 10)).containsExactly(attempt);
+        assertThat(service.confirmationCandidates(id, 10)).isEmpty();
+        assertThat(service.dispatch(id, local)).isFalse();
+        assertThat(service.reconcile(attempt, rejection)).isTrue();
+        assertThat(service.reconcile(attempt, rejection)).isFalse();
+        assertThat(events.stream(SmsDeliveryFailed.class)).containsExactly(new SmsDeliveryFailed(id, 1));
+        assertThat(service.confirmationCandidates(0, 10)).isEmpty();
+    }
+
+    @Test
+    void schedulerHandlesTemporaryFailuresAndPublishesOnlyFinalFailure() {
+        long id = service.enqueue(1, "dummy-a");
+        var calls = new AtomicInteger();
+        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+            assertThat(attempt.number()).isEqualTo(calls.incrementAndGet());
+            return new SmsSender.Rejected(TEMPORARY);
+        }, 10);
+        for (long minute : new long[] {0, 1, 6, 21}) {
+            assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+            when(clock.instant()).thenReturn(START.plusSeconds(minute * 60));
+            scheduler.dispatchDue();
+            scheduler.dispatchDue();
+        }
+        assertThat(calls.get()).isEqualTo(4);
+        assertThat(events.stream(SmsDeliveryFailed.class)).containsExactly(new SmsDeliveryFailed(id, 1));
+    }
+
+    @Test
+    void guardFailureDefersOnlyOneTaskWithoutConsumingAnAttempt() {
+        long first = service.enqueue(1, "dummy-a");
+        long second = service.enqueue(2, "dummy-a");
+        doThrow(new IllegalStateException()).doCallRealMethod()
+                .when(guard).stopReason(new SmsSender.Attempt(first, 1));
+        var scheduler = new SmsDispatchScheduler(service, local, 2);
+        scheduler.dispatchDue();
+        var waiting = repository.findById(first).orElseThrow();
+        assertThat(waiting.getLastAttemptAt()).isNull();
+        assertThat(waiting.getStatus()).isEqualTo(QUEUED);
+        assertThat(repository.findById(second).orElseThrow().getStatus()).isEqualTo(SENT);
+        when(clock.instant()).thenReturn(START.plusSeconds(59));
+        assertThat(service.dueIds(2)).isEmpty();
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
+        scheduler.dispatchDue();
+        var sent = repository.findById(first).orElseThrow();
+        assertThat(sent.getStatus()).isEqualTo(SENT);
+        assertThat(sent.getRetryCount()).isZero();
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void schedulerIsolatesOneProviderTimeoutFromTheNextTask() {
+        long first = service.enqueue(1, "dummy-a");
+        long second = service.enqueue(2, "dummy-a");
+        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+            if (task == 1) {
+                throw new IllegalStateException();
+            }
+            return local.sendTaskRequest(attempt, task, phone);
+        }, 2);
+        scheduler.dispatchDue();
+        assertThat(service.confirmationCandidates(0, 10)).containsExactly(new SmsSender.Attempt(first, 1));
+        assertThat(repository.findById(second).orElseThrow().getStatus()).isEqualTo(SENT);
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
     }
 
     @Test

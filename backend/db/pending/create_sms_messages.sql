@@ -10,6 +10,7 @@ CREATE TABLE sms_messages (
     next_retry_at DATETIME(6) NULL,
     last_attempt_at DATETIME(6) NULL,
     failure_code VARCHAR(30) NULL,
+    stop_reason VARCHAR(30) NULL,
     sent_at DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     version BIGINT NOT NULL DEFAULT 0,
@@ -17,6 +18,8 @@ CREATE TABLE sms_messages (
     UNIQUE KEY uk_sms_task_type (handover_task_id, message_type),
     KEY ix_delivery_queue (status, next_retry_at, id),
     CHECK (status IN ('QUEUED', 'SENT', 'FAILED')),
+    KEY ix_sms_recovery (status, next_retry_at, last_attempt_at, id),
     CHECK (retry_count >= 0),
+    CHECK (stop_reason IS NULL OR (status = 'FAILED' AND failure_code IS NULL AND next_retry_at IS NULL)),
     FOREIGN KEY (handover_task_id) REFERENCES handover_tasks (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

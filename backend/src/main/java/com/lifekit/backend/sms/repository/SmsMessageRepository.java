@@ -23,6 +23,21 @@ public interface SmsMessageRepository extends Repository<SmsMessage, Long> {
             """)
     List<Long> findDueIds(LocalDateTime now, Limit limit);
 
+    // 응답 유실과 선점 후 서버 중단은 재발송 대상에서 제외하고 제공자 조회용 시도 번호만 노출한다.
+    interface PendingAttempt {
+        long getId();
+        int getRetryCount();
+    }
+
+    @Query("""
+            select m.id as id, m.retryCount as retryCount from SmsMessage m
+            where m.status = QUEUED and m.nextRetryAt is null
+              and m.lastAttemptAt is not null and (m.failureCode = UNKNOWN or m.lastAttemptAt <= :cutoff)
+              and m.id > :afterId
+            order by m.id
+            """)
+    List<PendingAttempt> findUnconfirmed(LocalDateTime cutoff, long afterId, Limit limit);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from SmsMessage m where m.id = :id")
     Optional<SmsMessage> lockById(long id);

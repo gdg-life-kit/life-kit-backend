@@ -45,6 +45,14 @@ public class SmsMessage {
     @Column(length = 30)
     private Failure failureCode;
 
+    // HAND-04는 세 가지 발송 상태만 제공한다. 정책상 발송 중단은 제공자 실패와 구분한다.
+    public enum StopReason { HANDOVER_ENDED, SHARE_EXPIRED, ACCESS_REVOKED, DELEGATION_ENDED,
+        ALREADY_DECIDED, RECIPIENT_MISMATCH }
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private StopReason stopReason;
+
     private int retryCount;
     private LocalDateTime nextRetryAt;
     private LocalDateTime lastAttemptAt;
@@ -75,6 +83,28 @@ public class SmsMessage {
         lastAttemptAt = now;
         failureCode = null;
         return true;
+    }
+
+    // 제공자를 호출하기 전에 중단한 선점은 발송 횟수에 포함하지 않는다.
+    public void releaseBeforeSend(LocalDateTime previousAttemptAt, StopReason reason, LocalDateTime resumeAt) {
+        requireClaim();
+        if ((reason == null) == (resumeAt == null)) {
+            throw new IllegalArgumentException("중단 사유 또는 재확인 시각 중 하나가 필요합니다.");
+        }
+        if (previousAttemptAt != null) {
+            retryCount--;
+        }
+        lastAttemptAt = previousAttemptAt;
+        nextRetryAt = resumeAt;
+        stopReason = reason;
+        if (reason != null) {
+            status = SmsDeliveryStatus.FAILED;
+        }
+    }
+
+    public boolean awaitingResult(int attemptNumber) {
+        return status == SmsDeliveryStatus.QUEUED && lastAttemptAt != null && nextRetryAt == null
+                && retryCount + 1 == attemptNumber && failureCode == null;
     }
 
     public void sent(String providerId, LocalDateTime now) {

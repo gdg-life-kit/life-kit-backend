@@ -1,14 +1,19 @@
 package com.lifekit.backend.sms.service;
 
+import com.lifekit.backend.sms.entity.SmsDeliveryStatus;
 import com.lifekit.backend.sms.entity.SmsMessage;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.sms.sender.SmsSender;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -22,9 +27,22 @@ public class SmsMessageService {
     private final SmsMessageRepository repository;
     private final TransactionTemplate transaction;
     private final List<Duration> delays;
+    private final Clock clock;
+    private final SmsDispatchGuard guard;
+    private final ApplicationEventPublisher events;
+    private final Duration confirmationTimeout;
 
     public SmsMessageService(SmsMessageRepository repository, PlatformTransactionManager manager,
+                             SmsDispatchGuard guard, ApplicationEventPublisher events, ObjectProvider<Clock> clocks,
+                             @Value("${lifekit.sms.confirmation-timeout:10m}") Duration confirmationTimeout,
                              @Value("${lifekit.sms.retry-minutes:1,5,15}") List<Long> retryMinutes) {
+        this.guard = guard;
+        this.events = events;
+        this.clock = clocks.getIfAvailable(Clock::systemUTC);
+        if (!confirmationTimeout.isPositive()) {
+            throw new IllegalArgumentException("접수 확인 대기 시간은 양수여야 합니다.");
+        }
+        this.confirmationTimeout = confirmationTimeout;
         this.repository = repository;
         this.transaction = new TransactionTemplate(manager);
         if (retryMinutes.stream().anyMatch(minutes -> minutes <= 0)) {
@@ -52,18 +70,57 @@ public class SmsMessageService {
     @Transactional(propagation = Propagation.NEVER)
     public boolean dispatch(long id, SmsSender sender) {
         Objects.requireNonNull(sender);
-        SmsMessage claimed = transaction.execute(status -> repository.lockById(id)
-                .filter(message -> message.claim(now())).orElse(null));
-        if (claimed == null) {
+        var reservation = transaction.execute(status -> repository.lockById(id).map(message -> {
+            var previous = message.getLastAttemptAt();
+            return message.claim(now()) ? new Reservation(message, previous) : null;
+        }).orElse(null));
+        if (reservation == null) {
             return false;
         }
 
-        SmsSender.Result result = send(claimed, sender);
+        var claimed = reservation.message();
+        var attempt = new SmsSender.Attempt(id, claimed.getRetryCount() + 1);
+        // 선점 커밋 후 매번 최신 상태를 확인한다. 재시도도 같은 검사를 거쳐야 한다.
+        SmsMessage.StopReason reason;
+        try {
+            reason = guard.stopReason(attempt).orElse(null);
+        } catch (RuntimeException unavailable) {
+            // 검사 장애는 발송 실패가 아니다. 재시도 횟수를 쓰지 않고 1분 뒤 재확인한다.
+            release(reservation, attempt, null, now().plusMinutes(1));
+            throw new IllegalStateException("문자 발송 권한을 확인할 수 없습니다.");
+        }
+        if (reason != null) {
+            release(reservation, attempt, reason, null);
+            return false;
+        }
+
+        SmsSender.Result result = send(claimed, attempt, sender);
         transaction.executeWithoutResult(status -> {
             SmsMessage message = repository.lockById(id).orElseThrow();
-            applyResult(message, result);
+            if (message.awaitingResult(attempt.number())) {
+                applyResult(message, result);
+            }
         });
         return true;
+    }
+
+    private record Reservation(SmsMessage message, LocalDateTime previousAttemptAt) {}
+
+    private void release(Reservation reservation, SmsSender.Attempt attempt,
+                         SmsMessage.StopReason reason, LocalDateTime resumeAt) {
+        transaction.executeWithoutResult(status -> repository.lockById(attempt.messageId())
+                .filter(message -> message.awaitingResult(attempt.number()))
+                .ifPresent(message -> message.releaseBeforeSend(reservation.previousAttemptAt(), reason, resumeAt)));
+    }
+
+    // 시간 경과만으로는 발송 실패를 확정할 수 없다. 선점 후 중단 건도 접수 조회만 허용한다.
+    @Transactional(readOnly = true)
+    public List<SmsSender.Attempt> confirmationCandidates(long afterId, int batchSize) {
+        if (afterId < 0 || batchSize < 1) {
+            throw new IllegalArgumentException("조회 시작 ID와 건수를 확인하세요.");
+        }
+        return repository.findUnconfirmed(now().minus(confirmationTimeout), afterId, Limit.of(batchSize))
+                .stream().map(row -> new SmsSender.Attempt(row.getId(), row.getRetryCount() + 1)).toList();
     }
 
     // 제공자 조회로 접수 여부가 확정된 경우에만 호출한다. 조회 자체는 DB 잠금 밖에서 수행한다.
@@ -74,7 +131,9 @@ public class SmsMessageService {
             return false;
         }
         var message = repository.lockById(attempt.messageId()).orElseThrow();
-        if (!message.reopenUnknown(attempt.number())) {
+        boolean interrupted = message.awaitingResult(attempt.number())
+                && !message.getLastAttemptAt().isAfter(now().minus(confirmationTimeout));
+        if (!interrupted && !message.reopenUnknown(attempt.number())) {
             return false;
         }
         applyResult(message, result);
@@ -84,13 +143,19 @@ public class SmsMessageService {
     private void applyResult(SmsMessage message, SmsSender.Result result) {
         switch (result) {
             case SmsSender.Accepted accepted -> message.sent(accepted.providerMessageId(), now());
-            case SmsSender.Rejected rejected -> message.failed(rejected.reason(), now(), delays);
+            case SmsSender.Rejected rejected -> {
+                message.failed(rejected.reason(), now(), delays);
+                if (message.getStatus() == SmsDeliveryStatus.FAILED) {
+                    // 최종 실패 전이와 같은 트랜잭션에서 #27 알림 처리를 연결한다.
+                    events.publishEvent(new SmsDeliveryFailed(message.getId(), message.getHandoverTaskId()));
+                }
+            }
         }
     }
 
-    private SmsSender.Result send(SmsMessage message, SmsSender sender) {
+    private SmsSender.Result send(SmsMessage message, SmsSender.Attempt attempt, SmsSender sender) {
         try {
-            return Objects.requireNonNull(sender.sendTaskRequest(new SmsSender.Attempt(message.getId(), message.getRetryCount() + 1),
+            return Objects.requireNonNull(sender.sendTaskRequest(attempt,
                     message.getHandoverTaskId(), message.getRecipientPhoneNumber()));
         } catch (RuntimeException e) {
             // 제공자가 접수한 뒤 응답만 유실됐을 수도 있다. 예외 원문에는 개인정보가 포함될 수 있다.
@@ -99,6 +164,6 @@ public class SmsMessageService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(ZoneOffset.UTC);
+        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 }
