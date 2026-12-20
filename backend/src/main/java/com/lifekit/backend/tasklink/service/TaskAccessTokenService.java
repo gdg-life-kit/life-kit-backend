@@ -80,8 +80,7 @@ public class TaskAccessTokenService {
         return new IssuedToken(value);
     }
 
-    // 업무 ID는 요청에서 받지 않는다. 이후 LINK 처리에서 해당 업무의 현재 상태와 인계 종료 여부를 검사한다.
-    @Transactional(readOnly = true)
+    // 업무 ID는 요청에서 받지 않는다. 링크가 가리키는 한 업무만 접근 대상으로 삼는다.
     public long resolveTaskId(String token) {
         return resolve(token).handoverTaskId();
     }
@@ -89,8 +88,15 @@ public class TaskAccessTokenService {
     // 감사 기록 및 LINK-04 주체 식별용 내부 값이다. 외부 응답에는 노출하지 않는다.
     public record VerifiedAccess(long tokenId, long handoverTaskId) {}
 
-    @Transactional(readOnly = true)
+    // LINK-04는 이 검사를 통과한 뒤 #40에서 기존 결과를 찾고, 새 기록에만 WRITE_RECORD를 적용한다.
     public VerifiedAccess resolve(String token) {
+        return authorize(token, TaskLinkAction.PREVIEW).access();
+    }
+
+    public record Authorization(VerifiedAccess access, boolean repeatedDecision) {}
+
+    // 실제 조회·변경과 같은 트랜잭션에서 호출해야 권한 확인 이후에도 잠금이 유지된다.
+    public Authorization authorize(String token, TaskLinkAction action) {
         if (token == null || !TOKEN_FORMAT.matcher(token).matches()) {
             throw new TaskLinkException(INVALID_LINK);
         }
@@ -99,7 +105,16 @@ public class TaskAccessTokenService {
         if (access.endedAt(nowUtc())) {
             throw new TaskLinkException(ACCESS_ENDED);
         }
-        return new VerifiedAccess(access.id(), access.handoverTaskId());
+        var current = repository.lockCurrentAccess(access.id(), access.handoverTaskId())
+                .orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        // 잠금을 기다리는 중에도 기한이 지날 수 있다. 토큰과 현재 업무 기한 중 먼저 끝나는 시각을 따른다.
+        var now = nowUtc();
+        if (current.getShareUntil() == null || !now.isBefore(current.getShareUntil())
+                || !now.isBefore(current.getExpiresAt())) {
+            throw new TaskLinkException(ACCESS_ENDED);
+        }
+        boolean repeated = action.check(current.getTaskStatus());
+        return new Authorization(new VerifiedAccess(access.id(), access.handoverTaskId()), repeated);
     }
 
     public int revokeForTasks(Set<Long> handoverTaskIds) {

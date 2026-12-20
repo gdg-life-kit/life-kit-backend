@@ -41,11 +41,36 @@ class TaskAccessTokenServiceTest {
         String token = before.issue(7, midnightInKorea).forDelivery();
         when(repository.findByTokenHash(anyString())).thenReturn(
                 Optional.of(new Access(11, 7, midnightInKorea, null)));
+        var current = mock(TaskAccessTokenRepository.CurrentAccess.class);
+        when(repository.lockCurrentAccess(11, 7)).thenReturn(Optional.of(current));
+        when(current.getShareUntil()).thenReturn(midnightInKorea);
+        when(current.getExpiresAt()).thenReturn(midnightInKorea.plusHours(1));
+        assertThatThrownBy(() -> service.authorize(token, TaskLinkAction.READ_WORK))
+                .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
+        when(current.getTaskStatus()).thenReturn("PENDING");
         assertThat(before.resolveTaskId(token)).isEqualTo(7);
         assertThatThrownBy(() -> service.resolveTaskId(token))
                 .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
         assertThatThrownBy(() -> service.issue(7, midnightInKorea))
                 .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
+    }
+
+    @Test
+    void shortenedDeadlineTakesPrecedenceOverStatusAndTokenExpiry() {
+        var later = midnightInKorea.plusHours(1);
+        when(repository.lockActiveHandover(7)).thenReturn(Optional.of(1L));
+        when(repository.lockPendingDeadline(7)).thenReturn(Optional.of(later));
+        String value = service.issue(7, later).forDelivery();
+        when(repository.findByTokenHash(anyString())).thenReturn(Optional.of(new Access(11, 7, later, null)));
+        var current = mock(TaskAccessTokenRepository.CurrentAccess.class);
+        when(repository.lockCurrentAccess(11, 7)).thenReturn(Optional.of(current));
+        when(current.getShareUntil()).thenReturn(midnightInKorea);
+        when(current.getExpiresAt()).thenReturn(later);
+        when(current.getTaskStatus()).thenReturn("PENDING");
+        assertThatThrownBy(() -> service.authorize(value, TaskLinkAction.READ_WORK))
+                .isInstanceOf(TaskLinkException.class).hasMessage(ACCESS_ENDED.name());
+        assertThatThrownBy(() -> at(midnightInKorea.minusNanos(1000)).authorize(value, TaskLinkAction.READ_WORK))
+                .isInstanceOf(TaskLinkException.class).hasMessage(REQUEST_FORBIDDEN.name());
     }
 
     @Test

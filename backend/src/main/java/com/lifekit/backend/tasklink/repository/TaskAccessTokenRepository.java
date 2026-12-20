@@ -37,6 +37,29 @@ public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, L
 
     Optional<Access> findByTokenHash(String tokenHash);
 
+    interface CurrentAccess {
+        String getTaskStatus();
+        LocalDateTime getShareUntil();
+        LocalDateTime getExpiresAt();
+    }
+
+    // 해시 조회 후 종료·회수가 커밋될 수 있다. 같은 업무와 토큰을 잠금 읽기로 다시 확인한다.
+    // #21, #26의 참조 테이블에서 판정에 필요한 값만 읽고 생활 정보는 조회하지 않는다.
+    @Query(value = """
+            SELECT t.status AS taskStatus, t.share_until AS shareUntil, a.expires_at AS expiresAt
+            FROM handovers h
+            JOIN handover_recipients r ON r.handover_id = h.id
+            JOIN handover_tasks t ON t.handover_recipient_id = r.id
+            JOIN task_access_tokens a ON a.handover_task_id = t.id
+            LEFT JOIN delegations d ON d.id = h.delegation_id
+            WHERE a.id = :tokenId AND t.id = :taskId AND a.revoked_at IS NULL
+              AND h.status = 'ACTIVE' AND t.access_revoked_at IS NULL
+              AND ((h.delegation_id IS NULL AND h.initiated_by = h.owner_id)
+                   OR (d.status = 'ACTIVE' AND d.owner_id = h.owner_id AND d.delegate_id = h.initiated_by))
+            FOR SHARE
+            """, nativeQuery = true)
+    Optional<CurrentAccess> lockCurrentAccess(long tokenId, long taskId);
+
     // 같은 종료 이벤트가 반복되어도 최초 회수 시각과 업무 이력은 보존한다.
     @Modifying(flushAutomatically = true)
     @Query("""

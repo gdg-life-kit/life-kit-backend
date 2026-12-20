@@ -1,5 +1,6 @@
 package com.lifekit.backend.tasklink.repository;
 
+import static com.lifekit.backend.tasklink.service.TaskLinkAction.*;
 import static org.assertj.core.api.Assertions.*;
 
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
@@ -10,27 +11,35 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
         statements = {
-                "CREATE TABLE handovers (id BIGINT PRIMARY KEY, status VARCHAR(20))",
+                "CREATE TABLE delegations (id BIGINT PRIMARY KEY, owner_id BIGINT, delegate_id BIGINT, status VARCHAR(20))",
+                "CREATE TABLE handovers (id BIGINT PRIMARY KEY, status VARCHAR(20), owner_id BIGINT, "
+                        + "initiated_by BIGINT, delegation_id BIGINT)",
                 "CREATE TABLE handover_recipients (id BIGINT PRIMARY KEY, handover_id BIGINT)",
                 "CREATE TABLE handover_tasks (id BIGINT PRIMARY KEY, handover_recipient_id BIGINT NOT NULL, "
                         + "status VARCHAR(20) DEFAULT 'PENDING', share_until DATETIME(6), access_revoked_at DATETIME(6))"
         })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_task_access_tokens.sql")
 @Sql(statements = {
-        "INSERT INTO handovers VALUES (1, 'ACTIVE')",
+        "INSERT INTO delegations VALUES (5, 11, 12, 'ACTIVE')",
+        "INSERT INTO handovers VALUES (1, 'ACTIVE', 11, 12, 5)",
         "INSERT INTO handover_recipients VALUES (10, 1), (20, 1)",
         "INSERT INTO handover_tasks (id, handover_recipient_id) VALUES (1, 10), (2, 10), (3, 20)"
 })
@@ -112,6 +121,76 @@ class TaskAccessTokenRepositoryTest {
                 """);
         assertThatThrownBy(() -> service.resolveTaskId(value))
                 .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE handovers SET status = 'ENDED'",
+            "UPDATE handovers SET delegation_id = NULL",
+            "UPDATE delegations SET status = 'REVOKED'",
+            "UPDATE delegations SET owner_id = 99",
+            "UPDATE delegations SET delegate_id = 99",
+            "UPDATE handover_tasks SET access_revoked_at = UTC_TIMESTAMP(6)",
+            "UPDATE handover_tasks SET share_until = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE"
+    })
+    void activeTokenCannotOutliveAccess(String change) {
+        String token = service.issue(1, deadline).forDelivery();
+        assertThat(service.resolveTaskId(token)).isEqualTo(1);
+        jdbc.update(change);
+        assertThatThrownBy(() -> service.authorize(token, READ_WORK))
+                .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+    }
+
+    @Test
+    void ownerInitiatedHandoverDoesNotRequireDelegation() {
+        jdbc.update("UPDATE handovers SET initiated_by = owner_id, delegation_id = NULL");
+        jdbc.update("UPDATE delegations SET status = 'REVOKED'");
+        var token = service.issue(1, deadline).forDelivery();
+        assertThat(service.authorize(token, ACCEPT).repeatedDecision()).isFalse();
+        jdbc.update("UPDATE handover_tasks SET status = 'ACCEPTED' WHERE id = 1");
+        assertThat(service.authorize(token, ACCEPT).repeatedDecision()).isTrue();
+        assertThatThrownBy(() -> service.authorize(token, REJECT))
+                .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_DECIDED");
+    }
+
+    @Test
+    void acceptingAnotherTaskForSameRecipientDoesNotGrantAccess() {
+        var first = service.issue(1, deadline).forDelivery();
+        var second = service.issue(2, deadline).forDelivery();
+        jdbc.update("UPDATE handover_tasks SET status = 'COMPLETED' WHERE id = 2");
+        assertThat(service.authorize(second, READ_WORK).access().handoverTaskId()).isEqualTo(2);
+        assertThatThrownBy(() -> service.authorize(second, WRITE_RECORD))
+                .isInstanceOf(TaskLinkException.class).hasMessage("WORK_COMPLETED");
+        assertThatThrownBy(() -> service.authorize(first, READ_WORK))
+                .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_FORBIDDEN");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE handovers SET status = 'ENDED'",
+            "UPDATE task_access_tokens SET revoked_at = UTC_TIMESTAMP(6)",
+            "UPDATE delegations SET status = 'REVOKED'"
+    })
+    void seesClosureCommittedByAnotherConnectionDespiteEarlierSnapshot(String change) throws Exception {
+        String token = service.issue(1, deadline).forDelivery();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        TestTransaction.start();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            // 먼저 일반 조회로 스냅샷을 만든 뒤 다른 트랜잭션에서 종료한다.
+            assertThat(jdbc.queryForObject("SELECT status FROM handovers WHERE id = 1", String.class))
+                    .isEqualTo("ACTIVE");
+            assertThat(worker.submit(() -> jdbc.update(change)).get(10, TimeUnit.SECONDS)).isOne();
+            assertThatThrownBy(() -> service.resolve(token))
+                    .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+        } finally {
+            TestTransaction.end();
+            jdbc.update("DELETE FROM task_access_tokens");
+            jdbc.update("DELETE FROM handover_tasks");
+            jdbc.update("DELETE FROM handover_recipients");
+            jdbc.update("DELETE FROM handovers");
+            jdbc.update("DELETE FROM delegations");
+        }
     }
 
     private LocalDateTime revokedAt() {

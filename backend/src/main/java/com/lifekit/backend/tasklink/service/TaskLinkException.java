@@ -3,7 +3,7 @@ package com.lifekit.backend.tasklink.service;
 public class TaskLinkException extends RuntimeException {
 
     public enum Code {
-        INVALID_LINK, ACCESS_ENDED
+        INVALID_LINK, ACCESS_ENDED, REQUEST_FORBIDDEN, REQUEST_DECIDED, WORK_COMPLETED
     }
 
     private final Code code;
