@@ -1,0 +1,220 @@
+package com.lifekit.backend.notification.service;
+
+import static com.lifekit.backend.notification.entity.NotificationType.*;
+import static com.lifekit.backend.notification.event.NotificationEvent.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import com.lifekit.backend.notification.dto.Notifications;
+import com.lifekit.backend.notification.event.NotificationEvent;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@SpringBootTest
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
+        "/notification/references.sql", "file:db/pending/create_notification_settings.sql",
+        "file:db/pending/create_notifications.sql"
+})
+class NotificationEventHandlerTest {
+
+    private static final LocalDateTime TODAY_END = LocalDateTime.of(2027, 1, 24, 15, 0);
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///notification_events");
+        properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
+    }
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired NotificationService service;
+    @Autowired ApplicationEventPublisher events;
+    @Autowired PlatformTransactionManager manager;
+    @MockitoBean Clock clock;
+
+    @BeforeEach
+    void prepare() {
+        when(clock.instant()).thenReturn(TODAY_END.minusHours(15).toInstant(ZoneOffset.UTC));
+        jdbc.update("DELETE FROM notifications");
+        jdbc.update("DELETE FROM notification_settings");
+        jdbc.update("DELETE FROM delegations");
+        jdbc.update("DELETE FROM handovers");
+        jdbc.update("DELETE FROM handover_recipients");
+        jdbc.update("DELETE FROM handover_tasks");
+        jdbc.update("DELETE FROM task_templates");
+        jdbc.update("DELETE FROM task_share_settings");
+        jdbc.update("DELETE FROM sms_messages");
+        jdbc.update("DELETE FROM users");
+        jdbc.update("""
+                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (1, 'u_a', '회원A', 'dummy-a', 'GENERAL', NOW(), NOW()),
+                       (2, 'u_b', '회원B', 'dummy-b', 'GENERAL', NOW(), NOW())
+                """);
+        jdbc.update("INSERT INTO delegations VALUES (3, 'dl_example', 1, 2, 'PENDING')");
+        jdbc.update("INSERT INTO handovers VALUES (4, 'ho_example', 1)");
+        jdbc.update("INSERT INTO task_templates VALUES (5, 'tk_example', 1, NULL), (10, 'tk_second', 1, NULL)");
+        jdbc.update("INSERT INTO task_share_settings VALUES (5, ?, NULL)", TODAY_END);
+        jdbc.update("INSERT INTO handover_recipients VALUES (6, 4)");
+        jdbc.update("INSERT INTO handover_tasks VALUES (7, 6, 5, 'REJECTED'), (8, 6, 10, 'PENDING')");
+        jdbc.update("INSERT INTO sms_messages VALUES (9, 8, 'FAILED', 'PERMANENT', NULL)");
+    }
+
+    @Test
+    void invitationGoesToDelegateAndResultToOwnerRegardlessOfHandoverSetting() {
+        jdbc.update("INSERT INTO notification_settings (user_id, handover_enabled) VALUES (1, FALSE), (2, FALSE)");
+        events.publishEvent(new DelegationInvited(3));
+        events.publishEvent(new DelegationAccepted(3));
+        assertThat(service.inbox(1).items()).isEmpty();
+        jdbc.update("UPDATE delegations SET status = 'ACTIVE'");
+        events.publishEvent(new DelegationAccepted(3));
+        events.publishEvent(new DelegationRejected(3));
+        assertThat(service.inbox(2).items()).singleElement().satisfies(item -> {
+            assertThat(item.type()).isEqualTo(DELEGATION_INVITED);
+            assertThat(item.delegationId()).isEqualTo("dl_example");
+            assertThat(item.handoverId()).isNull();
+        });
+        assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
+            assertThat(item.type()).isEqualTo(DELEGATION_ACCEPTED);
+            assertThat(item.delegationId()).isEqualTo("dl_example");
+        });
+    }
+
+    @Test
+    void distinguishesDelegationRejectionFromTaskRejectionAndPreservesReadState() {
+        jdbc.update("UPDATE delegations SET status = 'REJECTED'");
+        events.publishEvent(new DelegationRejected(3));
+        events.publishEvent(new TaskRejected(7));
+        events.publishEvent(new TaskRejected(8));
+        var items = service.inbox(1).items();
+        assertThat(items).extracting(Notifications.Item::type).containsExactly(TASK_REJECTED, DELEGATION_REJECTED);
+        var task = items.getFirst();
+        assertThat(task.handoverId()).isEqualTo("ho_example");
+        assertThat(task.taskId()).isEqualTo("tk_example");
+        assertThat(task.delegationId()).isNull();
+        assertThat(items.getLast().delegationId()).isEqualTo("dl_example");
+        service.markRead(1, task.notificationId());
+        events.publishEvent(new TaskRejected(7));
+        assertThat(service.inbox(1).items()).hasSize(2);
+        assertThat(service.inbox(1).items().getFirst().read()).isTrue();
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
+    void rejectionsAreIndependentForTwoTasksAssignedToOneRecipient() {
+        jdbc.update("UPDATE handover_tasks SET status = 'REJECTED' WHERE id = 8");
+        events.publishEvent(new TaskRejected(7));
+        events.publishEvent(new TaskRejected(8));
+        events.publishEvent(new TaskRejected(7));
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::taskId)
+                .containsExactlyInAnyOrder("tk_example", "tk_second");
+    }
+
+    @Test
+    void onlyFinalProviderFailureForMatchingTaskIsNotified() {
+        events.publishEvent(new DeliveryFailed(9, 7));
+        jdbc.update("UPDATE sms_messages SET status = 'QUEUED', failure_code = 'TEMPORARY'");
+        events.publishEvent(new DeliveryFailed(9, 8));
+        jdbc.update("UPDATE sms_messages SET failure_code = 'UNKNOWN'");
+        events.publishEvent(new DeliveryFailed(9, 8));
+        jdbc.update("UPDATE sms_messages SET status = 'FAILED', failure_code = NULL, stop_reason = 'SHARE_EXPIRED'");
+        events.publishEvent(new DeliveryFailed(9, 8));
+        assertThat(service.inbox(1).items()).isEmpty();
+        jdbc.update("UPDATE sms_messages SET failure_code = 'TEMPORARY', stop_reason = NULL");
+        events.publishEvent(new DeliveryFailed(9, 8));
+        assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
+            assertThat(item.type()).isEqualTo(DELIVERY_FAILED);
+            assertThat(item.handoverId()).isEqualTo("ho_example");
+            assertThat(item.taskId()).isEqualTo("tk_second");
+        });
+    }
+
+    @Test
+    void checksEachSubscriptionSeparately() {
+        jdbc.update("INSERT INTO notification_settings (user_id, handover_enabled) VALUES (1, FALSE)");
+        events.publishEvent(new TaskRejected(7));
+        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new ExpiringSoon(5, TODAY_END));
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::type).containsExactly(EXPIRING_SOON);
+        jdbc.update("UPDATE notification_settings SET handover_enabled = TRUE, expiry_enabled = FALSE");
+        jdbc.update("UPDATE task_share_settings SET share_until = ?", TODAY_END.plusDays(1));
+        events.publishEvent(new ExpiringSoon(5, TODAY_END.plusDays(1)));
+        events.publishEvent(new DeliveryFailed(9, 8));
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::type)
+                .containsExactly(DELIVERY_FAILED, EXPIRING_SOON);
+    }
+
+    @Test
+    void expiryUsesKoreanDateAndOnlyCurrentDeadline() {
+        var today = new ExpiringSoon(5, TODAY_END);
+        var later = new ExpiringSoon(5, TODAY_END.plusDays(7));
+        events.publishEvent(later);
+        assertThat(service.inbox(1).items()).isEmpty();
+        events.publishEvent(today);
+        events.publishEvent(today);
+        jdbc.update("UPDATE task_share_settings SET share_until = ?", later.shareUntilUtc());
+        events.publishEvent(later);
+        var items = service.inbox(1).items();
+        assertThat(items).hasSize(2);
+        assertThat(items.getFirst().message()).contains("7일");
+        assertThat(items.getFirst().taskId()).isEqualTo("tk_example");
+        assertThat(items.getLast().message()).contains("오늘");
+    }
+
+    @Test
+    void skipsDeletedAlreadyNotifiedOrExpiredTask() {
+        var event = new ExpiringSoon(5, TODAY_END);
+        jdbc.update("UPDATE task_templates SET deleted_at = NOW()");
+        events.publishEvent(event);
+        jdbc.update("UPDATE task_templates SET deleted_at = NULL");
+        jdbc.update("UPDATE task_share_settings SET expiry_notified_at = NOW()");
+        events.publishEvent(event);
+        jdbc.update("UPDATE task_share_settings SET expiry_notified_at = NULL");
+        when(clock.instant()).thenReturn(TODAY_END.toInstant(ZoneOffset.UTC));
+        events.publishEvent(event);
+        assertThat(service.inbox(1).items()).isEmpty();
+    }
+
+    @Test
+    void rollsBackWithSourceTransaction() {
+        new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            events.publishEvent(new DelegationInvited(3));
+            assertThat(service.inbox(2).items()).hasSize(1);
+            tx.setRollbackOnly();
+        });
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
+    void concurrentDuplicateDeliveryCreatesOneNotification() throws Exception {
+        NotificationEvent failure = new DeliveryFailed(9, 8);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Void> send = () -> {
+                start.await();
+                events.publishEvent(failure);
+                return null;
+            };
+            var a = pool.submit(send);
+            var b = pool.submit(send);
+            start.countDown();
+            a.get(15, TimeUnit.SECONDS);
+            b.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(service.inbox(1).items()).hasSize(1);
+    }
+}
