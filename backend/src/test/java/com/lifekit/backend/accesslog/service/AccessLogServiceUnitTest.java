@@ -33,6 +33,7 @@ class AccessLogServiceUnitTest {
         when(repository.lockTarget(5)).thenReturn(Optional.of(target));
         when(target.getTaskId()).thenReturn(3L);
         when(target.getHandoverStatus()).thenReturn("ACTIVE");
+        when(target.getConnectionValid()).thenReturn(1);
         when(target.getTaskStatus()).thenReturn("ACCEPTED");
         when(target.getExpiresAt()).thenReturn(LocalDateTime.MAX);
         when(target.getShareUntil()).thenReturn(LocalDateTime.MAX);

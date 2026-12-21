@@ -2,16 +2,21 @@ package com.lifekit.backend.accesslog.service;
 
 import static com.lifekit.backend.accesslog.service.AccessLogException.Code.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.lifekit.backend.accesslog.entity.AccessAction;
 import com.lifekit.backend.accesslog.entity.AccessLog;
 import com.lifekit.backend.accesslog.repository.AccessLogRepository;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -50,7 +56,9 @@ class AccessLogServiceTest {
         jdbc.update("DELETE FROM handover_tasks");
         jdbc.update("DELETE FROM handover_recipients");
         jdbc.update("DELETE FROM handovers");
-        jdbc.update("INSERT INTO handovers VALUES (1, 'ACTIVE')");
+        jdbc.update("DELETE FROM delegations");
+        jdbc.update("INSERT INTO delegations VALUES (7, 11, 12, 'ACTIVE')");
+        jdbc.update("INSERT INTO handovers VALUES (1, 'ACTIVE', 11, 12, 7)");
         jdbc.update("INSERT INTO handover_recipients VALUES (2, 1)");
         jdbc.update("""
                 INSERT INTO handover_tasks VALUES
@@ -152,6 +160,143 @@ class AccessLogServiceTest {
                 WHERE table_schema = DATABASE() AND table_name = 'access_logs'
                 """, String.class)).containsExactlyInAnyOrder("id", "handover_task_id", "access_token_id",
                 "actor_user_id", "action", "success", "accessed_at");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE delegations SET status='REVOKED'",
+            "UPDATE delegations SET owner_id=99",
+            "UPDATE delegations SET delegate_id=99",
+            "DELETE FROM delegations",
+            "UPDATE handovers SET delegation_id=NULL"
+    })
+    void brokenDelegationStillRecordsIdentifiableDenial(String sql) {
+        jdbc.update(sql);
+        assertThatThrownBy(() -> service.readSharedInfo(5, id -> { throw new AssertionError(); }))
+                .isInstanceOf(AccessLogException.class).hasMessage(ACCESS_ENDED.name());
+        assertDeniedOnce();
+    }
+
+    @Test
+    void ownerCanStartWithoutDelegation() {
+        jdbc.update("UPDATE handovers SET delegation_id=NULL, initiated_by=owner_id");
+        assertThat(service.<Long>readSharedInfo(5, id -> id)).isEqualTo(3L);
+        assertThat(service.history(3)).singleElement().matches(AccessLog::isSuccess);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"token", "task"})
+    void expiryWhileReadingDiscardsResponseAndLogsFailure(String source) {
+        if (source.equals("token")) {
+            jdbc.update("UPDATE task_access_tokens SET expires_at=? WHERE id=5", NOW);
+        } else {
+            jdbc.update("UPDATE handover_tasks SET share_until=? WHERE id=3", NOW);
+        }
+        var clock = mock(Clock.class);
+        var deadline = NOW.toInstant(ZoneOffset.UTC);
+        when(clock.instant()).thenReturn(deadline.minusNanos(1000), deadline);
+        var timed = new AccessLogService(repository, manager, clock);
+        var reads = new AtomicInteger();
+        assertThatThrownBy(() -> timed.readSharedInfo(5, id -> reads.incrementAndGet()))
+                .isInstanceOf(AccessLogException.class).hasMessage(ACCESS_ENDED.name());
+        assertThat(reads.get()).isOne();
+        assertDeniedOnce();
+    }
+
+    @Test
+    void rollbackOnlyReaderCannotLeakResultOrEraseAttempt() {
+        assertThatThrownBy(() -> service.readSharedInfo(5, id -> {
+            new TransactionTemplate(manager).executeWithoutResult(tx -> tx.setRollbackOnly());
+            return "not-for-response";
+        })).isInstanceOf(AccessLogException.class).hasMessage(INTERNAL_ERROR.name()).hasNoCause();
+        assertDeniedOnce();
+    }
+
+    @Test
+    void readerDenialKeepsPolicyCodeAfterRollback() {
+        assertThatThrownBy(() -> service.readSharedInfo(5, id -> {
+            throw new AccessLogException(ACCESS_ENDED);
+        })).isInstanceOf(AccessLogException.class).hasMessage(ACCESS_ENDED.name());
+        assertDeniedOnce();
+    }
+
+    @Test
+    void failedDenialInsertReturnsInternalErrorWithoutData() {
+        jdbc.execute("ALTER TABLE access_logs ADD CONSTRAINT require_success CHECK (success = 1)");
+        try {
+            assertThatThrownBy(() -> service.readSharedInfo(5, id -> {
+                throw new AccessLogException(REQUEST_FORBIDDEN);
+            })).isInstanceOf(AccessLogException.class).hasMessage(INTERNAL_ERROR.name()).hasNoCause();
+            assertThat(service.history(3)).isEmpty();
+        } finally {
+            jdbc.execute("ALTER TABLE access_logs DROP CHECK require_success");
+        }
+    }
+
+    @Test
+    void seesDelegationRevokedAfterOuterSnapshot() throws Exception {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            new TransactionTemplate(manager).executeWithoutResult(tx -> {
+                assertThat(jdbc.queryForObject("SELECT status FROM delegations WHERE id=7", String.class))
+                        .isEqualTo("ACTIVE");
+                var change = pool.submit(() -> jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=7"));
+                try {
+                    assertThat(change.get(10, TimeUnit.SECONDS)).isOne();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                assertThatThrownBy(() -> service.readSharedInfo(5, id -> { throw new AssertionError(); }))
+                        .isInstanceOf(AccessLogException.class).hasMessage(ACCESS_ENDED.name());
+                tx.setRollbackOnly();
+            });
+        }
+        assertDeniedOnce();
+    }
+
+    @Test
+    void expiryDuringCommitSuppressesResponseWithoutDuplicatingTheAudit() {
+        var clock = mock(Clock.class);
+        var before = NOW.toInstant(ZoneOffset.UTC);
+        when(clock.instant()).thenReturn(before, before, before.plusSeconds(86400));
+        var timed = new AccessLogService(repository, manager, clock);
+        assertThatThrownBy(() -> timed.readSharedInfo(5, id -> id))
+                .isInstanceOf(AccessLogException.class).hasMessage(ACCESS_ENDED.name());
+        // 커밋 전 이미 허용된 서버 열람은 보존하고, 뒤늦게 응답이 차단돼도 이력을 덮어쓰지 않는다.
+        assertThat(service.history(3)).singleElement().matches(AccessLog::isSuccess);
+    }
+
+    @Test
+    void holdsLocksAgainstClosureRevocationAndExpiryWhileReading() {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            service.readSharedInfo(5, id -> {
+                // NOWAIT로 다른 연결의 배타 잠금 충돌을 확인한다. 임의 시간 대기에 의존하지 않는다.
+                for (String table : List.of("delegations", "handovers", "handover_tasks", "task_access_tokens")) {
+                    var attempt = pool.submit(() -> new TransactionTemplate(manager).execute(tx ->
+                            jdbc.execute((ConnectionCallback<Integer>) connection -> {
+                                try (var statement = connection.createStatement()) {
+                                    statement.executeQuery("SELECT id FROM " + table + " FOR UPDATE NOWAIT");
+                                    return 0;
+                                } catch (SQLException failure) {
+                                    return failure.getErrorCode();
+                                }
+                            })));
+                    try {
+                        assertThat(attempt.get(10, TimeUnit.SECONDS)).as(table).isEqualTo(3572);
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                }
+                return id;
+            });
+        }
+        assertThat(service.history(3)).singleElement().matches(AccessLog::isSuccess);
+    }
+
+    private void assertDeniedOnce() {
+        assertThat(service.history(3)).singleElement().satisfies(log -> {
+            assertThat(log.isSuccess()).isFalse();
+            assertThat(log.getAccessTokenId()).isEqualTo(5L);
+        });
     }
 
     @Test
