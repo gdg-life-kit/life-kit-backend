@@ -1,3 +1,4 @@
+
 package com.lifekit.backend.life.service;
 
 import com.lifekit.backend.auth.service.AuthException;
@@ -117,6 +118,8 @@ public class LifeEntryService {
         getActiveDelegation(owner);
 
         LifeEntry entry = findOwnedEntry(owner, entryId);
+
+        usageGuard.assertNotShared(entry.getId());
 
         if (fieldRepository.existsByLifeEntryId(entry.getId())) {
             throw new AuthException(
