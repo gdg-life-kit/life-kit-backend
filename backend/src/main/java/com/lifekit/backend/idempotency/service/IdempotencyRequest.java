@@ -31,7 +31,7 @@ public final class IdempotencyRequest {
 
     private IdempotencyRequest(Operation operation, long actorId, String resourceId,
                                String key, byte[] body) {
-        if (actorId <= 0 || key == null || !UUID_PATTERN.matcher(key).matches()) {
+        if (actorId <= 0) {
             throw new IdempotencyException(INVALID_INPUT);
         }
         this.operation = operation;
@@ -43,7 +43,7 @@ public final class IdempotencyRequest {
             case END -> "/api/v1/handovers/" + resource(resourceId) + "/end";
             case PROGRESS -> "/api/v1/guest/request/records";
         };
-        this.key = UUID.fromString(key).toString();
+        this.key = normalizeKey(key);
         try {
             this.hash = MessageDigest.getInstance("SHA-256").digest(body);
         } catch (NoSuchAlgorithmException e) {
@@ -67,6 +67,14 @@ public final class IdempotencyRequest {
 
     byte[] hash() {
         return hash.clone();
+    }
+
+    // UUID.fromString은 축약 표기도 받아들이므로 HTTP와 내부 호출 모두 표준 길이부터 확인한다.
+    static String normalizeKey(String value) {
+        if (value == null || !UUID_PATTERN.matcher(value).matches()) {
+            throw new IdempotencyException(INVALID_INPUT);
+        }
+        return UUID.fromString(value).toString();
     }
 
     private static String resource(String id) {
