@@ -17,6 +17,19 @@ class SmsMessageTest {
             Duration.ofMinutes(15));
 
     @Test
+    void reservesOnlyTheCurrentAttemptAtDatabasePrecision() {
+        message.claim(start);
+        message.failed(UNKNOWN, start, delays);
+        var timeout = Duration.ofMinutes(10);
+        var interval = Duration.ofSeconds(30).plusNanos(1999);
+        assertThat(message.claimConfirmation(2, start, timeout, interval)).isFalse();
+        assertThat(message.claimConfirmation(1, start, timeout, interval)).isTrue();
+        assertThat(message.getNextConfirmationAt()).isEqualTo(start.plusSeconds(30).plusNanos(1000));
+        assertThat(message.claimConfirmation(1, start.plusSeconds(30), timeout, interval)).isFalse();
+        assertThat(message.getNextRetryAt()).isNull();
+    }
+
+    @Test
     void permitsExactlyThreeRetriesAfterInitialFailure() {
         LocalDateTime now = start;
         for (int i = 0; i < delays.size(); i++) {

@@ -3,6 +3,7 @@ package com.lifekit.backend.sms.service;
 import com.lifekit.backend.sms.entity.SmsDeliveryStatus;
 import com.lifekit.backend.sms.entity.SmsMessage;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
+import com.lifekit.backend.sms.sender.SmsReceiptLookup;
 import com.lifekit.backend.sms.sender.SmsSender;
 import java.time.Clock;
 import java.time.Duration;
@@ -31,10 +32,12 @@ public class SmsMessageService {
     private final SmsDispatchGuard guard;
     private final ApplicationEventPublisher events;
     private final Duration confirmationTimeout;
+    private final Duration confirmationInterval;
 
     public SmsMessageService(SmsMessageRepository repository, PlatformTransactionManager manager,
                              SmsDispatchGuard guard, ApplicationEventPublisher events, ObjectProvider<Clock> clocks,
                              @Value("${lifekit.sms.confirmation-timeout:10m}") Duration confirmationTimeout,
+                             @Value("${lifekit.sms.confirmation-interval:5m}") Duration confirmationInterval,
                              @Value("${lifekit.sms.retry-minutes:1,5,15}") List<Long> retryMinutes) {
         this.guard = guard;
         this.events = events;
@@ -42,6 +45,10 @@ public class SmsMessageService {
         if (!confirmationTimeout.isPositive()) {
             throw new IllegalArgumentException("접수 확인 대기 시간은 양수여야 합니다.");
         }
+        if (confirmationInterval.compareTo(Duration.ofSeconds(1)) < 0) {
+            throw new IllegalArgumentException("접수 재조회 간격은 1초 이상이어야 합니다.");
+        }
+        this.confirmationInterval = confirmationInterval;
         this.confirmationTimeout = confirmationTimeout;
         this.repository = repository;
         this.transaction = new TransactionTemplate(manager);
@@ -119,18 +126,54 @@ public class SmsMessageService {
         if (afterId < 0 || batchSize < 1) {
             throw new IllegalArgumentException("조회 시작 ID와 건수를 확인하세요.");
         }
-        return repository.findUnconfirmed(now().minus(confirmationTimeout), afterId, Limit.of(batchSize))
+        var now = now();
+        return repository.findUnconfirmed(now.minus(confirmationTimeout), now, afterId, Limit.of(batchSize))
                 .stream().map(row -> new SmsSender.Attempt(row.getId(), row.getRetryCount() + 1)).toList();
+    }
+
+    // 조회를 선점하고 커밋한 뒤 외부 제공자를 호출한다. 중단·통신 장애 시에도 발송 대기열에 넣지 않는다.
+    @Transactional(propagation = Propagation.NEVER)
+    public boolean confirm(SmsSender.Attempt attempt, SmsReceiptLookup lookup) {
+        Objects.requireNonNull(lookup);
+        var reservedUntil = transaction.execute(status -> repository.lockById(attempt.messageId())
+                .filter(message -> message.claimConfirmation(attempt.number(), now(), confirmationTimeout, confirmationInterval))
+                .map(SmsMessage::getNextConfirmationAt).orElse(null));
+        if (reservedUntil == null) {
+            return false;
+        }
+
+        SmsSender.Result result;
+        try {
+            result = lookup.lookup(attempt);
+        } catch (RuntimeException unavailable) {
+            // 제공자 예외에는 요청 본문과 수신 정보가 포함될 수 있다.
+            throw new IllegalStateException("문자 접수 여부를 확인할 수 없습니다.");
+        }
+        if (result == null || isUnknown(result)) {
+            return false;
+        }
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            var message = repository.lockById(attempt.messageId()).orElseThrow();
+            // 조회 중 새 작업자가 선점했거나 원래 발송 결과가 도착했다면 이전 조회 결과를 버린다.
+            return reservedUntil.equals(message.getNextConfirmationAt()) && reconcile(message, attempt, result);
+        }));
+    }
+
+    private boolean isUnknown(SmsSender.Result result) {
+        return result instanceof SmsSender.Rejected rejected && rejected.reason() == SmsMessage.Failure.UNKNOWN;
     }
 
     // 제공자 조회로 접수 여부가 확정된 경우에만 호출한다. 조회 자체는 DB 잠금 밖에서 수행한다.
     @Transactional
     public boolean reconcile(SmsSender.Attempt attempt, SmsSender.Result result) {
         Objects.requireNonNull(result);
-        if (result instanceof SmsSender.Rejected rejected && rejected.reason() == SmsMessage.Failure.UNKNOWN) {
+        if (isUnknown(result)) {
             return false;
         }
-        var message = repository.lockById(attempt.messageId()).orElseThrow();
+        return reconcile(repository.lockById(attempt.messageId()).orElseThrow(), attempt, result);
+    }
+
+    private boolean reconcile(SmsMessage message, SmsSender.Attempt attempt, SmsSender.Result result) {
         boolean interrupted = message.awaitingResult(attempt.number())
                 && !message.getLastAttemptAt().isAfter(now().minus(confirmationTimeout));
         if (!interrupted && !message.reopenUnknown(attempt.number())) {

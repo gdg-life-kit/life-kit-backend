@@ -3,6 +3,7 @@ package com.lifekit.backend.sms.entity;
 import jakarta.persistence.*;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import lombok.AccessLevel;
@@ -56,6 +57,8 @@ public class SmsMessage {
     private int retryCount;
     private LocalDateTime nextRetryAt;
     private LocalDateTime lastAttemptAt;
+    // 접수 조회 대기는 발송 대기와 독립적이다. 조회 자체는 retryCount를 사용하지 않는다.
+    private LocalDateTime nextConfirmationAt;
     private LocalDateTime sentAt;
 
     @Column(nullable = false, updatable = false)
@@ -94,6 +97,7 @@ public class SmsMessage {
         if (previousAttemptAt != null) {
             retryCount--;
         }
+        nextConfirmationAt = null;
         lastAttemptAt = previousAttemptAt;
         nextRetryAt = resumeAt;
         stopReason = reason;
@@ -109,6 +113,7 @@ public class SmsMessage {
 
     public void sent(String providerId, LocalDateTime now) {
         requireClaim();
+        nextConfirmationAt = null;
         sentAt = Objects.requireNonNull(now);
         providerMessageId = providerId;
         status = SmsDeliveryStatus.SENT;
@@ -116,6 +121,7 @@ public class SmsMessage {
 
     public void failed(Failure reason, LocalDateTime now, List<Duration> delays) {
         requireClaim();
+        nextConfirmationAt = null;
         failureCode = Objects.requireNonNull(reason);
         // 타임아웃 등으로 접수 여부를 모르면 결과 확인 전까지 자동 발송을 보류한다.
         if (reason == Failure.UNKNOWN) {
@@ -126,6 +132,21 @@ public class SmsMessage {
         } else {
             status = SmsDeliveryStatus.FAILED;
         }
+    }
+
+    // 잠금 안에서 시도 번호와 대기 시간을 재검사한다. 조회 프로세스가 중단돼도 다음 시각에 복구한다.
+    public boolean claimConfirmation(int number, LocalDateTime now, Duration timeout, Duration interval) {
+        if (status != SmsDeliveryStatus.QUEUED || nextRetryAt != null || lastAttemptAt == null
+                || number != retryCount + 1 || (nextConfirmationAt != null && now.isBefore(nextConfirmationAt))) {
+            return false;
+        }
+        boolean interrupted = awaitingResult(number) && !lastAttemptAt.isAfter(now.minus(timeout));
+        if (failureCode != Failure.UNKNOWN && !interrupted) {
+            return false;
+        }
+        // 조회 결과 반영 시 DB에서 다시 읽은 DATETIME(6)과 선점 시각을 정확히 비교한다.
+        nextConfirmationAt = now.plus(interval).truncatedTo(ChronoUnit.MICROS);
+        return true;
     }
 
     // UNKNOWN 상태의 동일 시도만 복구한다. 늦게 도착한 이전 시도의 결과는 무시한다.

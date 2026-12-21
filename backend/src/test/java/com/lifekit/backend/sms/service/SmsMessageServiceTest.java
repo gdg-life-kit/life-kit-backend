@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.lifekit.backend.sms.entity.SmsMessage.StopReason;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
+import com.lifekit.backend.sms.scheduler.SmsConfirmationScheduler;
 import com.lifekit.backend.sms.scheduler.SmsDispatchScheduler;
 import com.lifekit.backend.sms.sender.LocalSmsSender;
 import com.lifekit.backend.sms.sender.SmsSender;
@@ -73,6 +74,156 @@ class SmsMessageServiceTest {
                 UPDATE handover_tasks SET status = 'PENDING', access_revoked_at = NULL,
                 share_until = '2026-12-21 00:00:00'
                 """);
+    }
+
+    private SmsSender.Attempt loseResponse(long taskId) {
+        long id = service.enqueue(taskId, "dummy-a");
+        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(UNKNOWN));
+        return new SmsSender.Attempt(id, 1);
+    }
+
+    @Test
+    void confirmedAcceptanceNeverResendsAndLooksUpOnlyTheOriginalAttempt() {
+        var attempt = loseResponse(1);
+        var calls = new AtomicInteger();
+        var scheduler = new SmsConfirmationScheduler(service, candidate -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(candidate.providerKey()).isEqualTo(attempt.providerKey());
+            calls.incrementAndGet();
+            return new SmsSender.Accepted("confirmed");
+        }, 10);
+        scheduler.confirmPending();
+        scheduler.confirmPending();
+        assertThat(calls.get()).isOne();
+        var row = repository.findById(attempt.messageId()).orElseThrow();
+        assertThat(row.getStatus()).isEqualTo(SENT);
+        assertThat(row.getProviderMessageId()).isEqualTo("confirmed");
+        assertThat(row.getNextConfirmationAt()).isNull();
+        assertThat(row.getRetryCount()).isZero();
+        assertThat(service.dispatch(attempt.messageId(), local)).isFalse();
+    }
+
+    @Test
+    void unavailableLookupDefersOnlyOneMessageAndDoesNotConsumeRetries() {
+        var first = loseResponse(1);
+        var second = loseResponse(2);
+        new SmsConfirmationScheduler(service, candidate -> {
+            if (candidate.equals(first)) {
+                throw new IllegalStateException("provider detail");
+            }
+            return new SmsSender.Accepted("confirmed");
+        }, 10).confirmPending();
+        assertThat(repository.findById(second.messageId()).orElseThrow().getStatus()).isEqualTo(SENT);
+        var pending = repository.findById(first.messageId()).orElseThrow();
+        assertThat(pending.getStatus()).isEqualTo(QUEUED);
+        assertThat(pending.getRetryCount()).isZero();
+        assertThat(pending.getNextRetryAt()).isNull();
+        when(clock.instant()).thenReturn(START.plusSeconds(300).minusNanos(1000));
+        assertThat(service.confirmationCandidates(0, 10)).isEmpty();
+        assertThat(service.confirm(first, ignored -> { throw new AssertionError(); })).isFalse();
+        when(clock.instant()).thenReturn(START.plusSeconds(300));
+        assertThat(service.confirmationCandidates(0, 10)).containsExactly(first);
+        assertThat(service.confirm(first, ignored -> new SmsSender.Rejected(UNKNOWN))).isFalse();
+        when(clock.instant()).thenReturn(START.plusSeconds(600));
+        assertThat(service.confirm(first, ignored -> null)).isFalse();
+        assertThat(service.dueIds(10)).isEmpty();
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void confirmedTemporaryRejectionUsesExistingRetryAndRechecksPermission() {
+        var first = loseResponse(1);
+        var second = loseResponse(2);
+        new SmsConfirmationScheduler(service, ignored -> new SmsSender.Rejected(TEMPORARY), 10).confirmPending();
+        assertThat(service.dueIds(10)).isEmpty();
+        assertThat(service.confirmationCandidates(0, 10)).isEmpty();
+        jdbc.update("UPDATE handover_tasks SET status='ACCEPTED' WHERE id=2");
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
+        var sends = new AtomicInteger();
+        new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+            assertThat(attempt).isEqualTo(new SmsSender.Attempt(first.messageId(), 2));
+            sends.incrementAndGet();
+            return new SmsSender.Accepted("retry");
+        }, 10).dispatchDue();
+        assertThat(sends.get()).isOne();
+        assertThat(repository.findById(first.messageId()).orElseThrow().getStatus()).isEqualTo(SENT);
+        assertThat(repository.findById(second.messageId()).orElseThrow().getStopReason())
+                .isEqualTo(StopReason.ALREADY_DECIDED);
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void interruptedAttemptRequiresTimeoutAndFinalFailureIsPublishedOnce() {
+        long id = service.enqueue(1, "dummy-a");
+        new TransactionTemplate(manager).executeWithoutResult(tx ->
+                repository.lockById(id).orElseThrow().claim(LocalDateTime.ofInstant(START, ZoneOffset.UTC)));
+        var attempt = new SmsSender.Attempt(id, 1);
+        assertThat(service.confirm(attempt, ignored -> { throw new AssertionError(); })).isFalse();
+        when(clock.instant()).thenReturn(START.plusSeconds(600));
+        assertThat(service.confirm(attempt, ignored -> new SmsSender.Rejected(PERMANENT))).isTrue();
+        assertThat(service.confirm(attempt, ignored -> { throw new AssertionError(); })).isFalse();
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(FAILED);
+        assertThat(events.stream(SmsDeliveryFailed.class)).containsExactly(new SmsDeliveryFailed(id, 1));
+    }
+
+    @Test
+    void overlappingWorkersOnlyLookUpOnceAndLateResponseCannotOverwriteNewerResult() throws Exception {
+        var attempt = loseResponse(1);
+        var started = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var old = pool.submit(() -> service.confirm(attempt, ignored -> {
+                started.countDown();
+                try {
+                    assertThat(finish.await(20, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+                return new SmsSender.Rejected(PERMANENT);
+            }));
+            try {
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(service.confirm(attempt, ignored -> { throw new AssertionError(); })).isFalse();
+                // 조회 중단을 가정해 재조회 시각까지 이동한다. 새 조회 역시 미확정이면 이전 응답은 무시한다.
+                when(clock.instant()).thenReturn(START.plusSeconds(300));
+                assertThat(service.confirm(attempt, ignored -> new SmsSender.Rejected(UNKNOWN))).isFalse();
+            } finally {
+                finish.countDown();
+            }
+            assertThat(old.get(10, TimeUnit.SECONDS)).isFalse();
+        }
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+        when(clock.instant()).thenReturn(START.plusSeconds(600));
+        assertThat(service.confirm(attempt, ignored -> new SmsSender.Accepted("newer"))).isTrue();
+    }
+
+    @Test
+    void confirmedAcceptanceWinsOverLateLookupRejection() {
+        var attempt = loseResponse(1);
+        boolean applied = service.confirm(attempt, candidate -> {
+            assertThat(service.reconcile(candidate, new SmsSender.Accepted("confirmed-first"))).isTrue();
+            return new SmsSender.Rejected(PERMANENT);
+        });
+        assertThat(applied).isFalse();
+        var row = repository.findById(attempt.messageId()).orElseThrow();
+        assertThat(row.getStatus()).isEqualTo(SENT);
+        assertThat(row.getProviderMessageId()).isEqualTo("confirmed-first");
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void originalDispatchCanCompleteDuringConfirmation() {
+        long id = service.enqueue(1, "dummy-a");
+        service.dispatch(id, (attempt, task, phone) -> {
+            when(clock.instant()).thenReturn(START.plusSeconds(600));
+            assertThat(service.confirm(attempt, ignored -> new SmsSender.Rejected(UNKNOWN))).isFalse();
+            return new SmsSender.Accepted("original");
+        });
+        var row = repository.findById(id).orElseThrow();
+        assertThat(row.getStatus()).isEqualTo(SENT);
+        assertThat(row.getNextConfirmationAt()).isNull();
+        assertThat(service.confirmationCandidates(0, 10)).isEmpty();
     }
 
     @Test

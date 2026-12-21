@@ -33,10 +33,11 @@ public interface SmsMessageRepository extends Repository<SmsMessage, Long> {
             select m.id as id, m.retryCount as retryCount from SmsMessage m
             where m.status = QUEUED and m.nextRetryAt is null
               and m.lastAttemptAt is not null and (m.failureCode = UNKNOWN or m.lastAttemptAt <= :cutoff)
+              and (m.nextConfirmationAt is null or m.nextConfirmationAt <= :now)
               and m.id > :afterId
             order by m.id
             """)
-    List<PendingAttempt> findUnconfirmed(LocalDateTime cutoff, long afterId, Limit limit);
+    List<PendingAttempt> findUnconfirmed(LocalDateTime cutoff, LocalDateTime now, long afterId, Limit limit);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from SmsMessage m where m.id = :id")
