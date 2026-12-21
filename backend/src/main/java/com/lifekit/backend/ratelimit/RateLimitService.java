@@ -12,7 +12,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Service;
 
 @Service
-@EnableConfigurationProperties(RateLimitPolicy.class)
+@EnableConfigurationProperties({RateLimitPolicy.class, ClientAddressResolver.class})
 public class RateLimitService {
 
     private final EnumMap<RateLimitType, SlidingWindow> windows = new EnumMap<>(RateLimitType.class);
