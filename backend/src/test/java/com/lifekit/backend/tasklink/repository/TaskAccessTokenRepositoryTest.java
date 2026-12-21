@@ -4,11 +4,14 @@ import static com.lifekit.backend.tasklink.service.TaskLinkAction.*;
 import static org.assertj.core.api.Assertions.*;
 
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
+import com.lifekit.backend.tasklink.service.TaskLinkAction;
+import com.lifekit.backend.tasklink.service.TaskLinkCredential;
 import com.lifekit.backend.tasklink.service.TaskLinkException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -71,6 +74,19 @@ class TaskAccessTokenRepositoryTest {
         assertThatThrownBy(() -> service.resolve(original)).isInstanceOf(TaskLinkException.class);
         jdbc.update("UPDATE handovers SET status = 'ENDED'");
         assertThatThrownBy(() -> service.issue(1, deadline)).isInstanceOf(TaskLinkException.class);
+    }
+
+    @Test
+    void rechecksTheIssuedCredentialAfterRevocationWithinTheSameTransaction() {
+        var issued = service.issue(1, deadline);
+        var headers = Collections.enumeration(Collections.singletonList("Bearer " + issued.forDelivery()));
+        var credential = TaskLinkCredential.fromHeaders(headers);
+        var access = service.authorizeRequest(credential, TaskLinkAction.PREVIEW).access();
+        assertThat(access.handoverTaskId()).isEqualTo(1L);
+
+        service.revokeForTasks(Set.of(1L));
+        assertThatThrownBy(() -> service.authorizeRequest(credential, TaskLinkAction.PREVIEW))
+                .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
     }
 
     @Test

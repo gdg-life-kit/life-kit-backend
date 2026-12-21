@@ -14,9 +14,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -24,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskAccessTokenService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Pattern TOKEN_FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}");
     private final TaskAccessTokenRepository repository;
     private final Clock clock;
 
@@ -95,9 +94,19 @@ public class TaskAccessTokenService {
 
     public record Authorization(VerifiedAccess access, boolean repeatedDecision) {}
 
+    // HTTP 경로에서는 업무 서비스가 시작한 트랜잭션 안에서만 잠금을 획득한다.
+    // LINK-04는 PREVIEW로 주체를 확인하고 멱등성 조회 후 신규 기록에만 WRITE_RECORD를 적용한다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Authorization authorizeRequest(TaskLinkCredential credential, TaskLinkAction action) {
+        if (credential == null) {
+            throw new TaskLinkException(INVALID_LINK);
+        }
+        return authorize(credential.value(), action);
+    }
+
     // 실제 조회·변경과 같은 트랜잭션에서 호출해야 권한 확인 이후에도 잠금이 유지된다.
     public Authorization authorize(String token, TaskLinkAction action) {
-        if (token == null || !TOKEN_FORMAT.matcher(token).matches()) {
+        if (!TaskLinkCredential.validFormat(token)) {
             throw new TaskLinkException(INVALID_LINK);
         }
         var access = repository.findByTokenHash(hash(token))
