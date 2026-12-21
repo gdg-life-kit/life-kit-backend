@@ -1,3 +1,4 @@
+
 package com.lifekit.backend.life.service;
 
 import com.lifekit.backend.auth.service.AuthException;
@@ -36,8 +37,7 @@ public class LifeEntryUsageGuard {
                 """,
                 Integer.class);
 
-        if (Integer.valueOf(0).equals(tableCount)
-                && environment.matchesProfiles("local")) {
+        if (Integer.valueOf(0).equals(tableCount) && isLocalOnly()) {
             return;
         }
 
@@ -68,5 +68,12 @@ public class LifeEntryUsageGuard {
             throw new AuthException(
                     409, "ENTRY_IN_USE", "현재 공유 중인 항목입니다.");
         }
+    }
+
+    private boolean isLocalOnly() {
+        String[] activeProfiles = environment.getActiveProfiles();
+
+        return activeProfiles.length == 1
+                && "local".equals(activeProfiles[0]);
     }
 }
