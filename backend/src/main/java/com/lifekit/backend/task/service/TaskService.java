@@ -30,6 +30,7 @@ import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -83,7 +84,7 @@ public class TaskService {
         return new TaskListResponse(items);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskResponse create(String userId, TaskRequest request) {
 
         User owner = getOwner(userId);
