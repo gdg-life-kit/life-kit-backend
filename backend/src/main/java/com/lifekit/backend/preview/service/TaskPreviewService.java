@@ -33,7 +33,8 @@ public class TaskPreviewService {
 
         // 잠금 대기 중 기한이 지날 수 있다. 두 UTC 경계 모두 정각부터 차단한다.
         var now = LocalDateTime.ofInstant(clocks.getIfAvailable(Clock::systemUTC).instant(), ZoneOffset.UTC);
-        if (!now.isBefore(task.shareUntil()) || !now.isBefore(task.tokenExpiresAt())
+        var deadline = task.shareUntil().isBefore(task.tokenExpiresAt()) ? task.shareUntil() : task.tokenExpiresAt();
+        if (!now.isBefore(deadline)
                 || "EXPIRED".equals(task.status()) || "REVOKED".equals(task.status())) {
             throw new PreviewException(ACCESS_ENDED);
         }
@@ -50,7 +51,7 @@ public class TaskPreviewService {
                 || invalidText(task.ownerName(), 30) || invalidText(task.title(), 50)) {
             throw new PreviewException(INTERNAL_ERROR);
         }
-        var expiresAt = task.shareUntil().atOffset(ZoneOffset.UTC).atZoneSameInstant(SEOUL).toOffsetDateTime();
+        var expiresAt = deadline.atOffset(ZoneOffset.UTC).atZoneSameInstant(SEOUL).toOffsetDateTime();
         return new PreviewResponse(task.requestId(), task.ownerName(), task.title(), status, expiresAt);
     }
 

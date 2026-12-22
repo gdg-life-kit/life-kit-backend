@@ -89,7 +89,7 @@ class TaskPreviewHttpTest {
                     .andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(content().json("""
                             {"requestId":"rq_a","ownerName":"소유자","title":"첫 업무","status":"%s",
-                             "expiresAt":"2027-01-25T00:00:00+09:00"}
+                             "expiresAt":"2027-01-24T23:50:00+09:00"}
                             """.formatted(state), JsonCompareMode.STRICT));
         }
         verify(authorizer, times(2)).authorizePreview();

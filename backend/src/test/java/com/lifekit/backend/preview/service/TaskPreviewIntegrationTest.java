@@ -73,7 +73,7 @@ class TaskPreviewIntegrationTest {
         assertThat(body.get("ownerName").asString()).isEqualTo("소유자");
         assertThat(body.get("title").asString()).isEqualTo("첫 업무");
         assertThat(body.get("status").asString()).isEqualTo(status);
-        assertThat(body.get("expiresAt").asString()).isEqualTo("2027-01-25T00:00:00+09:00");
+        assertThat(body.get("expiresAt").asString()).isEqualTo("2027-01-24T23:50:00+09:00");
     }
 
     @Test

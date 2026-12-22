@@ -39,7 +39,7 @@ class TaskPreviewServiceTest {
                 END.plusHours(shareHours), END.plusHours(tokenHours));
         when(repository.lockByToken(1)).thenReturn(Optional.of(task));
         assertThat(at(END.minusNanos(1000)).preview(1).expiresAt().toInstant())
-                .isEqualTo(task.shareUntil().toInstant(ZoneOffset.UTC));
+                .isEqualTo(END.toInstant(ZoneOffset.UTC));
         assertThatThrownBy(() -> at(END).preview(1)).hasMessage("ACCESS_ENDED");
         assertThatThrownBy(() -> at(END.plusNanos(1000)).preview(1)).hasMessage("ACCESS_ENDED");
     }
