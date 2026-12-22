@@ -8,6 +8,5 @@ public sealed interface NotificationEvent {
     record DelegationAccepted(long delegationId) implements NotificationEvent {}
     record DelegationRejected(long delegationId) implements NotificationEvent {}
     record TaskRejected(long handoverTaskId) implements NotificationEvent {}
-    record DeliveryFailed(long messageId, long handoverTaskId) implements NotificationEvent {}
     record ExpiringSoon(long taskTemplateId, LocalDateTime shareUntilUtc) implements NotificationEvent {}
 }

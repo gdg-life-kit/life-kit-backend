@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 import com.lifekit.backend.notification.dto.Notifications;
-import com.lifekit.backend.notification.event.NotificationEvent;
+import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -126,16 +126,16 @@ class NotificationEventHandlerTest {
 
     @Test
     void onlyFinalProviderFailureForMatchingTaskIsNotified() {
-        events.publishEvent(new DeliveryFailed(9, 7));
+        events.publishEvent(new SmsDeliveryFailed(9, 7));
         jdbc.update("UPDATE sms_messages SET status = 'QUEUED', failure_code = 'TEMPORARY'");
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         jdbc.update("UPDATE sms_messages SET failure_code = 'UNKNOWN'");
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         jdbc.update("UPDATE sms_messages SET status = 'FAILED', failure_code = NULL, stop_reason = 'SHARE_EXPIRED'");
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         assertThat(service.inbox(1).items()).isEmpty();
         jdbc.update("UPDATE sms_messages SET failure_code = 'TEMPORARY', stop_reason = NULL");
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
             assertThat(item.type()).isEqualTo(DELIVERY_FAILED);
             assertThat(item.handoverId()).isEqualTo("ho_example");
@@ -147,13 +147,13 @@ class NotificationEventHandlerTest {
     void checksEachSubscriptionSeparately() {
         jdbc.update("INSERT INTO notification_settings (user_id, handover_enabled) VALUES (1, FALSE)");
         events.publishEvent(new TaskRejected(7));
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         events.publishEvent(new ExpiringSoon(5, TODAY_END));
         assertThat(service.inbox(1).items()).extracting(Notifications.Item::type).containsExactly(EXPIRING_SOON);
         jdbc.update("UPDATE notification_settings SET handover_enabled = TRUE, expiry_enabled = FALSE");
         jdbc.update("UPDATE task_share_settings SET share_until = ?", TODAY_END.plusDays(1));
         events.publishEvent(new ExpiringSoon(5, TODAY_END.plusDays(1)));
-        events.publishEvent(new DeliveryFailed(9, 8));
+        events.publishEvent(new SmsDeliveryFailed(9, 8));
         assertThat(service.inbox(1).items()).extracting(Notifications.Item::type)
                 .containsExactly(DELIVERY_FAILED, EXPIRING_SOON);
     }
@@ -200,8 +200,48 @@ class NotificationEventHandlerTest {
     }
 
     @Test
+    void deliveryFailureRollsBackWithSmsAndCanBeRetried() {
+        jdbc.update("UPDATE sms_messages SET status = 'QUEUED', failure_code = NULL WHERE id = 9");
+        var failure = new SmsDeliveryFailed(9, 8);
+        new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            jdbc.update("UPDATE sms_messages SET status = 'FAILED', failure_code = 'PERMANENT' WHERE id = 9");
+            events.publishEvent(failure);
+            assertThat(service.inbox(1).items()).hasSize(1);
+            tx.setRollbackOnly();
+        });
+
+        events.publishEvent(failure);
+        assertThat(service.inbox(1).items()).isEmpty();
+        jdbc.update("UPDATE sms_messages SET status = 'FAILED', failure_code = 'PERMANENT' WHERE id = 9");
+        events.publishEvent(failure);
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::type).containsExactly(DELIVERY_FAILED);
+    }
+
+    @Test
+    void duplicateFailureKeepsReadStateAndOtherTaskHasSeparateNotification() {
+        jdbc.update("UPDATE handover_tasks SET status = 'PENDING' WHERE id = 7");
+        jdbc.update("INSERT INTO sms_messages VALUES (11, 7, 'FAILED', 'TEMPORARY', NULL)");
+        var failure = new SmsDeliveryFailed(9, 8);
+        events.publishEvent(failure);
+        var original = service.inbox(1).items().getFirst();
+        service.markRead(1, original.notificationId());
+        events.publishEvent(failure);
+        events.publishEvent(new SmsDeliveryFailed(11, 7));
+
+        var items = service.inbox(1).items();
+        assertThat(items).hasSize(2).allMatch(item -> item.type() == DELIVERY_FAILED);
+        assertThat(items).filteredOn(Notifications.Item::read).singleElement().satisfies(item -> {
+            assertThat(item.notificationId()).isEqualTo(original.notificationId());
+            assertThat(item.taskId()).isEqualTo("tk_second");
+        });
+        assertThat(items).filteredOn(item -> !item.read()).extracting(Notifications.Item::taskId)
+                .containsExactly("tk_example");
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
     void concurrentDuplicateDeliveryCreatesOneNotification() throws Exception {
-        NotificationEvent failure = new DeliveryFailed(9, 8);
+        var failure = new SmsDeliveryFailed(9, 8);
         var start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
             java.util.concurrent.Callable<Void> send = () -> {

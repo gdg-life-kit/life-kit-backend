@@ -7,6 +7,7 @@ import com.lifekit.backend.notification.entity.NotificationType;
 import com.lifekit.backend.notification.event.NotificationEvent;
 import com.lifekit.backend.notification.repository.NotificationSourceRepository;
 import com.lifekit.backend.notification.repository.NotificationSourceRepository.TaskTarget;
+import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -46,11 +47,17 @@ public class NotificationEventHandler {
             case TaskRejected e -> sources.rejectedTask(e.handoverTaskId()).ifPresent(target ->
                     task(target, "rejected:" + e.handoverTaskId(), TASK_REJECTED,
                             "업무 요청 거절", "담당자가 업무 요청을 거절했습니다. 인계 현황을 확인해 주세요."));
-            case DeliveryFailed e -> sources.failedDelivery(e.messageId(), e.handoverTaskId()).ifPresent(target ->
-                    task(target, "sms:" + e.messageId(), DELIVERY_FAILED,
-                            "문자 발송 실패", "담당자에게 업무 요청 문자를 보내지 못했습니다. 인계 현황을 확인해 주세요."));
             case ExpiringSoon e -> expiry(e);
         }
+    }
+
+    // #32의 최종 실패 이벤트를 직접 받는다. 같은 담당자라도 업무별 문자는 서로 다른 알림이다.
+    @EventListener
+    @Transactional
+    public void onDeliveryFailed(SmsDeliveryFailed event) {
+        sources.failedDelivery(event.messageId(), event.handoverTaskId()).ifPresent(target ->
+                task(target, "sms:" + event.messageId(), DELIVERY_FAILED,
+                        "문자 발송 실패", "담당자에게 업무 요청 문자를 보내지 못했습니다. 인계 현황을 확인해 주세요."));
     }
 
     private void delegation(long id, String status, NotificationType type, String title, String message) {
