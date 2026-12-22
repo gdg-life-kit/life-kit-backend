@@ -6,7 +6,7 @@ import lombok.Getter;
 public class PreviewException extends RuntimeException {
 
     public enum Code {
-        INVALID_LINK, REQUEST_FORBIDDEN, ACCESS_ENDED, INTERNAL_ERROR
+        INVALID_LINK, REQUEST_FORBIDDEN, ACCESS_ENDED, TOO_MANY_REQUESTS, INTERNAL_ERROR
     }
 
     private final Code code;
