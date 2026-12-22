@@ -9,6 +9,7 @@
 - Ubuntu 24.04, Temurin JDK 25, 저장소의 Gradle Wrapper, MySQL 8.4를 사용합니다. 작업 제한 시간은 20분입니다.
 - 매 실행마다 빈 `life_kit_test` 데이터베이스를 만들고 임시 사용자로 연결합니다. 저장소 시크릿, 로컬 환경 파일, 운영 DB가 필요하지 않습니다.
 - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`는 앱 기동에 사용합니다. 빌드 단계에서 같은 값을 각각 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`로 전달합니다. 휴대폰 인증 및 회원가입 테스트는 JDBC URL의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
+- CI 빌드 프로세스와 JDBC 연결 시간대는 UTC입니다. 회원가입 테스트에서 JDBC로 저장한 증표 만료 시각을 JPA가 같은 기준으로 조회해야 합니다. UTC JVM과 `serverTimezone=Asia/Seoul` 조합에서는 첫 가입 요청부터 증표가 거절되는 현상을 확인했습니다.
 - Flyway가 `backend/src/main/resources/db/migration`의 정식 스키마를 적용합니다. 빌드가 끝나면 V1~V3 성공과 실패 이력 유무를 확인합니다. `backend/db/pending`의 SQL은 자동 실행하지 않습니다.
 - Testcontainers를 사용하는 테스트는 자체 컨테이너에서 참조 테이블을 준비합니다. 공통 워크플로는 Docker 사용 가능 여부를 확인합니다. 실제 문자 발송기나 외부 API 대신 테스트 대역을 사용하세요.
 - Gradle 캐시는 `main`에서 갱신하고 PR에서는 읽기만 합니다. Action을 교체할 때는 공식 릴리스의 커밋 SHA와 버전 주석을 함께 갱신하세요.
@@ -29,11 +30,12 @@
 
 ## 로컬 재현
 
-JDK 25와 Docker를 준비하고 위 6개 환경변수를 격리된 테스트용 MySQL에 맞춰 설정합니다. 테스트가 데이터를 변경하므로 운영 DB를 사용하지 마세요. 저장소 루트에서 다음 명령을 실행합니다.
+JDK 25와 Docker를 준비하고 위 6개 환경변수를 격리된 테스트용 MySQL에 맞춰 설정합니다. 두 JDBC URL에 `serverTimezone=UTC`를 지정하고 아래 명령은 새 터미널에서 실행합니다. 테스트가 데이터를 변경하므로 운영 DB를 사용하지 마세요. 저장소 루트에서 다음 명령을 실행합니다.
 
 **Windows PowerShell**
 
 ```powershell
+$env:JAVA_TOOL_OPTIONS = "$env:JAVA_TOOL_OPTIONS -Duser.timezone=UTC"
 Set-Location backend
 .\gradlew.bat --version
 .\gradlew.bat build --no-daemon --max-workers=2 --console=plain
@@ -42,6 +44,7 @@ Set-Location backend
 **Linux 및 macOS**
 
 ```bash
+export TZ=UTC
 cd backend
 chmod +x ./gradlew
 ./gradlew --version
