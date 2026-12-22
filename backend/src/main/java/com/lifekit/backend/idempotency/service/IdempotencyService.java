@@ -1,9 +1,13 @@
 package com.lifekit.backend.idempotency.service;
 
 import com.lifekit.backend.idempotency.repository.IdempotencyKeyRepository;
+import java.util.function.LongFunction;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -25,6 +29,17 @@ public class IdempotencyService {
     @Transactional
     public Result execute(IdempotencyRequest request, Runnable checkAccess,
                           Runnable checkNewOperation, LongSupplier operation) {
+        return executeOnce(request, checkAccess, () -> {
+            checkNewOperation.run();
+            return new Result(operation.getAsLong(), false);
+        }, Result::resultId, id -> new Result(id, true));
+    }
+
+    // 최초 응답은 업무 서비스가 만든 객체를 유지하고 재시도는 저장된 ID로만 다시 구성한다.
+    // 호출자는 이 서비스의 execute 또는 업무 트랜잭션에 참여하는 RequestIdempotency다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    <T> T executeOnce(IdempotencyRequest request, Runnable checkAccess, Supplier<T> first,
+                      ToLongFunction<T> resultId, LongFunction<T> replay) {
         byte[] hash = request.hash();
         repository.claim(request.actorType.name(), request.actorId, request.path, request.key, hash);
         var claim = repository.lockClaim(request.actorType, request.actorId, request.path, request.key);
@@ -39,12 +54,13 @@ public class IdempotencyService {
             throw new IdempotencyException(IdempotencyException.Code.IDEMPOTENCY_KEY_REUSED);
         }
         if (existing.isPresent()) {
-            return new Result(existing.getAsLong(), true);
+            return replay.apply(existing.getAsLong());
         }
 
-        checkNewOperation.run();
-        long id = operation.getAsLong();
-        claim.complete(id);
-        return new Result(id, false);
+        T result = first.get();
+        claim.complete(resultId.applyAsLong(result));
+        // 결과 참조 제약 위반도 호출한 업무 서비스가 처리할 수 있도록 커밋 전에 반영한다.
+        repository.flush();
+        return result;
     }
 }

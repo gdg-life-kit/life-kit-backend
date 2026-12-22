@@ -10,6 +10,8 @@ import org.springframework.data.repository.Repository;
 
 public interface IdempotencyKeyRepository extends Repository<IdempotencyKey, Long> {
 
+    void flush();
+
     // MySQL 고유 키로 선점한다. 중복 요청은 앞선 트랜잭션을 기다리고 최초 해시와 결과를 보존한다.
     @Modifying
     @Query(value = """

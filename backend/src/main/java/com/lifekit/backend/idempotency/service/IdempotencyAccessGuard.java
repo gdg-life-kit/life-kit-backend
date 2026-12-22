@@ -68,7 +68,7 @@ class IdempotencyAccessGuard {
                   AND h.status = 'ACTIVE'
                   AND ((h.delegation_id IS NULL AND h.initiated_by = h.owner_id)
                        OR (d.status = 'ACTIVE' AND d.owner_id = h.owner_id AND d.delegate_id = h.initiated_by))
-                FOR UPDATE OF t FOR SHARE OF a, r, h, d
+                FOR UPDATE OF t FOR SHARE OF a, r, h, d, p
                 """, (rs, index) -> {
             var now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
             if (!now.isBefore(rs.getObject("share_until", LocalDateTime.class))

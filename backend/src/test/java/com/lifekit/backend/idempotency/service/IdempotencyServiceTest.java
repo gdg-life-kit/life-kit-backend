@@ -3,8 +3,21 @@ package com.lifekit.backend.idempotency.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.handover.end.dto.HandoverEndResponse;
+import com.lifekit.backend.handover.end.service.EndIdempotency;
+import com.lifekit.backend.handover.end.service.HandoverEndException;
+import com.lifekit.backend.handover.start.dto.StartInput;
+import com.lifekit.backend.handover.start.dto.Started;
+import com.lifekit.backend.handover.start.service.StartException;
+import com.lifekit.backend.handover.start.service.StartIdempotency;
+import com.lifekit.backend.progress.dto.ProgressRequest;
+import com.lifekit.backend.progress.service.ProgressException;
+import com.lifekit.backend.progress.service.ProgressIdempotency;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +35,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -39,12 +53,16 @@ class IdempotencyServiceTest {
     }
 
     @Autowired IdempotencyService service;
+    @Autowired StartIdempotency starts;
+    @Autowired EndIdempotency ends;
+    @Autowired ProgressIdempotency records;
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper json;
     @Autowired IdempotencyCleanupService cleanup;
     @Autowired PlatformTransactionManager manager;
     @MockitoBean Clock clock;
     private final String key = UUID.randomUUID().toString();
+    private final UUID requestKey = UUID.fromString(key);
     private final Runnable allowed = () -> {};
 
     @BeforeEach
@@ -56,6 +74,106 @@ class IdempotencyServiceTest {
         jdbc.update("UPDATE handovers SET status = IF(id = 1, 'ENDED', 'ACTIVE'), ended_by = IF(id = 1, 1, NULL)");
         jdbc.update("UPDATE handover_tasks SET status = 'ACCEPTED', share_until = '2099-01-01', access_revoked_at = NULL");
         jdbc.update("UPDATE task_access_tokens SET expires_at = '2099-01-01', revoked_at = NULL");
+    }
+
+    @Test
+    void requiresBusinessTransactionBeforeClaimingKey() {
+        assertThatThrownBy(() -> records.execute(1, requestKey,
+                new ProgressRequest(ProgressRequest.Type.COMPLETE, null), allowed, () -> 4))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM idempotency_keys", Long.class)).isZero();
+    }
+
+    @Test
+    void startPreservesTaskOrderAndReplaysWithoutReservingAgain() {
+        var input = new StartInput(1, List.of("tk_a", "tk_b"));
+        var response = new Started("ho_b", Started.Status.ACTIVE, List.of(
+                Started.Request.initial("rq_a", "예시", "담당자", LocalDateTime.of(2027, 1, 2, 0, 0))));
+        var tx = new TransactionTemplate(manager);
+        var calls = new AtomicInteger();
+        java.util.function.Function<StartInput, Started> start = body -> tx.execute(status ->
+                starts.execute(1, "dl_a", requestKey, body, () -> {
+                    calls.incrementAndGet();
+                    jdbc.update("INSERT INTO test_reservations VALUES (2)");
+                    return new StartIdempotency.Result(2, response);
+                }, id -> {
+                    assertThat(id).isEqualTo(2);
+                    return response;
+                }));
+        assertThat(start.apply(input)).isEqualTo(response);
+        assertThat(start.apply(input)).isEqualTo(response);
+        var changed = new StartInput(1, List.of("tk_b", "tk_a"));
+        assertThatThrownBy(() -> start.apply(changed))
+                .isInstanceOf(StartException.class).hasMessage("IDEMPOTENCY_KEY_REUSED");
+        jdbc.update("UPDATE delegations SET status='REVOKED'");
+        assertThatThrownBy(() -> start.apply(changed))
+                .isInstanceOf(StartException.class).hasMessage("TASK_NOT_ALLOWED");
+        assertThat(calls.get()).isOne();
+    }
+
+    @Test
+    void endReplayUsesConfirmationOnlyAndRechecksActor() {
+        var first = new HandoverEndResponse("ho_a", HandoverEndResponse.Status.ENDED,
+                OffsetDateTime.parse("2027-01-01T00:00:00Z"), List.of("tk_a"));
+        var tx = new TransactionTemplate(manager);
+        var result = tx.execute(status -> ends.execute(1, "ho_a", requestKey,
+                () -> new EndIdempotency.Result(1, first), id -> fail("최초 실행")));
+        assertThat(result).isEqualTo(first);
+        jdbc.update("UPDATE delegations SET status='REVOKED'");
+        java.util.function.Supplier<HandoverEndResponse> retry = () -> tx.execute(status ->
+                ends.execute(1, "ho_a", requestKey, () -> fail("종료 중복 실행"), id -> {
+                    assertThat(id).isOne();
+                    return new HandoverEndResponse("ho_a", first.status(), first.endedAt(), List.of());
+                }));
+        assertThat(retry.get().clearedTaskIds()).isEmpty();
+        jdbc.update("UPDATE handovers SET ended_by=10 WHERE id=1");
+        assertThatThrownBy(retry::get).isInstanceOf(HandoverEndException.class).hasMessage("FORBIDDEN");
+    }
+
+    @Test
+    void completionReplayChecksAccessBeforeConflictAndSkipsInsert() {
+        var completion = new ProgressRequest(ProgressRequest.Type.COMPLETE, null);
+        var changed = new ProgressRequest(ProgressRequest.Type.NOTE, "예시");
+        var tx = new TransactionTemplate(manager);
+        var checks = new AtomicInteger();
+        var writes = new AtomicInteger();
+        java.util.function.Function<ProgressRequest, Long> write = input -> tx.execute(status ->
+                records.execute(1, requestKey, input, checks::incrementAndGet, () -> {
+                    writes.incrementAndGet();
+                    jdbc.update("UPDATE handover_tasks SET status='COMPLETED' WHERE id=1");
+                    return 4;
+                }));
+        assertThat(write.apply(completion)).isEqualTo(4);
+        assertThat(write.apply(completion)).isEqualTo(4);
+        assertThatThrownBy(() -> write.apply(changed))
+                .isInstanceOf(ProgressException.class).hasMessage("IDEMPOTENCY_KEY_REUSED");
+        assertThatThrownBy(() -> tx.execute(status -> records.execute(1, UUID.randomUUID(), completion,
+                allowed, () -> fail("완료 후 신규 기록"))))
+                .isInstanceOf(ProgressException.class).hasMessage("WORK_COMPLETED");
+        jdbc.update("UPDATE task_access_tokens SET revoked_at=UTC_TIMESTAMP() WHERE id=1");
+        assertThatThrownBy(() -> write.apply(changed))
+                .isInstanceOf(ProgressException.class).hasMessage("ACCESS_ENDED");
+        assertThat(checks.get()).isEqualTo(4);
+        assertThat(writes.get()).isOne();
+    }
+
+    @Test
+    void failedResponseRollsBackClaimAndAllowsRetryWithOriginalNote() {
+        var note = new ProgressRequest(ProgressRequest.Type.NOTE, "메모 ");
+        var tx = new TransactionTemplate(manager);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            records.execute(1, requestKey, note, allowed, () -> {
+                jdbc.update("INSERT INTO test_reservations VALUES (4)");
+                return 4;
+            });
+            throw new IllegalStateException("응답 구성 실패");
+        })).hasMessage("응답 구성 실패");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reservations", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM idempotency_keys", Long.class)).isZero();
+        tx.executeWithoutResult(status -> records.execute(1, requestKey, note, allowed, () -> 4));
+        var trimmed = new ProgressRequest(ProgressRequest.Type.NOTE, "메모");
+        assertThatThrownBy(() -> tx.execute(status -> records.execute(1, requestKey, trimmed, allowed, () -> 4)))
+                .isInstanceOf(ProgressException.class).hasMessage("IDEMPOTENCY_KEY_REUSED");
     }
 
     @Test
