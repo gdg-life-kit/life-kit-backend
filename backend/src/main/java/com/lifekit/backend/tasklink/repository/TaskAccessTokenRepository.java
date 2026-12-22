@@ -47,9 +47,8 @@ public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, L
         LocalDateTime getExpiresAt();
     }
 
-    // 해시 조회 후 종료·회수가 커밋될 수 있다. 같은 업무와 토큰을 잠금 읽기로 다시 확인한다.
-    // #21, #26의 참조 테이블에서 판정에 필요한 값만 읽고 생활 정보는 조회하지 않는다.
-    @Query(value = """
+    // 조회와 쓰기 사전 검사가 같은 인계·대리인·업무 조건을 사용한다.
+    String CURRENT_ACCESS = """
             SELECT t.status AS taskStatus, t.share_until AS shareUntil, a.expires_at AS expiresAt
             FROM handovers h
             JOIN handover_recipients r ON r.handover_id = h.id
@@ -60,8 +59,13 @@ public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, L
               AND h.status = 'ACTIVE' AND t.access_revoked_at IS NULL
               AND ((h.delegation_id IS NULL AND h.initiated_by = h.owner_id)
                    OR (d.status = 'ACTIVE' AND d.owner_id = h.owner_id AND d.delegate_id = h.initiated_by))
-            FOR SHARE
-            """, nativeQuery = true)
+            """;
+
+    // #48·#50이 업무를 배타 잠금할 때 공유 잠금에서 승격하는 경합을 피한다.
+    @Query(value = CURRENT_ACCESS, nativeQuery = true)
+    Optional<CurrentAccess> findAccessForWrite(long tokenId, long taskId);
+
+    @Query(value = CURRENT_ACCESS + " FOR SHARE", nativeQuery = true)
     Optional<CurrentAccess> lockCurrentAccess(long tokenId, long taskId);
 
     // 같은 종료 이벤트가 반복되어도 최초 회수 시각과 업무 이력은 보존한다.

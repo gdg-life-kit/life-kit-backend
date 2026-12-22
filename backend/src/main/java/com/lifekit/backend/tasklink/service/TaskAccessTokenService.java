@@ -87,7 +87,6 @@ public class TaskAccessTokenService {
     // 감사 기록 및 LINK-04 주체 식별용 내부 값이다. 외부 응답에는 노출하지 않는다.
     public record VerifiedAccess(long tokenId, long handoverTaskId) {}
 
-    // LINK-04는 이 검사를 통과한 뒤 #40에서 기존 결과를 찾고, 새 기록에만 WRITE_RECORD를 적용한다.
     public VerifiedAccess resolve(String token) {
         return authorize(token, TaskLinkAction.PREVIEW).access();
     }
@@ -107,7 +106,6 @@ public class TaskAccessTokenService {
     }
 
     // HTTP 경로에서는 업무 서비스가 시작한 트랜잭션 안에서만 잠금을 획득한다.
-    // LINK-04는 PREVIEW로 주체를 확인하고 멱등성 조회 후 신규 기록에만 WRITE_RECORD를 적용한다.
     @Transactional(propagation = Propagation.MANDATORY)
     public Authorization authorizeRequest(TaskLinkCredential credential, TaskLinkAction action) {
         if (credential == null) {
@@ -118,6 +116,28 @@ public class TaskAccessTokenService {
 
     // 실제 조회·변경과 같은 트랜잭션에서 호출해야 권한 확인 이후에도 잠금이 유지된다.
     public Authorization authorize(String token, TaskLinkAction action) {
+        var access = liveToken(token);
+        var current = repository.lockCurrentAccess(access.id(), access.handoverTaskId())
+                .orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        boolean repeated = checkCurrent(current, action);
+        return new Authorization(new VerifiedAccess(access.id(), access.handoverTaskId()), repeated);
+    }
+
+    // LINK-02·04의 사전 검사 결과는 요청 제한과 업무 잠금에 쓸 토큰 ID다.
+    // #48은 결정 저장 전, #50은 멱등 키 선점 후 재조회·저장 전에 잠금으로 권한을 다시 확인한다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long precheckWrite(TaskLinkCredential credential, TaskLinkAction action) {
+        if (credential == null) {
+            throw new TaskLinkException(INVALID_LINK);
+        }
+        var access = liveToken(credential.value());
+        var current = repository.findAccessForWrite(access.id(), access.handoverTaskId())
+                .orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        checkCurrent(current, action);
+        return access.id();
+    }
+
+    private TaskAccessTokenRepository.Access liveToken(String token) {
         if (!TaskLinkCredential.validFormat(token)) {
             throw new TaskLinkException(INVALID_LINK);
         }
@@ -126,16 +146,17 @@ public class TaskAccessTokenService {
         if (access.endedAt(nowUtc())) {
             throw new TaskLinkException(ACCESS_ENDED);
         }
-        var current = repository.lockCurrentAccess(access.id(), access.handoverTaskId())
-                .orElseThrow(() -> new TaskLinkException(ACCESS_ENDED));
+        return access;
+    }
+
+    private boolean checkCurrent(TaskAccessTokenRepository.CurrentAccess current, TaskLinkAction action) {
         // 잠금을 기다리는 중에도 기한이 지날 수 있다. 토큰과 현재 업무 기한 중 먼저 끝나는 시각을 따른다.
         var now = nowUtc();
         if (current.getShareUntil() == null || !now.isBefore(current.getShareUntil())
                 || !now.isBefore(current.getExpiresAt())) {
             throw new TaskLinkException(ACCESS_ENDED);
         }
-        boolean repeated = action.check(current.getTaskStatus());
-        return new Authorization(new VerifiedAccess(access.id(), access.handoverTaskId()), repeated);
+        return action.check(current.getTaskStatus());
     }
 
     public int revokeForTasks(Set<Long> handoverTaskIds) {

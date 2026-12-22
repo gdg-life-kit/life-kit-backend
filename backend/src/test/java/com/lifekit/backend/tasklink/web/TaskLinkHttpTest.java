@@ -8,7 +8,10 @@ import static org.springframework.http.HttpHeaders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.decision.dto.Decision;
+import com.lifekit.backend.decision.service.DecisionAuthorizer;
 import com.lifekit.backend.preview.service.PreviewAuthorizer;
+import com.lifekit.backend.progress.service.ProgressAuthorizer;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.Access;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.CurrentAccess;
@@ -61,6 +64,8 @@ class TaskLinkHttpTest {
     @Autowired HttpServletRequest currentRequest;
     @Autowired PreviewAuthorizer previews;
     @Autowired WorkTokenResolver work;
+    @Autowired DecisionAuthorizer decisions;
+    @Autowired ProgressAuthorizer progress;
     @MockitoBean TaskAccessTokenRepository repository;
     private MockMvc mvc;
 
@@ -215,6 +220,66 @@ class TaskLinkHttpTest {
         verifyNoInteractions(repository);
     }
 
+    @Test
+    void decisionsReturnOnlyTheCredentialTokenIdAndRejectOppositeDecisions() {
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        currentRequest.setAttribute("tokenId", 99L);
+        active("ACCEPTED");
+        assertThat(decisions.authorizeDecision(Decision.ACCEPT)).isEqualTo(11L);
+        assertThatThrownBy(() -> decisions.authorizeDecision(Decision.REJECT))
+                .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_DECIDED");
+        active("REJECTED");
+        assertThat(decisions.authorizeDecision(Decision.REJECT)).isEqualTo(11L);
+        assertThatThrownBy(() -> decisions.authorizeDecision(Decision.ACCEPT))
+                .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_DECIDED");
+        verify(repository, never()).lockCurrentAccess(anyLong(), anyLong());
+    }
+
+    @Test
+    void completedTaskCanReachIdempotencyButNotCreateAnotherRecord() {
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        active("COMPLETED");
+        assertThat(progress.authorizeProgress()).isEqualTo(11L);
+        verify(repository).findAccessForWrite(11, 22);
+        verify(repository, never()).lockCurrentAccess(anyLong(), anyLong());
+        assertThatThrownBy(() -> service.authorizeRequest(credential(), WRITE_RECORD))
+                .isInstanceOf(TaskLinkException.class).hasMessage("WORK_COMPLETED");
+    }
+
+    @Test
+    void writeRequiresCurrentCredentialAndNeverUsesRequestIds() {
+        currentRequest.setAttribute("tokenId", 11L);
+        currentRequest.setAttribute(CREDENTIAL, bearer);
+        assertThatThrownBy(progress::authorizeProgress).isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        currentRequest.removeAttribute(CREDENTIAL);
+        assertThatThrownBy(() -> decisions.authorizeDecision(Decision.ACCEPT))
+                .isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void bothWriteRoutesRejectUnknownAndClosedLinks() throws Exception {
+        for (String path : new String[]{"/decision", "/records"}) {
+            error(post(ROOT + path).header(AUTHORIZATION, bearer).param("tokenId", "11"), 401, "INVALID_LINK");
+        }
+        when(repository.findByTokenHash(anyString())).thenReturn(Optional.of(new Access(11, 22, deadline, null)));
+        for (String path : new String[]{"/decision", "/records"}) {
+            error(post(ROOT + path).header(AUTHORIZATION, bearer), 410, "ACCESS_ENDED");
+        }
+        verify(repository, times(2)).findAccessForWrite(11, 22);
+        verify(repository, never()).lockCurrentAccess(anyLong(), anyLong());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void writePrecheckRequiresBusinessTransaction() {
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        assertThatThrownBy(progress::authorizeProgress).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> decisions.authorizeDecision(Decision.REJECT))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        verifyNoInteractions(repository);
+    }
+
     private TaskLinkCredential credential() {
         return TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
     }
@@ -226,6 +291,7 @@ class TaskLinkHttpTest {
         when(current.getExpiresAt()).thenReturn(deadline);
         when(repository.findByTokenHash(anyString())).thenReturn(Optional.of(new Access(11, 22, deadline, null)));
         when(repository.lockCurrentAccess(11, 22)).thenReturn(Optional.of(current));
+        when(repository.findAccessForWrite(11, 22)).thenReturn(Optional.of(current));
     }
 
     private void error(RequestBuilder request, int expectedStatus, String code) throws Exception {
@@ -253,7 +319,13 @@ class TaskLinkHttpTest {
 
         private final PreviewAuthorizer previews;
 
-        Probe(TaskAccessTokenService service, PreviewAuthorizer previews) {
+        private final DecisionAuthorizer decisions;
+        private final ProgressAuthorizer progress;
+
+        Probe(TaskAccessTokenService service, PreviewAuthorizer previews,
+              DecisionAuthorizer decisions, ProgressAuthorizer progress) {
+            this.decisions = decisions;
+            this.progress = progress;
             this.previews = previews;
             this.service = service;
         }
@@ -265,8 +337,8 @@ class TaskLinkHttpTest {
         }
 
         @PostMapping(ROOT + "/decision")
-        void reject(@RequestAttribute(CREDENTIAL) TaskLinkCredential credential) {
-            service.authorizeRequest(credential, REJECT);
+        void reject() {
+            decisions.authorizeDecision(Decision.REJECT);
         }
 
         @GetMapping(ROOT + "/work")
@@ -276,7 +348,7 @@ class TaskLinkHttpTest {
 
         @PostMapping(ROOT + "/records")
         void newRecord(@RequestAttribute(CREDENTIAL) TaskLinkCredential credential) {
-            service.authorizeRequest(credential, PREVIEW);
+            progress.authorizeProgress();
             service.authorizeRequest(credential, WRITE_RECORD);
         }
 

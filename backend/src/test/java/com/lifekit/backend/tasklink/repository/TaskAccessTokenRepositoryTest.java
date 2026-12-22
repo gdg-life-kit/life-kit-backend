@@ -222,6 +222,10 @@ class TaskAccessTokenRepositoryTest {
         try {
             assertThat(service.identifyForAccessLog(credential)).isEqualTo(id);
             TestTransaction.start();
+            for (var action : new TaskLinkAction[]{ACCEPT, REJECT, PREVIEW}) {
+                assertThatThrownBy(() -> service.precheckWrite(credential, action))
+                        .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+            }
             for (var action : TaskLinkAction.values()) {
                 assertThatThrownBy(() -> service.authorizeRequest(credential, action))
                         .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
@@ -258,6 +262,40 @@ class TaskAccessTokenRepositoryTest {
             worker.close();
             clearCommittedFixtures();
         }
+    }
+
+    @Test
+    void writePrecheckDoesNotBlockAConcurrentDecisionAndLockedCheckSeesIt() throws Exception {
+        var credential = credentialFor(1);
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            TestTransaction.start();
+            long id = service.precheckWrite(credential, ACCEPT);
+            // 사전 검사에서 공유 잠금을 유지하면 다른 연결의 결정이 완료되지 못한다.
+            assertThat(worker.submit(() -> jdbc.update(
+                    "UPDATE handover_tasks SET status='REJECTED' WHERE id=1")).get(10, TimeUnit.SECONDS)).isOne();
+            assertThatThrownBy(() -> service.authorizeRequest(credential, ACCEPT))
+                    .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_DECIDED");
+            var repeated = service.authorizeRequest(credential, REJECT);
+            assertThat(repeated.repeatedDecision()).isTrue();
+            assertThat(repeated.access().tokenId()).isEqualTo(id);
+        } finally {
+            if (TestTransaction.isActive()) {
+                TestTransaction.end();
+            }
+            worker.close();
+            clearCommittedFixtures();
+        }
+    }
+
+    @Test
+    void precheckRejectsShortenedShareDeadlineEvenForACompletedRetry() {
+        var credential = credentialFor(1);
+        jdbc.update("UPDATE handover_tasks SET status='COMPLETED', share_until=UTC_TIMESTAMP(6) WHERE id=1");
+        assertThatThrownBy(() -> service.precheckWrite(credential, PREVIEW))
+                .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
     }
 
     private TaskLinkCredential credentialFor(long taskId) {
