@@ -10,15 +10,13 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongFunction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
+@Import(WorkAccessTestConfig.class)
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/work/references.sql")
 class TaskWorkIntegrationTest {
 
@@ -48,29 +47,6 @@ class TaskWorkIntegrationTest {
     @MockitoBean Clock clock;
 
     @MockitoBean SnapshotDecryptor decryptor;
-
-    // #44 병합 전에는 테스트 DB에서만 토큰 식별과 열람 성공 기록을 대체한다.
-    @TestConfiguration
-    static class AccessConfig {
-        @Bean
-        WorkAccess workAccess(JdbcTemplate jdbc, PlatformTransactionManager manager) {
-            return new WorkAccess() {
-                @Override
-                public <T> T readSharedInfo(long tokenId, LongFunction<T> reader) {
-                    return new TransactionTemplate(manager).execute(tx -> {
-                        var ids = jdbc.queryForList("SELECT handover_task_id FROM task_access_tokens WHERE id=?",
-                                Long.class, tokenId);
-                        if (ids.isEmpty()) {
-                            throw new WorkException(WorkException.Code.INVALID_LINK);
-                        }
-                        T result = reader.apply(ids.getFirst());
-                        jdbc.update("INSERT INTO test_reads VALUES (?)", tokenId);
-                        return result;
-                    });
-                }
-            };
-        }
-    }
 
     @BeforeEach
     void prepare() {
