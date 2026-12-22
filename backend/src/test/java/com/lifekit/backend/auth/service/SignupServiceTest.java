@@ -8,6 +8,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lifekit.backend.auth.dto.ChallengeRequest;
 import com.lifekit.backend.auth.dto.ChallengeResponse;
@@ -23,11 +26,15 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=${TEST_DB_URL}",
@@ -39,6 +46,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
         "LIFE_KIT_TERMS_VERSION=test-terms-1",
         "LIFE_KIT_PRIVACY_VERSION=test-privacy-1"
 })
+@AutoConfigureMockMvc
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(
         named = "TEST_DB_URL",
@@ -47,6 +55,9 @@ class SignupServiceTest {
 
     private static final String ROLLBACK_PHONE = "01000000105";
     private static final String SUCCESS_PHONE = "01000000106";
+
+    @Autowired
+    private MockMvc mockMvc;
 
     @Autowired
     private SignupService signupService;
@@ -86,32 +97,7 @@ class SignupServiceTest {
     @Test
     void rollsBackEverythingWhenPrivacyConsentSaveFails() {
         String proofToken = issueProof(ROLLBACK_PHONE);
-        AtomicReference<Long> failedUserId = new AtomicReference<>();
-
-        doAnswer(invocation -> {
-            Long userId = invocation.getArgument(1);
-            failedUserId.set(userId);
-
-            Integer termsCount = jdbcTemplate.queryForObject(
-                    """
-                    SELECT COUNT(*) FROM user_consents
-                    WHERE user_id = ? AND consent_type = 'TERMS'
-                    """,
-                    Integer.class,
-                    userId);
-
-            assertThat(termsCount).isEqualTo(1);
-
-            throw new DataIntegrityViolationException(
-                    "Test-only privacy consent failure");
-
-        }).when(jdbcTemplate).update(
-                anyString(),
-                anyLong(),
-                eq("PRIVACY"),
-                anyString(),
-                eq(true),
-                any(LocalDateTime.class));
+        AtomicReference<Long> failedUserId = failPrivacyConsent();
 
         assertThatThrownBy(() -> signupService.signup(
                 signupRequest(proofToken)))
@@ -159,6 +145,94 @@ class SignupServiceTest {
                 SUCCESS_PHONE);
 
         assertThat(userCount).isEqualTo(1);
+    }
+
+    @Test
+    void privacyConsentFailureReturnsInternalError() throws Exception {
+        String proof = issueProof(ROLLBACK_PHONE);
+        AtomicReference<Long> failedUserId = failPrivacyConsent();
+
+        postSignup(proof)
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.message").value("요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+
+        assertThat(failedUserId.get()).isNotNull();
+    }
+
+    @Test
+    void immediateChallengeRetryReturnsTooManyRequests() throws Exception {
+        String body = """
+                {"phone":"%s","purpose":"SIGNUP"}
+                """.formatted(SUCCESS_PHONE);
+        mockMvc.perform(post("/api/v1/auth/challenges")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted());
+
+        mockMvc.perform(post("/api/v1/auth/challenges")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
+                .andExpect(jsonPath("$.message").value("60초 후 다시 요청해 주세요."))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+
+        verify(smsSender).sendCode(eq(SUCCESS_PHONE), anyString());
+    }
+
+    @Test
+    void existingPhoneReturnsPhoneInUse() throws Exception {
+        String proof = issueProof(SUCCESS_PHONE);
+        jdbcTemplate.update("""
+                INSERT INTO users (public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, "u_" + java.util.UUID.randomUUID(), "기존 회원", SUCCESS_PHONE, "GENERAL");
+
+        postSignup(proof)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PHONE_IN_USE"))
+                .andExpect(jsonPath("$.message").value("이미 가입된 휴대폰 번호입니다."))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
+
+    private ResultActions postSignup(String proof) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/signup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"test","proofToken":"%s","password":"TestPassword123!",
+                         "termsAccepted":true,"privacyAccepted":true}
+                        """.formatted(proof)));
+    }
+
+    private AtomicReference<Long> failPrivacyConsent() {
+        AtomicReference<Long> failedUserId = new AtomicReference<>();
+
+        doAnswer(invocation -> {
+            Long userId = invocation.getArgument(1);
+            failedUserId.set(userId);
+
+            Integer termsCount = jdbcTemplate.queryForObject(
+                    """
+                    SELECT COUNT(*) FROM user_consents
+                    WHERE user_id = ? AND consent_type = 'TERMS'
+                    """,
+                    Integer.class,
+                    userId);
+
+            assertThat(termsCount).isEqualTo(1);
+
+            throw new DataIntegrityViolationException(
+                    "Test-only privacy consent failure");
+
+        }).when(jdbcTemplate).update(
+                anyString(),
+                anyLong(),
+                eq("PRIVACY"),
+                anyString(),
+                eq(true),
+                any(LocalDateTime.class));
+
+        return failedUserId;
     }
 
     private String issueProof(String phone) {

@@ -4,7 +4,7 @@ package com.lifekit.backend.auth.controller;
 import com.lifekit.backend.auth.service.AuthException;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -39,14 +39,14 @@ public class PhoneAuthExceptionHandler {
                 "입력값을 확인해 주세요.");
     }
 
-    @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<Map<String, Object>> handleConflict(
-            DataIntegrityViolationException e) {
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<Map<String, Object>> handleStorageFailure(
+            DataAccessException e) {
 
         return error(
-                409,
-                "STATE_CONFLICT",
-                "데이터 상태가 변경되었습니다. 다시 확인해 주세요.");
+                500,
+                "INTERNAL_ERROR",
+                "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     }
 
     private ResponseEntity<Map<String, Object>> error(
