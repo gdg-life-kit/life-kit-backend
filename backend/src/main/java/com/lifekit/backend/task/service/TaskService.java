@@ -118,7 +118,7 @@ public class TaskService {
         return toResponse(task);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskResponse update(
             String userId, String taskId, TaskRequest request) {
 
@@ -165,7 +165,7 @@ public class TaskService {
         return toResponse(task);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(String userId, String taskId) {
 
         User owner = getOwner(userId);

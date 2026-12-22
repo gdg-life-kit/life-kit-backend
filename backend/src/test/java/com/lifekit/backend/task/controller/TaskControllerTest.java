@@ -1,6 +1,7 @@
 package com.lifekit.backend.task.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.task.dto.TaskRequest;
+import com.lifekit.backend.task.entity.TaskCategory;
+import com.lifekit.backend.task.service.TaskService;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
@@ -17,7 +21,16 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +44,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=${TEST_DB_URL}",
@@ -38,6 +54,8 @@ import org.springframework.test.web.servlet.ResultActions;
         "spring.datasource.password=${TEST_DB_PASSWORD}",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=true",
+        "spring.jpa.properties.hibernate.session_factory.statement_inspector="
+                + "com.lifekit.backend.task.controller.TaskControllerTest$DelegationLockInspector",
         "AUTH_OTP_SECRET=test-only-secret-for-phone-verification",
         "LIFE_KIT_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "LIFE_KIT_DATA_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
@@ -62,6 +80,12 @@ class TaskControllerTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private TaskService taskService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private User owner;
     private User delegate;
@@ -173,30 +197,7 @@ class TaskControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
 
-        String invitation = mockMvc.perform(post("/api/v1/delegations")
-                        .header("Authorization", bearer(ownerToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                {
-                  "name": "수진",
-                  "phone": "%s"
-                }
-                """.formatted(delegate.getPhoneNumber())))
-                .andExpect(status().isCreated())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-
-        String delegationId = JsonPath.read(invitation, "$.delegationId");
-
-        mockMvc.perform(
-                        post("/api/v1/delegations/" + delegationId + "/decision")
-                                .header("Authorization", bearer(delegateToken))
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                    {"decision": "ACCEPT"}
-                    """))
-                .andExpect(status().isOk());
+        String delegationId = activateDelegation();
 
         assertThat(settingsVersion(delegationId)).isEqualTo(1L);
 
@@ -225,6 +226,141 @@ class TaskControllerTest {
                 .andExpect(status().isNoContent());
 
         assertThat(settingsVersion(delegationId)).isEqualTo(4L);
+    }
+
+    private String activateDelegation() throws Exception {
+        String invitation = mockMvc.perform(post("/api/v1/delegations")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                {
+                  "name": "수진",
+                  "phone": "%s"
+                }
+                """.formatted(delegate.getPhoneNumber())))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String delegationId = JsonPath.read(invitation, "$.delegationId");
+
+        mockMvc.perform(
+                        post("/api/v1/delegations/" + delegationId + "/decision")
+                                .header("Authorization", bearer(delegateToken))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                    {"decision": "ACCEPT"}
+                    """))
+                .andExpect(status().isOk());
+
+        return delegationId;
+    }
+
+    @Test
+    void updateRevokesPermissionCommittedWhileWaitingForDelegation() throws Exception {
+        checkConcurrentRevocation(false);
+    }
+
+    @Test
+    void deleteRevokesPermissionCommittedWhileWaitingForDelegation() throws Exception {
+        checkConcurrentRevocation(true);
+    }
+
+    private TaskRequest permissionRequest(boolean allowed) {
+        return new TaskRequest(TaskCategory.PET, "고양이 돌봄", "담당자", "01000000003",
+                List.of(entryId), allowed, LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30));
+    }
+
+    private void checkConcurrentRevocation(boolean deleting) throws Exception {
+        activateDelegation();
+        String userId = owner.getPublicId();
+        String taskId = taskService.create(userId, permissionRequest(false)).taskId();
+        CountDownLatch locking = new CountDownLatch(1);
+        TransactionTemplate grant = new TransactionTemplate(transactionManager);
+        grant.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            // A keeps the delegation locked after inserting the permission.
+            Future<?> writer = grant.execute(tx -> {
+                assertThat(taskService.update(userId, taskId, permissionRequest(true))
+                        .allowDelegate()).isTrue();
+                assertThat(activePermissions(taskId)).isOne();
+
+                // B starts its own service transaction, including the initial owner read.
+                Future<?> pending = executor.submit(() -> {
+                    DelegationLockInspector.signal.set(locking);
+                    try {
+                        if (deleting) {
+                            taskService.delete(userId, taskId);
+                        } else {
+                            taskService.update(userId, taskId, permissionRequest(false));
+                        }
+                    } finally {
+                        DelegationLockInspector.signal.remove();
+                    }
+                });
+                try {
+                    assertThat(locking.await(10, TimeUnit.SECONDS))
+                            .as("B reached the delegation locking query").isTrue();
+                    assertThrows(TimeoutException.class,
+                            () -> pending.get(250, TimeUnit.MILLISECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return pending;
+            });
+            // A has committed. Wait until B has committed too.
+            Objects.requireNonNull(writer).get(15, TimeUnit.SECONDS);
+        }
+
+        TransactionTemplate verify = new TransactionTemplate(transactionManager);
+        verify.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        verify.executeWithoutResult(tx -> {
+            var items = taskService.getTasks(userId).items();
+            if (deleting) {
+                assertThat(items).isEmpty();
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM task_templates WHERE public_id = ? AND deleted_at IS NOT NULL",
+                        Integer.class, taskId)).isOne();
+            } else {
+                assertThat(items).hasSize(1);
+                assertThat(items.getFirst().taskId()).isEqualTo(taskId);
+                assertThat(items.getFirst().allowDelegate()).isFalse();
+            }
+            assertThat(activePermissions(taskId)).isZero();
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM delegation_permissions p
+                    JOIN task_templates t ON t.id = p.task_template_id
+                    WHERE t.public_id = ? AND p.revoked_at IS NOT NULL
+                    """, Integer.class, taskId)).isOne();
+        });
+    }
+
+    private int activePermissions(String taskId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM delegation_permissions p
+                JOIN task_templates t ON t.id = p.task_template_id
+                WHERE t.public_id = ? AND p.revoked_at IS NULL
+                """, Integer.class, taskId);
+    }
+
+    // Observe only B's locking statement. Other tests and A never signal the latch.
+    public static class DelegationLockInspector implements StatementInspector {
+        private static final ThreadLocal<CountDownLatch> signal = new ThreadLocal<>();
+
+        @Override
+        public String inspect(String sql) {
+            CountDownLatch latch = signal.get();
+            if (latch != null) {
+                String statement = sql.toLowerCase(Locale.ROOT);
+                if (statement.contains("delegations") && statement.contains("for update")) {
+                    latch.countDown();
+                }
+            }
+            return sql;
+        }
     }
 
     private ResultActions createTask(
