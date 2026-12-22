@@ -1,3 +1,4 @@
+
 package com.lifekit.backend.auth.service;
 
 import com.lifekit.backend.auth.dto.ChallengeRequest;
@@ -5,7 +6,9 @@ import com.lifekit.backend.auth.dto.ChallengeResponse;
 import com.lifekit.backend.auth.dto.ProofResponse;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.entity.PhoneVerification;
+import com.lifekit.backend.auth.entity.VerificationPurpose;
 import com.lifekit.backend.auth.repository.PhoneVerificationRepository;
+
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -18,11 +21,14 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -53,12 +59,14 @@ public class PhoneVerificationService {
 
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
+
         requireLocalProfile();
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime expiresAt = now.plusMinutes(3);
 
         String challengeId = "ch_" + UUID.randomUUID();
+
         String code = generateCode(request.phone());
 
         String codeHash = hash("otp:" + challengeId + ":" + code);
@@ -115,6 +123,7 @@ public class PhoneVerificationService {
 
     @Transactional(noRollbackFor = AuthException.class)
     public ProofResponse verifyCode(VerifyRequest request) {
+
         requireLocalProfile();
 
         if (isLocalTestEnabled()) {
@@ -185,6 +194,35 @@ public class PhoneVerificationService {
 
         return new ProofResponse(
                 proofToken, toKoreaTime(proofExpiresAt));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeSignupProof(String proofToken) {
+
+        PhoneVerification verification = repository
+                .findByProofTokenHash(hash("proof:" + proofToken))
+                .orElseThrow(() -> new AuthException(
+                        400,
+                        "INVALID_PROOF",
+                        "유효하지 않은 인증 증표입니다."));
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        if (verification.getVerifiedAt() == null
+                || verification.getConsumedAt() != null
+                || verification.getProofExpiresAt() == null
+                || !now.isBefore(verification.getProofExpiresAt())
+                || verification.getPurpose() != VerificationPurpose.SIGNUP) {
+
+            throw new AuthException(
+                    400,
+                    "INVALID_PROOF",
+                    "사용할 수 없는 인증 증표입니다.");
+        }
+
+        verification.consume(now);
+
+        return verification;
     }
 
     private void requireLocalProfile() {
