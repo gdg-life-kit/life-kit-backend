@@ -189,13 +189,12 @@ public class PhoneVerificationService {
             String proofToken,
             VerificationPurpose purpose) {
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-
         PhoneVerification verification = repository
                 .findByProofTokenHash(hash("proof:" + proofToken))
                 .orElseThrow(() -> new AuthException(
                         400, "INVALID_PROOF", "유효하지 않은 인증 증표입니다."));
 
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (verification.getVerifiedAt() == null
                 || verification.getConsumedAt() != null
                 || verification.getProofExpiresAt() == null

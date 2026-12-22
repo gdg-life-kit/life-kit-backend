@@ -1,6 +1,7 @@
 package com.lifekit.backend.auth.controller;
 
 import com.lifekit.backend.auth.kakao.controller.KakaoAuthController;
+import com.lifekit.backend.auth.kakao.dto.KakaoExchangeRequest;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.delegation.controller.DelegationController;
 import com.lifekit.backend.home.controller.HomeController;
@@ -16,6 +17,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.HandlerMethod;
 
 @RestControllerAdvice(
         assignableTypes = {
@@ -45,7 +47,14 @@ public class PhoneAuthExceptionHandler {
             HttpMessageNotReadableException.class
     })
     public ResponseEntity<Map<String, Object>> handleValidation(
-            Exception e) {
+            Exception e, HandlerMethod handler) {
+
+        // Body decoding may fail before a validated DTO exists.
+        if (handler.getBeanType() == KakaoAuthController.class
+                && java.util.Arrays.asList(handler.getMethod().getParameterTypes())
+                        .contains(KakaoExchangeRequest.class)) {
+            return error(400, "KAKAO_INVALID_FLOW", "유효하지 않은 카카오 인증 요청입니다.");
+        }
 
         return error(
                 400,

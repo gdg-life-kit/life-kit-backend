@@ -26,9 +26,16 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import javax.sql.DataSource;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +49,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=${TEST_DB_URL}",
@@ -49,6 +57,8 @@ import org.springframework.test.web.servlet.MvcResult;
         "spring.datasource.password=${TEST_DB_PASSWORD}",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=true",
+        "spring.jpa.properties.hibernate.session_factory.statement_inspector="
+                + "com.lifekit.backend.auth.kakao.controller.KakaoAuthControllerTest$LockInspector",
         "AUTH_OTP_SECRET=test-only-secret-for-phone-verification",
         "LIFE_KIT_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "LIFE_KIT_DATA_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -59,7 +69,7 @@ import org.springframework.test.web.servlet.MvcResult;
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(
         named = "TEST_DB_URL",
-        matches = "^jdbc:mysql://localhost:3306/life_kit_test(?:\\?.*)?$")
+        matches = "^jdbc:mysql://(?:localhost|127[.]0[.]0[.]1):[0-9]{1,5}/life_kit_test(?:\\?.*)?$")
 class KakaoAuthControllerTest {
 
     private static final String BASE_URL = "/api/v1/auth/kakao";
@@ -69,6 +79,9 @@ class KakaoAuthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private DataSource dataSource;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -268,6 +281,146 @@ class KakaoAuthControllerTest {
                 kakaoUserId);
 
         assertThat(accountCount).isZero();
+    }
+
+    @Test
+    void missingStateDoesNotExchangeCode() throws Exception {
+        rejectExchange(startFlow(), "{\"code\":\"test-code\"}");
+    }
+
+    @Test
+    void missingCodeDoesNotExchangeCode() throws Exception {
+        StartedFlow flow = startFlow();
+        rejectExchange(flow, "{\"state\":\"" + flow.state() + "\"}");
+    }
+
+    @Test
+    void invalidExchangeBodiesDoNotConsumeFlow() throws Exception {
+        StartedFlow flow = startFlow();
+        String valid = "{\"code\":\"test-code\",\"state\":\"" + flow.state() + "\"}";
+        rejectExchange(flow, valid.replace("test-code", " "));
+        rejectExchange(flow, valid.replace(flow.state(), " "));
+        rejectExchange(flow, valid.replace("test-code", "a".repeat(2049)));
+        rejectExchange(flow, valid.replace("\"test-code\"", "123"));
+        rejectExchange(flow, "{");
+        rejectExchange(flow, valid.replace("}", ",\"extra\":true}"));
+        exchange(flow).andExpect(status().isAccepted());
+        verify(kakaoClient).exchangeUserId("test-code");
+    }
+
+    private void rejectExchange(StartedFlow flow, String body) throws Exception {
+        mockMvc.perform(post(BASE_URL + "/exchange")
+                        .cookie(new Cookie("lk_kakao", flow.cookieToken()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("KAKAO_INVALID_FLOW"));
+        verify(kakaoClient, never()).exchangeUserId(anyString());
+    }
+
+    @Test
+    void invalidSignupBodiesDoNotConsumeEitherToken() throws Exception {
+        String body = signupBody(issueSignupToken(), createProofToken());
+        for (String invalid : List.of(
+                body.replace("카카오 테스트", " "),
+                body.replace("}", ",\"extra\":true}"))) {
+            signup(invalid).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+            assertThat(userRepository.existsByPhoneNumber(phone)).isFalse();
+        }
+        signup(body).andExpect(status().isCreated());
+    }
+
+    private ResultActions signup(String body) throws Exception {
+        return mockMvc.perform(post(BASE_URL + "/signup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    @Test
+    void signupTokenExpiresWhileWaitingForLock() throws Exception {
+        checkExpiryWhileLocked(true, 410, "KAKAO_SIGNUP_EXPIRED");
+    }
+
+    @Test
+    void phoneProofExpiresWhileWaitingForLock() throws Exception {
+        checkExpiryWhileLocked(false, 400, "INVALID_PROOF");
+    }
+
+    private void checkExpiryWhileLocked(boolean signupToken, int expectedStatus, String code)
+            throws Exception {
+        String body = signupBody(issueSignupToken(), createProofToken());
+        String table = signupToken ? "kakao_signup_tokens" : "phone_verifications";
+        String expiry = signupToken ? "expires_at" : "proof_expires_at";
+        String key = signupToken ? "kakao_user_id" : "phone_number";
+        Object id = signupToken ? (Object) kakaoUserId : phone;
+        String where = " WHERE " + key + " = ?";
+        CountDownLatch selecting = new CountDownLatch(1);
+        Long consentsBefore = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM user_consents", Long.class);
+        LocalDateTime deadline = KakaoTokenUtil.now().plusSeconds(4);
+        assertThat(jdbcTemplate.update("UPDATE " + table + " SET " + expiry + " = ?" + where,
+                deadline, id)).isOne();
+
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            Future<ResultActions> waiting;
+            try (var connection = dataSource.getConnection()) {
+                connection.setAutoCommit(false);
+                try (var lock = connection.prepareStatement(
+                        "SELECT id FROM " + table + where + " FOR UPDATE")) {
+                    lock.setObject(1, id);
+                    try (var rows = lock.executeQuery()) {
+                        assertThat(rows.next()).isTrue();
+                    }
+                    waiting = pool.submit(() -> {
+                        LockInspector.watch.set(sql -> {
+                            if (sql.contains(table) && sql.contains("for update")) {
+                                selecting.countDown();
+                            }
+                        });
+                        try {
+                            return signup(body);
+                        } finally {
+                            LockInspector.watch.remove();
+                        }
+                    });
+                    assertThat(selecting.await(8, TimeUnit.SECONDS)).isTrue();
+                    assertThat(KakaoTokenUtil.now()).isBefore(deadline);
+                    while (KakaoTokenUtil.now().isBefore(deadline)) {
+                        Thread.sleep(25);
+                    }
+                    assertThat(waiting.isDone()).isFalse();
+                } finally {
+                    connection.rollback();
+                }
+            }
+            waiting.get(10, TimeUnit.SECONDS)
+                    .andExpect(status().is(expectedStatus))
+                    .andExpect(jsonPath("$.code").value(code));
+        }
+        assertThat(userRepository.existsByPhoneNumber(phone)).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM user_consents", Long.class)).isEqualTo(consentsBefore);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM phone_verifications WHERE phone_number = ? AND consumed_at IS NULL",
+                Long.class, phone)).isOne();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM kakao_signup_tokens WHERE kakao_user_id = ? AND consumed_at IS NULL",
+                Long.class, kakaoUserId)).isOne();
+    }
+
+    // Only signal SQL issued by the waiting request. No production clock or repository is mocked.
+    public static class LockInspector implements StatementInspector {
+        private static final ThreadLocal<Consumer<String>> watch = new ThreadLocal<>();
+
+        @Override
+        public String inspect(String sql) {
+            Consumer<String> observer = watch.get();
+            if (observer != null) {
+                observer.accept(sql.toLowerCase(Locale.ROOT));
+            }
+            return sql;
+        }
     }
 
     private StartedFlow startFlow() throws Exception {

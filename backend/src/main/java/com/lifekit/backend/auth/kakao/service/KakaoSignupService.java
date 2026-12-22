@@ -56,8 +56,6 @@ public class KakaoSignupService {
     public LoginResponse signup(KakaoSignupRequest request) {
         validateRequest(request);
 
-        LocalDateTime now = KakaoTokenUtil.now();
-
         if (!KakaoTokenUtil.isValidToken(request.signupToken())) {
             throw expiredToken();
         }
@@ -66,6 +64,7 @@ public class KakaoSignupService {
                 .findByTokenHash(KakaoTokenUtil.hash(request.signupToken()))
                 .orElseThrow(this::expiredToken);
 
+        LocalDateTime now = KakaoTokenUtil.now();
         if (!token.isAvailable(now)) {
             throw expiredToken();
         }
