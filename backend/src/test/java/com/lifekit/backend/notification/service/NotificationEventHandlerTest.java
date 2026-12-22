@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.decision.service.TaskRejectionNotifier;
 import com.lifekit.backend.expiry.service.ExpiryReminderWriter;
 import com.lifekit.backend.notification.dto.Notifications;
 import com.lifekit.backend.sms.service.SmsDeliveryFailed;
@@ -47,6 +48,7 @@ class NotificationEventHandlerTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired NotificationService service;
     @Autowired ExpiryReminderWriter reminders;
+    @Autowired TaskRejectionNotifier rejections;
     @Autowired ApplicationEventPublisher events;
     @Autowired PlatformTransactionManager manager;
     @MockitoBean Clock clock;
@@ -126,6 +128,53 @@ class NotificationEventHandlerTest {
         events.publishEvent(new TaskRejected(7));
         assertThat(service.inbox(1).items()).extracting(Notifications.Item::taskId)
                 .containsExactlyInAnyOrder("tk_example", "tk_second");
+    }
+
+    @Test
+    void rejectionRequiresTheDecisionTransaction() {
+        assertThatThrownBy(() -> rejections.notifyOwner(7))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(service.inbox(1).items()).isEmpty();
+    }
+
+    @Test
+    void rejectionAndOwnerNotificationRollBackAndRetryTogether() {
+        var tx = new TransactionTemplate(manager);
+        var reject = "UPDATE handover_tasks SET status = 'REJECTED' WHERE id = 8 AND status = 'PENDING'";
+        tx.executeWithoutResult(status -> {
+            assertThat(jdbc.update(reject)).isOne();
+            rejections.notifyOwner(8);
+            assertThat(service.inbox(1).items()).hasSize(1);
+            status.setRollbackOnly();
+        });
+        assertThat(service.inbox(1).items()).isEmpty();
+        tx.executeWithoutResult(status -> {
+            assertThat(jdbc.update(reject)).isOne();
+            rejections.notifyOwner(8);
+        });
+        var first = service.inbox(1).items().getFirst();
+        service.markRead(1, first.notificationId());
+        tx.executeWithoutResult(status -> rejections.notifyOwner(8));
+        assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
+            assertThat(item.type()).isEqualTo(TASK_REJECTED);
+            assertThat(item.handoverId()).isEqualTo("ho_example");
+            assertThat(item.taskId()).isEqualTo("tk_second");
+            assertThat(item.notificationId()).isEqualTo(first.notificationId());
+            assertThat(item.read()).isTrue();
+        });
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
+    void disabledHandoverNotificationsDoNotPreventRejection() {
+        jdbc.update("INSERT INTO notification_settings (user_id, handover_enabled) VALUES (1, FALSE)");
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            jdbc.update("UPDATE handover_tasks SET status = 'REJECTED' WHERE id = 8");
+            rejections.notifyOwner(8);
+        });
+        assertThat(jdbc.queryForObject("SELECT status FROM handover_tasks WHERE id = 8", String.class))
+                .isEqualTo("REJECTED");
+        assertThat(service.inbox(1).items()).isEmpty();
     }
 
     @Test
