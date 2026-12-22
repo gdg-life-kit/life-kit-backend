@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -16,23 +18,32 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.HandlerInterceptor;
+import tools.jackson.databind.json.JsonMapper;
 
 @SpringJUnitWebConfig(RequestRateLimiterTest.Config.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @TestPropertySource(properties = {
         "lifekit.rate-limit.limits.hand-02=2",
         "lifekit.rate-limit.limits.link-01=1",
@@ -49,8 +60,41 @@ class RequestRateLimiterTest {
 
     @TestConfiguration
     @EnableWebMvc
-    @Import({RateLimitService.class, RequestRateLimiter.class, RateLimitExceptionHandler.class, Probe.class})
-    static class Config {}
+    @Import({RateLimitService.class, RequestRateLimiter.class, RateLimitExceptionHandler.class, Probe.class,
+            InvalidLinkRateLimitAdvice.class, LinkErrors.class})
+    static class Config implements WebMvcConfigurer {
+        @Bean
+        JsonMapper mapper() {
+            return JsonMapper.builder().build();
+        }
+
+        @Override
+        public void addInterceptors(InterceptorRegistry registry) {
+            // #29의 헤더 검증처럼 Controller 호출 전에 실패하는 경로를 재현한다.
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    if (request.getParameter("badHeader") != null) {
+                        throw new InvalidLink();
+                    }
+                    return true;
+                }
+            });
+        }
+    }
+
+    static class InvalidLink extends RuntimeException {}
+
+    record ErrorBody(String code, String message, String traceId) {}
+
+    @TestComponent
+    @RestControllerAdvice
+    static class LinkErrors {
+        @ExceptionHandler(InvalidLink.class)
+        ResponseEntity<ErrorBody> invalid() {
+            return ResponseEntity.status(401).body(new ErrorBody("INVALID_LINK", "invalid", "original"));
+        }
+    }
 
     @Autowired Probe probe;
     private MockMvc mvc;
@@ -128,6 +172,47 @@ class RequestRateLimiterTest {
         mvc.perform(invalid(get(GUEST), proxy, "192.0.2.31")).andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void headerAndLookupFailuresShareQuotaWithoutDoubleCounting() throws Exception {
+        var peer = "192.0.2.41";
+        mvc.perform(invalid(get(GUEST), peer, "").param("badHeader", "true"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.traceId").value("original"));
+        mvc.perform(invalid(post(GUEST + "/decision"), peer, ""))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_LINK"));
+        blocked(invalid(get(GUEST), peer, "").param("badHeader", "true"));
+        mvc.perform(invalid(get(GUEST + "/work"), peer, "").param("badHeader", "true"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void unrelatedErrorsAndOtherRoutesNeverConsumeInvalidLinkQuota() throws Exception {
+        var peer = "192.0.2.42";
+        for (int code : new int[] {401, 403, 409, 410, 500}) {
+            mvc.perform(invalid(get(GUEST), peer, "").param("failure", Integer.toString(code)))
+                    .andExpect(status().is(code));
+            mvc.perform(invalid(post(START, "dl_A"), peer, "").param("badHeader", "true"))
+                    .andExpect(status().isUnauthorized());
+        }
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(invalid(get(GUEST), peer, "").param("badHeader", "true"))
+                    .andExpect(status().isUnauthorized());
+        }
+        blocked(invalid(get(GUEST), peer, "").param("badHeader", "true"));
+    }
+
+    @Test
+    void exhaustedInvalidQuotaStillAllowsAuthenticatedRequestsFromSameAddress() throws Exception {
+        var peer = "192.0.2.43";
+        mvc.perform(invalid(head(GUEST), peer, "").param("badHeader", "true"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(invalid(get(GUEST), peer, "")).andExpect(status().isUnauthorized());
+        blocked(invalid(post(GUEST + "/records").header(KEY, UUID.randomUUID().toString()), peer, ""));
+        mvc.perform(get(GUEST).with(request -> {
+            request.setRemoteAddr(peer);
+            return request;
+        })).andExpect(status().isOk());
+    }
+
     private MockHttpServletRequestBuilder invalid(MockHttpServletRequestBuilder builder, String peer, String chain) {
         return builder.param("invalid", "true").header("X-Forwarded-For", chain).with(request -> {
             request.setRemoteAddr(peer);
@@ -178,9 +263,13 @@ class RequestRateLimiterTest {
         }
 
         @GetMapping({GUEST, GUEST + "/work"})
-        ResponseEntity<Void> read(@RequestParam(defaultValue = "false") boolean invalid) {
+        ResponseEntity<?> read(@RequestParam(defaultValue = "false") boolean invalid,
+                               @RequestParam(required = false) Integer failure) {
+            if (failure != null) {
+                return ResponseEntity.status(failure).body(Map.of("code", failure == 401 ? "UNAUTHORIZED" : "INVALID_LINK"));
+            }
             if (invalid) {
-                return invalidLink();
+                throw new InvalidLink();
             }
             limiter.checkTaskLink(2);
             return ResponseEntity.ok().build();
@@ -189,7 +278,8 @@ class RequestRateLimiterTest {
         @PostMapping(GUEST + "/decision")
         ResponseEntity<Void> decide(@RequestParam(defaultValue = "false") boolean invalid) {
             if (invalid) {
-                return invalidLink();
+                limiter.checkInvalidLink();
+                throw new InvalidLink();
             }
             limiter.checkTaskLink(2);
             decisions++;
@@ -200,7 +290,7 @@ class RequestRateLimiterTest {
         ResponseEntity<Void> record(@RequestHeader(KEY) String key, @RequestParam(defaultValue = "false") boolean invalid,
                                     @RequestParam(defaultValue = "false") boolean ended) {
             if (invalid) {
-                return invalidLink();
+                throw new InvalidLink();
             }
             if (ended) {
                 return ResponseEntity.status(410).build();
@@ -209,12 +299,6 @@ class RequestRateLimiterTest {
             limiter.checkTaskLink(2);
             records.execute(key);
             return ResponseEntity.ok().build();
-        }
-
-        private ResponseEntity<Void> invalidLink() {
-            limiter.checkInvalidLink();
-            limiter.checkInvalidLink();
-            return ResponseEntity.status(401).build();
         }
     }
 }
