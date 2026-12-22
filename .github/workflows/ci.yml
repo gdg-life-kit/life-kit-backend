@@ -66,6 +66,9 @@ jobs:
           ./gradlew --version
           docker version
 
+      - name: Test JUnit report checks
+        run: python3 -B -m unittest discover -s ../.github/scripts -p 'test_check_tests.py'
+
       - name: Build and test
         id: build
         env:

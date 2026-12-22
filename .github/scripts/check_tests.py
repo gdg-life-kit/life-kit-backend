@@ -17,7 +17,7 @@ REQUIRED = {
 
 
 def check(directory: Path) -> bool:
-    missing = dict(REQUIRED)
+    executed = dict.fromkeys(REQUIRED, 0)
     passed = True
     total = failures = skipped = 0
     print("## Backend test results\n")
@@ -45,10 +45,12 @@ def check(directory: Path) -> bool:
         skipped += ignored
         if failed or ignored:
             passed = False
-        if name in missing and tests - ignored >= missing[name]:
-            del missing[name]
+        # 같은 클래스의 결과가 여러 XML로 나뉠 수 있으므로 모든 파일을 읽고 최소 건수를 검사한다.
+        if name in executed:
+            executed[name] += tests - ignored
 
     print(f"| **Total** | {total} | {failures} | {skipped} |")
+    missing = {name: count for name, count in REQUIRED.items() if executed[name] < count}
     if missing:
         print("\nMissing or incomplete required suites:")
         for name, count in missing.items():
