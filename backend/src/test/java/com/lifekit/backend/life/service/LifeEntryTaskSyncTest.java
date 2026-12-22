@@ -255,12 +255,35 @@ class LifeEntryTaskSyncTest {
     }
 
     @Test
-    void sharedEntryUpdateIsRejectedWithoutChangingData() throws Exception {
+    void activeEntryUsesDifferentConflictCodesForUpdateAndDelete() throws Exception {
         createActiveHandover();
         Long before = getSettingsVersion();
         Object entries = readEntries();
         changeEntry(entryId).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ENTRY_IN_USE"));
+        assertThat(readEntries()).isEqualTo(entries);
+        assertThat(getSettingsVersion()).isEqualTo(before);
+
+        assertDeleteRejected(entries, before);
+    }
+
+    @Test
+    void activeHandoverStillProtectsEntryAfterTaskReferenceIsRemoved() throws Exception {
+        createActiveHandover();
+        assertThat(jdbcTemplate.update("""
+                DELETE f FROM task_share_fields f
+                JOIN life_entries e ON e.id = f.life_entry_id
+                WHERE e.public_id = ? AND e.owner_id = ?
+                """, entryId, owner.getId())).isOne();
+
+        assertDeleteRejected(readEntries(), getSettingsVersion());
+    }
+
+    private void assertDeleteRejected(Object entries, Long before) throws Exception {
+        mockMvc.perform(delete(LIFE_PATH + "/" + entryId)
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ENTRY_REFERENCED"));
         assertThat(readEntries()).isEqualTo(entries);
         assertThat(getSettingsVersion()).isEqualTo(before);
     }

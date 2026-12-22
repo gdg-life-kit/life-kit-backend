@@ -119,9 +119,8 @@ public class LifeEntryService {
 
         LifeEntry entry = findOwnedEntry(owner, entryId);
 
-        usageGuard.assertNotShared(entry.getId());
-
-        if (fieldRepository.existsByLifeEntryId(entry.getId())) {
+        if (fieldRepository.existsByLifeEntryId(entry.getId())
+                || usageGuard.isShared(entry.getId())) {
             throw new AuthException(
                     409, "ENTRY_REFERENCED", "업무에 연결된 항목입니다.");
         }

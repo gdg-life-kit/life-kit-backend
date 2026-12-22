@@ -21,8 +21,7 @@ public class LifeEntryUsageGuard {
         this.environment = environment;
     }
 
-    public void assertNotShared(Long lifeEntryId) {
-
+    boolean isShared(Long lifeEntryId) {
         Integer tableCount = jdbcTemplate.queryForObject(
                 """
                 SELECT COUNT(*)
@@ -38,7 +37,7 @@ public class LifeEntryUsageGuard {
                 Integer.class);
 
         if (Integer.valueOf(0).equals(tableCount) && isLocalOnly()) {
-            return;
+            return false;
         }
 
         if (!Integer.valueOf(4).equals(tableCount)) {
@@ -64,7 +63,11 @@ public class LifeEntryUsageGuard {
                 (result, rowNum) -> result.getLong("id"),
                 lifeEntryId);
 
-        if (!sharedEntries.isEmpty()) {
+        return !sharedEntries.isEmpty();
+    }
+
+    public void assertNotShared(Long lifeEntryId) {
+        if (isShared(lifeEntryId)) {
             throw new AuthException(
                     409, "ENTRY_IN_USE", "현재 공유 중인 항목입니다.");
         }
