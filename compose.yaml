@@ -20,8 +20,8 @@ services:
           -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e 'SELECT 1' >/dev/null
       interval: 5s
       timeout: 5s
-      retries: 20
-      start_period: 30s
+      retries: 36
+      start_period: 3m
 
   backend:
     build: ./backend
@@ -30,6 +30,12 @@ services:
         condition: service_healthy
     environment:
       SPRING_APPLICATION_NAME: backend
+      SPRING_PROFILES_ACTIVE: local
+      # 고정 인증번호는 격리된 compose.auth-test.yaml에서만 활성화한다.
+      AUTH_LOCAL_TEST_ENABLED: "false"
+      AUTH_OTP_SECRET: ${AUTH_OTP_SECRET:?Set AUTH_OTP_SECRET (at least 32 characters)}
+      LIFE_KIT_TERMS_VERSION: ${LIFE_KIT_TERMS_VERSION:-local-terms-v1}
+      LIFE_KIT_PRIVACY_VERSION: ${LIFE_KIT_PRIVACY_VERSION:-local-privacy-v1}
       SPRING_CONFIG_IMPORT: optional:classpath:application-common.yaml
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${DB_NAME:-life_kit}
       SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:-lifekit}
