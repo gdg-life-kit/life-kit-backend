@@ -94,6 +94,18 @@ public class TaskAccessTokenService {
 
     public record Authorization(VerifiedAccess access, boolean repeatedDecision) {}
 
+    // LINK-03 전용. #44의 독립 트랜잭션과 잠금이 겹치지 않도록 업무 트랜잭션 전에 호출한다.
+    // 만료·회수된 토큰도 거부 이력을 위해 식별한다. 이 ID는 접근 허가가 아니며,
+    // #44 readSharedInfo 안에서 권한을 재검사하고 열람 기록을 커밋한 뒤에만 정보를 반환한다.
+    @Transactional(propagation = Propagation.NEVER)
+    public long identifyForAccessLog(TaskLinkCredential credential) {
+        if (credential == null) {
+            throw new TaskLinkException(INVALID_LINK);
+        }
+        return repository.findIdForAccessLog(hash(credential.value()))
+                .orElseThrow(() -> new TaskLinkException(INVALID_LINK));
+    }
+
     // HTTP 경로에서는 업무 서비스가 시작한 트랜잭션 안에서만 잠금을 획득한다.
     // LINK-04는 PREVIEW로 주체를 확인하고 멱등성 조회 후 신규 기록에만 WRITE_RECORD를 적용한다.
     @Transactional(propagation = Propagation.MANDATORY)

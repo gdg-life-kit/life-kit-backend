@@ -13,6 +13,7 @@ import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.Access;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.CurrentAccess;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import com.lifekit.backend.tasklink.service.TaskLinkCredential;
+import com.lifekit.backend.tasklink.service.TaskLinkException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -135,6 +136,38 @@ class TaskLinkHttpTest {
         var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
         assertThatThrownBy(() -> service.authorizeRequest(credential, PREVIEW))
                 .isInstanceOf(IllegalTransactionStateException.class);
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void identifiesOnlyTheStoredTokenForWorkAudit() {
+        var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
+        assertThatThrownBy(() -> service.identifyForAccessLog(null))
+                .isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        verifyNoInteractions(repository);
+
+        when(repository.findIdForAccessLog(anyString())).thenReturn(Optional.empty()).thenReturn(Optional.of(11L));
+        assertThatThrownBy(() -> service.identifyForAccessLog(credential))
+                .isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        assertThat(service.identifyForAccessLog(credential)).isEqualTo(11L);
+        verify(repository, times(2)).findIdForAccessLog(anyString());
+        verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void refusesAccessLogIdentificationInsideBusinessTransaction() {
+        var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
+        assertThatThrownBy(() -> service.identifyForAccessLog(credential))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void workRouteRejectsMemberAndDuplicateCredentialsBeforeLookup() throws Exception {
+        error(get(ROOT + "/work").header(AUTHORIZATION, "Bearer a.b.c"), 401, "INVALID_LINK");
+        error(get(ROOT + "/work").header(AUTHORIZATION, bearer, bearer), 401, "INVALID_LINK");
+        error(get(ROOT + "/work").param("tokenId", "11"), 401, "INVALID_LINK");
         verifyNoInteractions(repository);
     }
 

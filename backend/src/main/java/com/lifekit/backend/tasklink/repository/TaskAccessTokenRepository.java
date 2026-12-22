@@ -37,6 +37,10 @@ public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, L
 
     Optional<Access> findByTokenHash(String tokenHash);
 
+    // LINK-03 열람 기록용 식별에만 사용한다. 업무 테이블을 조인하거나 상태로 거르지 않는다.
+    @Query("select t.id from TaskAccessToken t where t.tokenHash = :tokenHash")
+    Optional<Long> findIdForAccessLog(String tokenHash);
+
     interface CurrentAccess {
         String getTaskStatus();
         LocalDateTime getShareUntil();

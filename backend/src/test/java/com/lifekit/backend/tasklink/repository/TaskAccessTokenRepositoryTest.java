@@ -200,13 +200,81 @@ class TaskAccessTokenRepositoryTest {
             assertThatThrownBy(() -> service.resolve(token))
                     .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
         } finally {
-            TestTransaction.end();
-            jdbc.update("DELETE FROM task_access_tokens");
-            jdbc.update("DELETE FROM handover_tasks");
-            jdbc.update("DELETE FROM handover_recipients");
-            jdbc.update("DELETE FROM handovers");
-            jdbc.update("DELETE FROM delegations");
+            clearCommittedFixtures();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE task_access_tokens SET revoked_at=UTC_TIMESTAMP() WHERE handover_task_id=1",
+            "UPDATE task_access_tokens SET created_at=UTC_TIMESTAMP() - INTERVAL 2 DAY, "
+                    + "expires_at=UTC_TIMESTAMP() - INTERVAL 1 DAY WHERE handover_task_id=1",
+            "UPDATE handovers SET status='ENDED'",
+            "UPDATE delegations SET status='REVOKED'",
+            "UPDATE handover_tasks SET access_revoked_at=UTC_TIMESTAMP() WHERE id=1"
+    })
+    void identifiesDeniedLinkWithoutRestoringAnyAccess(String change) {
+        var credential = credentialFor(1);
+        long id = service.authorizeRequest(credential, PREVIEW).access().tokenId();
+        assertThat(jdbc.update(change)).isOne();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        try {
+            assertThat(service.identifyForAccessLog(credential)).isEqualTo(id);
+            TestTransaction.start();
+            for (var action : TaskLinkAction.values()) {
+                assertThatThrownBy(() -> service.authorizeRequest(credential, action))
+                        .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+            }
+        } finally {
+            clearCommittedFixtures();
+        }
+    }
+
+    @Test
+    void identifiesOnlyTheMatchingLinkWhileTaskAndTokenAreLocked() throws Exception {
+        var first = credentialFor(1);
+        var second = credentialFor(2);
+        long firstId = service.authorizeRequest(first, PREVIEW).access().tokenId();
+        long secondId = service.authorizeRequest(second, PREVIEW).access().tokenId();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            TestTransaction.start();
+            jdbc.queryForList("SELECT id FROM handover_tasks FOR UPDATE");
+            jdbc.queryForList("SELECT id FROM task_access_tokens FOR UPDATE");
+            // 다른 연결에서 잠금 해제를 기다리지 않고 식별해야 한다.
+            assertThat(worker.submit(() -> service.identifyForAccessLog(first)).get(10, TimeUnit.SECONDS))
+                    .isEqualTo(firstId);
+            assertThat(worker.submit(() -> service.identifyForAccessLog(second)).get(10, TimeUnit.SECONDS))
+                    .isEqualTo(secondId).isNotEqualTo(firstId);
+            assertThatThrownBy(() -> service.authorizeRequest(first, READ_WORK))
+                    .isInstanceOf(TaskLinkException.class).hasMessage("REQUEST_FORBIDDEN");
+        } finally {
+            if (TestTransaction.isActive()) {
+                TestTransaction.end();
+            }
+            worker.close();
+            clearCommittedFixtures();
+        }
+    }
+
+    private TaskLinkCredential credentialFor(long taskId) {
+        var token = service.issue(taskId, deadline);
+        return TaskLinkCredential.fromHeaders(Collections.enumeration(
+                Collections.singletonList("Bearer " + token.forDelivery())));
+    }
+
+    private void clearCommittedFixtures() {
+        if (TestTransaction.isActive()) {
+            TestTransaction.end();
+        }
+        jdbc.update("DELETE FROM task_access_tokens");
+        jdbc.update("DELETE FROM handover_tasks");
+        jdbc.update("DELETE FROM handover_recipients");
+        jdbc.update("DELETE FROM handovers");
+        jdbc.update("DELETE FROM delegations");
     }
 
     private LocalDateTime revokedAt() {
