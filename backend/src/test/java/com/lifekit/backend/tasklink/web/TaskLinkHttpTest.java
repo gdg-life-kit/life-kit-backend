@@ -8,12 +8,15 @@ import static org.springframework.http.HttpHeaders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.preview.service.PreviewAuthorizer;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.Access;
 import com.lifekit.backend.tasklink.repository.TaskAccessTokenRepository.CurrentAccess;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import com.lifekit.backend.tasklink.service.TaskLinkCredential;
 import com.lifekit.backend.tasklink.service.TaskLinkException;
+import com.lifekit.backend.work.service.WorkTokenResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -55,6 +58,9 @@ class TaskLinkHttpTest {
     @Autowired WebApplicationContext context;
     @Autowired TaskAccessTokenService service;
     @Autowired JsonMapper json;
+    @Autowired HttpServletRequest currentRequest;
+    @Autowired PreviewAuthorizer previews;
+    @Autowired WorkTokenResolver work;
     @MockitoBean TaskAccessTokenRepository repository;
     private MockMvc mvc;
 
@@ -133,7 +139,7 @@ class TaskLinkHttpTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void refusesToReleaseLocksBeforeBusinessTransaction() {
-        var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
+        var credential = credential();
         assertThatThrownBy(() -> service.authorizeRequest(credential, PREVIEW))
                 .isInstanceOf(IllegalTransactionStateException.class);
         verifyNoInteractions(repository);
@@ -142,7 +148,7 @@ class TaskLinkHttpTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void identifiesOnlyTheStoredTokenForWorkAudit() {
-        var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
+        var credential = credential();
         assertThatThrownBy(() -> service.identifyForAccessLog(null))
                 .isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
         verifyNoInteractions(repository);
@@ -157,7 +163,7 @@ class TaskLinkHttpTest {
 
     @Test
     void refusesAccessLogIdentificationInsideBusinessTransaction() {
-        var credential = TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
+        var credential = credential();
         assertThatThrownBy(() -> service.identifyForAccessLog(credential))
                 .isInstanceOf(IllegalTransactionStateException.class);
         verifyNoInteractions(repository);
@@ -169,6 +175,48 @@ class TaskLinkHttpTest {
         error(get(ROOT + "/work").header(AUTHORIZATION, bearer, bearer), 401, "INVALID_LINK");
         error(get(ROOT + "/work").param("tokenId", "11"), 401, "INVALID_LINK");
         verifyNoInteractions(repository);
+    }
+
+    @Test
+    void previewUsesTokenIdInsteadOfTaskOrRequestId() {
+        active("PENDING");
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        currentRequest.setAttribute("tokenId", 99L);
+        assertThat(previews.authorizePreview()).isEqualTo(11L);
+        verify(repository).lockCurrentAccess(11, 22);
+        verify(repository, never()).findIdForAccessLog(anyString());
+    }
+
+    @Test
+    void previewRejectsMissingOrWrongAttributeEvenWhenAnIdIsPresent() {
+        currentRequest.setAttribute("tokenId", 11L);
+        assertThatThrownBy(previews::authorizePreview).isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        currentRequest.setAttribute(CREDENTIAL, bearer);
+        assertThatThrownBy(previews::authorizePreview).isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void workIdentifiesWithoutGrantingAccessOrCachingThePreviousCredential() {
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        when(repository.findIdForAccessLog(anyString())).thenReturn(Optional.of(11L));
+        assertThat(work.resolveTokenId()).isEqualTo(11L);
+        currentRequest.removeAttribute(CREDENTIAL);
+        assertThatThrownBy(work::resolveTokenId).isInstanceOf(TaskLinkException.class).hasMessage("INVALID_LINK");
+        verify(repository).findIdForAccessLog(anyString());
+        verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void workIdentificationCannotRunInThePreviewTransaction() {
+        currentRequest.setAttribute(CREDENTIAL, credential());
+        assertThatThrownBy(work::resolveTokenId).isInstanceOf(IllegalTransactionStateException.class);
+        verifyNoInteractions(repository);
+    }
+
+    private TaskLinkCredential credential() {
+        return TaskLinkCredential.fromHeaders(Collections.enumeration(Collections.singletonList(bearer)));
     }
 
     private void active(String status) {
@@ -203,13 +251,16 @@ class TaskLinkHttpTest {
     static class Probe {
         private final TaskAccessTokenService service;
 
-        Probe(TaskAccessTokenService service) {
+        private final PreviewAuthorizer previews;
+
+        Probe(TaskAccessTokenService service, PreviewAuthorizer previews) {
+            this.previews = previews;
             this.service = service;
         }
 
         @GetMapping(ROOT)
-        String preview(@RequestAttribute(CREDENTIAL) TaskLinkCredential credential) {
-            service.authorizeRequest(credential, PREVIEW);
+        String preview() {
+            previews.authorizePreview();
             return "ok";
         }
 
