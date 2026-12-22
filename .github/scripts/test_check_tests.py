@@ -14,8 +14,11 @@ class SplitSuiteTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def report(self, part, tests, skipped=0, failures=0, suite="Example"):
+    def report(self, part, tests, skipped=0, failures=0, suite="Example", extra_case=""):
         rows = "".join(f'<testcase name="case{part}_{i}"/>' for i in range(tests))
+        if extra_case:
+            rows += extra_case
+            tests += 1
         (self.root / f"TEST-{part}.xml").write_text(
             f'<testsuite name="{suite}" tests="{tests}" skipped="{skipped}" '
             f'failures="{failures}" errors="0">{rows}</testsuite>', encoding="utf-8"
@@ -42,3 +45,26 @@ class SplitSuiteTest(unittest.TestCase):
             with self.subTest(field=field):
                 self.report(2, 1, **{field: 1})
                 self.assertFalse(self.check())
+
+    def test_signup_requires_lock_wait_in_the_correct_suite(self):
+        suite = "com.lifekit.backend.auth.service.SignupServiceTest"
+        case = '<testcase name="rejectsProofExpiredDuringSignupLockWait()"/>'
+        with patch.object(check_tests, "REQUIRED", {suite: 6}), redirect_stdout(StringIO()):
+            self.report(1, 6, suite=suite)
+            self.report(2, 0, suite="Another", extra_case=case)
+            self.assertFalse(check_tests.check(self.root))
+            self.report(2, 0, suite=suite, extra_case=case)
+            self.assertTrue(check_tests.check(self.root))
+
+    def test_signup_requires_six_tests_and_a_successful_lock_wait(self):
+        suite = check_tests.SIGNUP_SUITE
+        case = f'<testcase name="{check_tests.LOCK_TEST}">{{}}</testcase>'
+        with patch.object(check_tests, "REQUIRED", {suite: 6}), redirect_stdout(StringIO()):
+            self.report(1, 4, suite=suite, extra_case=case.format(""))
+            self.assertFalse(check_tests.check(self.root))
+            self.report(1, 5, suite=suite, extra_case=case.format(""))
+            self.assertTrue(check_tests.check(self.root))
+            for tag in ("skipped", "failure", "error"):
+                with self.subTest(tag=tag):
+                    self.report(1, 6, suite=suite, extra_case=case.format(f"<{tag}/>"))
+                    self.assertFalse(check_tests.check(self.root))

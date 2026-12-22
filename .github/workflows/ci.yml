@@ -31,7 +31,7 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
-          # 휴대폰 인증 통합 테스트의 실행 조건과 일치해야 한다.
+          # 휴대폰 인증 및 회원가입 통합 테스트의 실행 조건과 일치해야 한다.
           MYSQL_DATABASE: life_kit_test
           MYSQL_USER: lk_ci
           MYSQL_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
@@ -84,15 +84,15 @@ jobs:
         env:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}
         run: |
-          # 임시 SQL은 적용하지 않는다. 정식 V1·V2와 후속 마이그레이션의 실패 여부를 확인한다.
+          # 임시 SQL은 적용하지 않는다. 정식 V1~V3와 후속 마이그레이션의 실패 여부를 확인한다.
           result=$(docker exec -i "$MYSQL_CONTAINER" sh -ec '
             MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" -N -B "$MYSQL_DATABASE"
           ' <<'SQL'
-          SELECT COUNT(DISTINCT CASE WHEN version IN ('1', '2') AND success = 1 THEN version END),
+          SELECT COUNT(DISTINCT CASE WHEN version IN ('1', '2', '3') AND success = 1 THEN version END),
                  SUM(success = 0) FROM flyway_schema_history;
           SQL
           )
-          [[ "$result" == $'2\t0' ]] || { echo "::error::Flyway migration check failed"; exit 1; }
+          [[ "$result" == $'3\t0' ]] || { echo "::error::Flyway migration check failed"; exit 1; }
 
       - name: Verify test execution and summarize results
         if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
