@@ -97,7 +97,7 @@ class TaskWorkIntegrationTest {
         assertThat(body.get("requestId").asString()).isEqualTo("task_a");
         assertThat(body.get("title").asString()).isEqualTo("첫 업무");
         assertThat(body.get("status").asString()).isEqualTo(status);
-        assertThat(body.get("expiresAt").asString()).isEqualTo("2027-01-25T00:00:00+09:00");
+        assertThat(body.get("expiresAt").asString()).isEqualTo("2027-01-24T23:50:00+09:00");
         assertThat(body.get("sharedInfo").get(0).size()).isEqualTo(2);
         var records = body.get("records");
         assertThat(records.size()).isEqualTo(3);

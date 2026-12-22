@@ -51,7 +51,7 @@ class TaskWorkServiceTest {
         var share = END.plusHours(shareHours);
         prepare(share, END.plusHours(tokenHours), () -> {});
         beans.registerSingleton("decryptor", mock(SnapshotDecryptor.class));
-        assertThat(service.read(31).expiresAt().toInstant()).isEqualTo(share.toInstant(ZoneOffset.UTC));
+        assertThat(service.read(31).expiresAt().toInstant()).isEqualTo(END.toInstant(ZoneOffset.UTC));
         when(clock.instant()).thenReturn(END.toInstant(ZoneOffset.UTC), END.plusNanos(1000).toInstant(ZoneOffset.UTC));
         assertThatThrownBy(() -> service.read(31)).hasMessage("ACCESS_ENDED");
         assertThatThrownBy(() -> service.read(31)).hasMessage("ACCESS_ENDED");

@@ -56,7 +56,7 @@ public class TaskWorkService {
 
         var decryptor = decryptors.getObject();
         var fields = repository.snapshots(taskId).stream().map(decryptor::decrypt).toList();
-        var expiresAt = task.shareUntil().atOffset(ZoneOffset.UTC)
+        var expiresAt = deadline.atOffset(ZoneOffset.UTC)
                 .atZoneSameInstant(ZoneId.of("Asia/Seoul")).toOffsetDateTime();
         var response = new WorkResponse(task.requestId(), task.title(), status, expiresAt,
                 fields, repository.records(taskId));

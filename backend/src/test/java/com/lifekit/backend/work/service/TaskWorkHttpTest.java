@@ -104,7 +104,7 @@ class TaskWorkHttpTest {
                     .andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(content().json("""
                             {"requestId":"task_a","title":"첫 업무","status":"%s",
-                             "expiresAt":"2027-01-25T00:00:00+09:00",
+                             "expiresAt":"2027-01-24T23:50:00+09:00",
                              "sharedInfo":[{"label":"항목-a","value":"값-a"}],
                              "records":[{"type":"NOTE","note":"메모","createdAt":"2027-01-24T22:00:00+09:00"}]}
                             """.formatted(state), JsonCompareMode.STRICT));
