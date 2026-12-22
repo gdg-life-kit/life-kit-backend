@@ -1,8 +1,6 @@
 package com.lifekit.backend.life.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.auth.service.JwtTokenService;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
@@ -32,7 +29,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = {
@@ -67,8 +63,6 @@ class LifeEntryTaskSyncTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @MockitoSpyBean
-    private LifeEntryUsageGuard usageGuard;
 
     private User owner;
     private User delegate;
@@ -193,37 +187,138 @@ class LifeEntryTaskSyncTest {
         assertThat(getSettingsVersion()).isEqualTo(previousVersion + 1);
     }
 
-    @Test
-    void sharedEntryUpdateIsRejectedWithoutChangingData()
+    private String handoverId;
+
+    private void createActiveHandover() {
+        handoverId = "ho_" + java.util.UUID.randomUUID();
+        assertThat(jdbcTemplate.update("""
+                INSERT INTO handovers
+                    (public_id, owner_id, initiated_by, delegation_id, handover_type,
+                     situation, status, started_at)
+                SELECT ?, owner_id, ?, id, 'EMERGENCY', 'OTHER', 'ACTIVE', UTC_TIMESTAMP(6)
+                FROM delegations WHERE public_id = ? AND owner_id = ?
+                """, handoverId, delegate.getId(), delegationId, owner.getId())).isOne();
+
+        assertThat(jdbcTemplate.update("""
+                INSERT INTO handover_recipients
+                    (handover_id, contact_id, recipient_name, recipient_phone_number)
+                SELECT h.id, c.id, c.name, c.phone_number
+                FROM handovers h
+                JOIN task_templates t ON t.user_id = h.owner_id
+                JOIN contacts c ON c.id = t.contact_id AND c.user_id = h.owner_id
+                WHERE h.public_id = ? AND t.public_id = ?
+                """, handoverId, taskId)).isOne();
+
+        String requestId = "rq_" + java.util.UUID.randomUUID();
+        assertThat(jdbcTemplate.update("""
+                INSERT INTO handover_tasks
+                    (public_id, handover_recipient_id, task_template_id, title,
+                     status, accepted_at, share_until)
+                SELECT ?, r.id, t.id, t.title, 'ACCEPTED', UTC_TIMESTAMP(6),
+                       DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 DAY)
+                FROM handovers h
+                JOIN handover_recipients r ON r.handover_id = h.id
+                JOIN task_templates t ON t.contact_id = r.contact_id AND t.user_id = h.owner_id
+                WHERE h.public_id = ? AND t.public_id = ?
+                """, requestId, handoverId, taskId)).isOne();
+
+        // Only the original entry ID is queried. Snapshot decryption is outside this test.
+        assertThat(jdbcTemplate.update("""
+                INSERT INTO handover_task_fields
+                    (handover_task_id, life_entry_id, snapshot_uid, label_ciphertext, value_ciphertext)
+                SELECT ht.id, e.id, UUID(), 'unused-label', 'unused-value'
+                FROM handover_tasks ht
+                JOIN task_share_settings s ON s.task_template_id = ht.task_template_id
+                JOIN task_share_fields f ON f.share_setting_id = s.id
+                JOIN life_entries e ON e.id = f.life_entry_id
+                WHERE ht.public_id = ? AND e.public_id = ? AND e.owner_id = ?
+                """, requestId, entryId, owner.getId())).isOne();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions changeEntry(String id)
             throws Exception {
+        return mockMvc.perform(put(LIFE_PATH + "/" + id)
+                .header("Authorization", bearer(ownerToken))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"category":"PET","label":"new label","value":"new value"}
+                        """));
+    }
 
-        Long previousVersion = getSettingsVersion();
+    private Object readEntries() throws Exception {
+        String json = mockMvc.perform(get(LIFE_PATH)
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].entryId").value(entryId))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        return JsonPath.read(json, "$.items");
+    }
 
-        doThrow(new AuthException(
-                409, "ENTRY_IN_USE", "현재 공유 중인 항목입니다."))
-                .when(usageGuard)
-                .assertNotShared(anyLong());
+    @Test
+    void sharedEntryUpdateIsRejectedWithoutChangingData() throws Exception {
+        createActiveHandover();
+        Long before = getSettingsVersion();
+        Object entries = readEntries();
+        changeEntry(entryId).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ENTRY_IN_USE"));
+        assertThat(readEntries()).isEqualTo(entries);
+        assertThat(getSettingsVersion()).isEqualTo(before);
+    }
 
-        mockMvc.perform(put(LIFE_PATH + "/" + entryId)
+    @Test
+    void sameOwnerCanUpdateUnsharedEntryDuringHandover() throws Exception {
+        createActiveHandover();
+        String json = mockMvc.perform(post(LIFE_PATH)
                         .header("Authorization", bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                {
-                  "category": "PET",
-                  "label": "변경된 이름",
-                  "value": "변경된 내용"
-                }
-                """))
-                .andExpect(status().isConflict())
+                                {"category":"PET","label":"other","value":"old"}
+                                """))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String otherId = JsonPath.read(json, "$.entryId");
+        assertThat(otherId).isNotBlank().isNotEqualTo(entryId);
+        Long before = getSettingsVersion();
+        changeEntry(otherId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.value").value("new value"));
+        assertThat(getSettingsVersion()).isEqualTo(before);
+    }
+
+    @Test
+    void endedHandoverAllowsUpdateOfPreviouslySharedEntry() throws Exception {
+        createActiveHandover();
+        Long before = getSettingsVersion();
+        changeEntry(entryId).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ENTRY_IN_USE"));
+        assertThat(jdbcTemplate.update("""
+                UPDATE handovers SET status = 'ENDED', ended_at = UTC_TIMESTAMP(6), ended_by = ?
+                WHERE public_id = ? AND status = 'ACTIVE'
+                """, owner.getId(), handoverId)).isOne();
+        changeEntry(entryId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.value").value("new value"));
+        assertThat(getSettingsVersion()).isEqualTo(before + 1);
+    }
 
-        mockMvc.perform(get(LIFE_PATH)
-                        .header("Authorization", bearer(ownerToken)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].label").value("사료 위치"))
-                .andExpect(jsonPath("$.items[0].value").value("주방 서랍"));
-
-        assertThat(getSettingsVersion()).isEqualTo(previousVersion);
+    private void removeHandover() {
+        if (handoverId == null) return;
+        for (String child : java.util.List.of("task_progress_logs", "handover_task_fields")) {
+            jdbcTemplate.update("""
+                    DELETE x FROM %s x
+                    JOIN handover_tasks t ON t.id = x.handover_task_id
+                    JOIN handover_recipients r ON r.id = t.handover_recipient_id
+                    JOIN handovers h ON h.id = r.handover_id
+                    WHERE h.public_id = ?
+                    """.formatted(child), handoverId);
+        }
+        jdbcTemplate.update("""
+                DELETE t FROM handover_tasks t
+                JOIN handover_recipients r ON r.id = t.handover_recipient_id
+                JOIN handovers h ON h.id = r.handover_id WHERE h.public_id = ?
+                """, handoverId);
+        jdbcTemplate.update("""
+                DELETE r FROM handover_recipients r
+                JOIN handovers h ON h.id = r.handover_id WHERE h.public_id = ?
+                """, handoverId);
+        jdbcTemplate.update("DELETE FROM handovers WHERE public_id = ?", handoverId);
     }
 
     @Test
@@ -274,6 +369,7 @@ class LifeEntryTaskSyncTest {
 
     @AfterEach
     void cleanUp() {
+        removeHandover();
 
         if (owner != null) {
             Long userId = owner.getId();
