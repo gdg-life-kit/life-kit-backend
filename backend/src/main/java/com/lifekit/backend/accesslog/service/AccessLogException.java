@@ -8,7 +8,8 @@ public class AccessLogException extends RuntimeException {
 
     private final Code code;
 
-    AccessLogException(Code code) {
+    // 다른 패키지의 열람 처리기도 승인된 오류 코드만 전달하며 원문이나 내부 예외를 노출하지 않는다.
+    public AccessLogException(Code code) {
         super(code.name());
         this.code = code;
     }

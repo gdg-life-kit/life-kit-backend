@@ -1,10 +1,10 @@
-package com.lifekit.backend.accesslog.service;
+package com.lifekit.backend.accesslog.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.lifekit.backend.accesslog.web.AccessLogExceptionHandler;
+import com.lifekit.backend.accesslog.service.AccessLogException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
