@@ -86,9 +86,14 @@ public class TaskProgressService {
             };
         }
 
+        // 최초 작성과 멱등 재조회 모두 실제 접근이 끝나는 시각을 응답에 사용한다.
+        private LocalDateTime deadline() {
+            return task.shareUntil().isBefore(task.tokenExpiresAt()) ? task.shareUntil() : task.tokenExpiresAt();
+        }
+
         private LocalDateTime checkTime() {
             var now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-            if (!now.isBefore(task.shareUntil()) || !now.isBefore(task.tokenExpiresAt())) {
+            if (!now.isBefore(deadline())) {
                 throw new ProgressException(ACCESS_ENDED);
             }
             return now;
@@ -113,7 +118,7 @@ public class TaskProgressService {
             var fields = sharedInfo.getObject().read(tokenId, task.id());
             checkTime();
             return new WorkResponse(task.requestId(), task.title(), status,
-                    task.shareUntil().atOffset(ZoneOffset.UTC).withOffsetSameInstant(ZoneOffset.ofHours(9)),
+                    deadline().atOffset(ZoneOffset.UTC).withOffsetSameInstant(ZoneOffset.ofHours(9)),
                     fields, records.stream().map(SavedEntry::entry).toList());
         }
     }

@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 class TaskProgressServiceTest {
@@ -46,6 +48,25 @@ class TaskProgressServiceTest {
         assertThatThrownBy(() -> service.write(7, key, done)).hasMessage("ACCESS_ENDED");
         verify(repository, never()).append(any(), any(), any(), any());
         verifyNoInteractions(reader);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,1", "1,0", "0,0"})
+    void replayReturnsFirstDeadlineAndStopsAtThatInstant(int shareHours, int tokenHours) {
+        when(repository.lockTarget(7)).thenReturn(Optional.of(new Target(3, "rq_a", "A", "COMPLETED",
+                end.plusHours(shareHours), end.plusHours(tokenHours))));
+        var entry = new WorkResponse.Entry(done.type(), null, end.minusHours(1).atOffset(ZoneOffset.UTC));
+        when(repository.records(3)).thenReturn(List.of(new SavedEntry(9, entry)));
+        when(clock.instant()).thenReturn(end.minusNanos(1000).toInstant(ZoneOffset.UTC));
+        var service = service((token, uuid, input, access, insert) -> {
+            access.run();
+            return 9;
+        });
+        assertThat(service.write(7, key, done).expiresAt().toInstant()).isEqualTo(end.toInstant(ZoneOffset.UTC));
+        when(clock.instant()).thenReturn(end.toInstant(ZoneOffset.UTC));
+        assertThatThrownBy(() -> service.write(7, key, done)).hasMessage("ACCESS_ENDED");
+        verify(reader).read(7, 3);
+        verify(repository, never()).append(any(), any(), any(), any());
     }
 
     @Test
