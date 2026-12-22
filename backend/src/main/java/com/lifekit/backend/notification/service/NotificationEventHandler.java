@@ -3,6 +3,7 @@ package com.lifekit.backend.notification.service;
 import static com.lifekit.backend.notification.entity.NotificationType.*;
 import static com.lifekit.backend.notification.event.NotificationEvent.*;
 
+import com.lifekit.backend.expiry.service.ExpiryReminderWriter;
 import com.lifekit.backend.notification.entity.NotificationType;
 import com.lifekit.backend.notification.event.NotificationEvent;
 import com.lifekit.backend.notification.repository.NotificationSourceRepository;
@@ -24,12 +25,14 @@ public class NotificationEventHandler {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final NotificationSourceRepository sources;
     private final NotificationService notifications;
+    private final ExpiryReminderWriter reminders;
     private final Clock clock;
 
     public NotificationEventHandler(NotificationSourceRepository sources, NotificationService notifications,
-                                    ObjectProvider<Clock> clocks) {
+                                    ExpiryReminderWriter reminders, ObjectProvider<Clock> clocks) {
         this.sources = sources;
         this.notifications = notifications;
+        this.reminders = reminders;
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
     }
 
@@ -86,8 +89,7 @@ public class NotificationEventHandler {
             var lastDay = deadline.minusNanos(1).atOffset(ZoneOffset.UTC).atZoneSameInstant(SEOUL).toLocalDate();
             long days = ChronoUnit.DAYS.between(today, lastDay);
             String message = days == 0 ? "오늘 업무 공유가 종료됩니다." : "업무 공유 종료까지 " + days + "일 남았습니다.";
-            notifications.create("expiry:" + event.taskTemplateId() + ":" + deadline, owner, EXPIRING_SOON,
-                    "공유 기한 만료 예정", message, null, null, event.taskTemplateId());
+            reminders.saveOnce("expiry:" + event.taskTemplateId() + ":" + deadline, owner, event.taskTemplateId(), message);
         });
     }
 }

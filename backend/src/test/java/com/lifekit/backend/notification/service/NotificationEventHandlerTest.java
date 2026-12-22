@@ -3,8 +3,10 @@ package com.lifekit.backend.notification.service;
 import static com.lifekit.backend.notification.entity.NotificationType.*;
 import static com.lifekit.backend.notification.event.NotificationEvent.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.expiry.service.ExpiryReminderWriter;
 import com.lifekit.backend.notification.dto.Notifications;
 import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import java.time.Clock;
@@ -23,6 +25,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -43,6 +46,7 @@ class NotificationEventHandlerTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired NotificationService service;
+    @Autowired ExpiryReminderWriter reminders;
     @Autowired ApplicationEventPublisher events;
     @Autowired PlatformTransactionManager manager;
     @MockitoBean Clock clock;
@@ -173,6 +177,54 @@ class NotificationEventHandlerTest {
         assertThat(items.getFirst().message()).contains("7일");
         assertThat(items.getFirst().taskId()).isEqualTo("tk_example");
         assertThat(items.getLast().message()).contains("오늘");
+    }
+
+    @Test
+    void reminderRequiresTheCallerTransaction() {
+        assertThatThrownBy(() -> reminders.saveOnce("expiry:5:" + TODAY_END, 1, 5, "예고"))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(service.inbox(1).items()).isEmpty();
+    }
+
+    @Test
+    void schedulerAndEventShareOneReadNotificationPerDeadline() {
+        var tx = new TransactionTemplate(manager);
+        var key = "expiry:5:" + TODAY_END;
+        tx.executeWithoutResult(status -> reminders.saveOnce(key, 1, 5, "오늘 업무 공유가 종료됩니다."));
+        var first = service.inbox(1).items().getFirst();
+        service.markRead(1, first.notificationId());
+        events.publishEvent(new ExpiringSoon(5, TODAY_END));
+        tx.executeWithoutResult(status -> reminders.saveOnce(key, 1, 5, "재시도"));
+        assertThat(service.inbox(1).items()).singleElement().satisfies(item -> {
+            assertThat(item.notificationId()).isEqualTo(first.notificationId());
+            assertThat(item.read()).isTrue();
+            assertThat(item.type()).isEqualTo(EXPIRING_SOON);
+            assertThat(item.taskId()).isEqualTo("tk_example");
+            assertThat(item.message()).isEqualTo("오늘 업무 공유가 종료됩니다.");
+        });
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
+    void reminderAndTimestampRollBackTogetherAndRetryOnce() {
+        var tx = new TransactionTemplate(manager);
+        var key = "expiry:5:" + TODAY_END;
+        var mark = "UPDATE task_share_settings SET expiry_notified_at = NOW() WHERE task_template_id = 5";
+        var count = "SELECT COUNT(*) FROM task_share_settings WHERE expiry_notified_at IS NOT NULL";
+        tx.executeWithoutResult(status -> {
+            reminders.saveOnce(key, 1, 5, "예고");
+            assertThat(jdbc.update(mark)).isOne();
+            assertThat(service.inbox(1).items()).hasSize(1);
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject(count, Integer.class)).isZero();
+        assertThat(service.inbox(1).items()).isEmpty();
+        tx.executeWithoutResult(status -> {
+            reminders.saveOnce(key, 1, 5, "예고");
+            assertThat(jdbc.update(mark)).isOne();
+        });
+        assertThat(jdbc.queryForObject(count, Integer.class)).isOne();
+        assertThat(service.inbox(1).items()).hasSize(1);
     }
 
     @Test
