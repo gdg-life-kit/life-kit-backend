@@ -25,7 +25,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/expiry/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
+        "/expiry/references.sql", "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
 class DatabaseShareExpiryProcessorTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2027, 1, 24, 0, 0);
@@ -51,6 +52,8 @@ class DatabaseShareExpiryProcessorTest {
 
     @BeforeEach
     void prepare() {
+        jdbc.update("DELETE FROM sms_messages");
+        jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("DELETE FROM handover_tasks");
         jdbc.update("DELETE FROM task_share_settings");
         jdbc.update("DELETE FROM task_templates");
@@ -72,6 +75,17 @@ class DatabaseShareExpiryProcessorTest {
                 id, status, deadline);
     }
 
+    private void delivery(long taskId) {
+        jdbc.update("""
+                INSERT INTO task_access_tokens (handover_task_id, token_hash, expires_at, created_at)
+                VALUES (?, SHA2(UUID(), 256), ?, ?)
+                """, taskId, TODAY_END, NOW.minusDays(1));
+        jdbc.update("""
+                INSERT INTO sms_messages (handover_task_id, message_type, recipient_phone_number, next_retry_at)
+                VALUES (?, 'TASK_REQUEST', 'dummy', ?)
+                """, taskId, TODAY_END);
+    }
+
     private void setting(long id, LocalDateTime deadline) {
         jdbc.update("INSERT INTO task_templates VALUES (?, ?, NULL)", id, 100 + id);
         jdbc.update("INSERT INTO task_share_settings VALUES (?, ?, ?, NULL)", id + 10, id, deadline);
@@ -80,6 +94,66 @@ class DatabaseShareExpiryProcessorTest {
     private List<Long> notified() {
         return jdbc.queryForList("SELECT task_template_id FROM task_share_settings "
                 + "WHERE expiry_notified_at IS NOT NULL ORDER BY task_template_id", Long.class);
+    }
+
+    @Test
+    void stopsOnlyExpiredDeliveriesAndPreservesOriginalRevocations() {
+        for (long id = 1; id <= 4; id++) {
+            task(id, id == 3 ? "COMPLETED" : "PENDING", id == 4 ? NOW.plusNanos(1000) : NOW);
+            delivery(id);
+        }
+        jdbc.update("""
+                UPDATE sms_messages SET failure_code='TEMPORARY', retry_count=2, last_attempt_at=?
+                WHERE handover_task_id=2
+                """, NOW.minusMinutes(1));
+        jdbc.update("UPDATE task_access_tokens SET revoked_at=? WHERE handover_task_id=1", NOW.minusHours(1));
+        jdbc.update("UPDATE sms_messages SET status='SENT', next_retry_at=NULL WHERE handover_task_id=3");
+        scheduler.expireTasks();
+        scheduler.expireTasks();
+        assertThat(jdbc.queryForList("SELECT revoked_at FROM task_access_tokens ORDER BY handover_task_id",
+                LocalDateTime.class)).containsExactly(NOW.minusHours(1), NOW, NOW, null);
+        assertThat(jdbc.queryForList("SELECT status FROM sms_messages ORDER BY handover_task_id", String.class))
+                .containsExactly("FAILED", "FAILED", "SENT", "QUEUED");
+        assertThat(jdbc.queryForList("""
+                SELECT retry_count FROM sms_messages
+                WHERE stop_reason='SHARE_EXPIRED' AND failure_code IS NULL AND next_retry_at IS NULL AND version=1
+                ORDER BY handover_task_id
+                """, Integer.class)).containsExactly(0, 2);
+        assertThat(repository.expiredTaskIds(POLICY, 0, 10)).isEmpty();
+    }
+
+    @Test
+    void rollsBackTaskAndTokenIfStoppingFailsAndContinuesWithNextTask() {
+        for (long id = 1; id <= 2; id++) {
+            task(id, "PENDING", NOW);
+            delivery(id);
+        }
+        jdbc.execute("ALTER TABLE sms_messages ADD CONSTRAINT reject_stop CHECK (handover_task_id <> 1 OR stop_reason IS NULL)");
+        try {
+            scheduler.expireTasks();
+        } finally {
+            jdbc.execute("ALTER TABLE sms_messages DROP CHECK reject_stop");
+        }
+        assertThat(jdbc.queryForList("SELECT version FROM handover_tasks ORDER BY id", Long.class)).containsExactly(0L, 1L);
+        assertThat(jdbc.queryForList("SELECT handover_task_id FROM task_access_tokens WHERE revoked_at IS NULL",
+                Long.class)).containsExactly(1L);
+        assertThat(repository.expiredTaskIds(POLICY, 0, 10)).containsExactly(1L);
+        scheduler.expireTasks();
+        assertThat(repository.expiredTaskIds(POLICY, 0, 10)).isEmpty();
+        assertThat(jdbc.queryForList("SELECT stop_reason FROM sms_messages", String.class)).containsOnly("SHARE_EXPIRED");
+    }
+
+    @Test
+    void repairsPreviouslyExpiredTaskWithoutChangingItsHistory() {
+        task(1, "REJECTED", NOW);
+        delivery(1);
+        jdbc.update("UPDATE handover_tasks SET access_revoked_at=?, version=5", NOW.minusHours(1));
+        scheduler.expireTasks();
+        assertThat(jdbc.queryForObject("SELECT version FROM handover_tasks", Long.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT access_revoked_at FROM handover_tasks", LocalDateTime.class))
+                .isEqualTo(NOW.minusHours(1));
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM task_access_tokens", LocalDateTime.class)).isEqualTo(NOW);
+        assertThat(jdbc.queryForObject("SELECT stop_reason FROM sms_messages", String.class)).isEqualTo("SHARE_EXPIRED");
     }
 
     @Test
@@ -112,10 +186,13 @@ class DatabaseShareExpiryProcessorTest {
     void rechecksDeadlineAndHandoverAfterCandidateSelection() {
         task(1, "PENDING", NOW);
         task(2, "ACCEPTED", NOW);
+        delivery(1);
         var candidates = repository.expiredTaskIds(POLICY, 0, 2);
         assertThat(candidates).containsExactly(1L, 2L);
         jdbc.update("UPDATE handover_tasks SET share_until = ? WHERE id = 1", TODAY_END);
         repository.expireIfDue(1, NOW);
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM task_access_tokens", LocalDateTime.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM sms_messages", String.class)).isEqualTo("QUEUED");
         jdbc.update("UPDATE handovers SET status = 'ENDED'");
         assertThat(repository.lockActiveHandover(2)).isFalse();
         scheduler.expireTasks();
@@ -210,6 +287,7 @@ class DatabaseShareExpiryProcessorTest {
     @Test
     void concurrentRunsRevokeAndNotifyOnce() throws Exception {
         task(1, "PENDING", NOW);
+        delivery(1);
         setting(1, TODAY_END);
         var start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
@@ -226,6 +304,7 @@ class DatabaseShareExpiryProcessorTest {
             second.get(15, TimeUnit.SECONDS);
         }
         assertThat(jdbc.queryForObject("SELECT version FROM handover_tasks", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT version FROM sms_messages", Long.class)).isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reminders", Long.class)).isOne();
         assertThat(notified()).containsExactly(1L);
     }
