@@ -52,6 +52,6 @@ docker compose --env-file .env.dev -f compose.dev.yaml down
 ## 후속 연동
 
 - Caddy는 edge 네트워크에서 app:8080으로만 전달하도록 구성할 예정이다. DB는 내부망에만 둔다. 도메인, HTTPS, HTTP 상태 API, AWS 비용 및 접근 권한 확인은 후속 작업이다.
-- #69 통합 후 배포 출처 https://life-kit-front.vercel.app 에서 HTTPS 직접 호출을 검증한다. 로컬 출처 http://localhost:8081 은 로컬 환경에서 허용한다. API 경로에 /api/v1을 한 번만 붙인다.
+- #69 통합 후 배포 출처 https://life-kit-front.vercel.app 에서 HTTPS 직접 호출을 검증한다. 로컬 출처 http://localhost:5173 은 local 프로필만 활성화한 경우에 허용한다. API 경로에 /api/v1을 한 번만 붙인다.
 - #32 통합 시 문자 링크 경로는 /guest/request를 사용한다. 자동 발송과 확인 발송은 꺼 둔다.
 - 현재 main의 PhoneVerificationService는 local에서만 인증을 허용한다. dev에서 인증을 우회하거나 local을 함께 활성화하지 않는다. 실제 가입 흐름은 인증 담당자와 개발 서버용 인증 방식을 합의한 뒤 검증한다.
