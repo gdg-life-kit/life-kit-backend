@@ -1,0 +1,111 @@
+package com.lifekit.backend.global.config;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.http.HttpHeaders.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.lifekit.backend.auth.controller.SignupController;
+import com.lifekit.backend.auth.service.SignupService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+@WebMvcTest(controllers = SignupController.class, properties = {
+        "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:8081",
+        "CORS_MAX_AGE=3600"
+})
+@ActiveProfiles("local")
+@Import({SecurityConfig.class, CorsConfig.class})
+class CorsSecurityTest {
+
+    private static final String FRONT = "https://life-kit-front.vercel.app";
+    private static final String RECORDS = "/api/v1/guest/request/records";
+
+    @Autowired MockMvc mvc;
+    @MockitoBean SignupService signup;
+
+    private MockHttpServletRequestBuilder preflight(String path, String origin, String method) {
+        return options(path).header(ORIGIN, origin).header(ACCESS_CONTROL_REQUEST_METHOD, method);
+    }
+
+    @Test
+    void preflightWithBearerAndIdempotencyNeedsNoAuthentication() throws Exception {
+        mvc.perform(preflight(RECORDS, FRONT, "POST")
+                        .header(ACCESS_CONTROL_REQUEST_HEADERS, "authorization, content-type, idempotency-key, accept"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT))
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_METHODS, containsString("POST")))
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_HEADERS, "authorization, content-type, idempotency-key, accept"))
+                .andExpect(header().string(ACCESS_CONTROL_MAX_AGE, "3600"))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "POST", "PUT", "DELETE"})
+    void supportsLocalFrontend(String method) throws Exception {
+        String origin = "http://localhost:8081";
+        mvc.perform(preflight("/api/v1/me", origin, method))
+                .andExpect(status().isOk()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://life-kit-front.vercel.app.example", "https://preview.vercel.app",
+            "http://life-kit-front.vercel.app", "null"})
+    void rejectsUnlistedOrigins(String origin) throws Exception {
+        mvc.perform(preflight(RECORDS, origin, "POST"))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+        mvc.perform(post("/api/v1/auth/signup").header(ORIGIN, origin))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    @Test
+    void rejectsUnsupportedMethodAndHeader() throws Exception {
+        mvc.perform(preflight(RECORDS, FRONT, "PATCH")).andExpect(status().isForbidden());
+        mvc.perform(preflight(RECORDS, FRONT, "POST").header(ACCESS_CONTROL_REQUEST_HEADERS, "X-Unknown"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void pathsOutsideApiGetNoCorsPermission() throws Exception {
+        // 사전 요청에 허용 출처가 없으면 브라우저는 실제 요청을 보낼 수 없다.
+        mvc.perform(preflight("/private", FRONT, "GET"))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_METHODS));
+        mvc.perform(get("/private").header(ORIGIN, FRONT))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"start", "exchange"})
+    void allowsCredentialsForKakaoFlow(String action) throws Exception {
+        mvc.perform(preflight("/api/v1/auth/kakao/" + action, FRONT, "POST"))
+                .andExpect(status().isOk()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT))
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+    }
+
+    @Test
+    void allowedOriginDoesNotBypassAuthorization() throws Exception {
+        mvc.perform(get("/api/v1/me").header(ORIGIN, FRONT))
+                .andExpect(status().isForbidden()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
+        mvc.perform(options(RECORDS).header(ORIGIN, FRONT)).andExpect(status().isForbidden());
+        mvc.perform(preflight("/api/v1/auth/kakao/signup", FRONT, "POST"))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+    }
+
+    @Test
+    void signupValidationStillRunsWithAndWithoutOrigin() throws Exception {
+        // 잘못된 본문은 기존 회원가입 검증에서 거부되고 실제 회원은 생성되지 않는다.
+        mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}").header(ORIGIN, FRONT))
+                .andExpect(status().isBadRequest()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
+        mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+}
