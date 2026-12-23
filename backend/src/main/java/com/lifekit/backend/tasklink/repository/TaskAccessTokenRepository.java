@@ -75,4 +75,15 @@ public interface TaskAccessTokenRepository extends Repository<TaskAccessToken, L
             where t.handoverTaskId in :taskIds and t.revokedAt is null
             """)
     int revokeByTaskIds(Collection<Long> taskIds, LocalDateTime now);
+
+    // 완료·거절·만료 업무도 포함한다. 이전에 교체 또는 회수한 토큰의 최초 회수 시각은 유지한다.
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            UPDATE task_access_tokens a
+            JOIN handover_tasks t ON t.id = a.handover_task_id
+            JOIN handover_recipients r ON r.id = t.handover_recipient_id
+            SET a.revoked_at = :endedAt
+            WHERE r.handover_id = :handoverId AND a.revoked_at IS NULL
+            """, nativeQuery = true)
+    int revokeByHandoverId(long handoverId, LocalDateTime endedAt);
 }

@@ -3,6 +3,7 @@ package com.lifekit.backend.tasklink.repository;
 import static com.lifekit.backend.tasklink.service.TaskLinkAction.*;
 import static org.assertj.core.api.Assertions.*;
 
+import com.lifekit.backend.handover.end.service.EndLinkRevoker;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import com.lifekit.backend.tasklink.service.TaskLinkAction;
 import com.lifekit.backend.tasklink.service.TaskLinkCredential;
@@ -296,6 +297,27 @@ class TaskAccessTokenRepositoryTest {
         jdbc.update("UPDATE handover_tasks SET status='COMPLETED', share_until=UTC_TIMESTAMP(6) WHERE id=1");
         assertThatThrownBy(() -> service.precheckWrite(credential, PREVIEW))
                 .isInstanceOf(TaskLinkException.class).hasMessage("ACCESS_ENDED");
+    }
+
+    @Test
+    void revokesOnlyTargetHandoverAndKeepsFirstTimestamp(@Autowired EndLinkRevoker links) {
+        var first = service.issue(1, deadline);
+        var second = service.issue(3, deadline);
+        jdbc.update("INSERT INTO handovers VALUES (2, 'ACTIVE', 11, 11, NULL)");
+        jdbc.update("INSERT INTO handover_recipients VALUES (30, 2)");
+        jdbc.update("UPDATE handover_tasks SET handover_recipient_id = 30 WHERE id = 2");
+        var other = service.issue(2, deadline);
+        jdbc.update("UPDATE handover_tasks SET status = 'COMPLETED' WHERE id = 3");
+        jdbc.update("UPDATE handovers SET status = 'ENDED' WHERE id = 1");
+
+        var endedAt = deadline.minusHours(23);
+        links.revokeAll(1, endedAt);
+        links.revokeAll(1, endedAt.plusSeconds(1));
+        assertThat(jdbc.queryForList("SELECT revoked_at FROM task_access_tokens WHERE handover_task_id IN (1,3)",
+                LocalDateTime.class)).containsExactly(endedAt, endedAt);
+        assertThatThrownBy(() -> service.resolve(first.forDelivery())).hasMessage("ACCESS_ENDED");
+        assertThatThrownBy(() -> service.resolve(second.forDelivery())).hasMessage("ACCESS_ENDED");
+        assertThat(service.resolveTaskId(other.forDelivery())).isEqualTo(2);
     }
 
     private TaskLinkCredential credentialFor(long taskId) {
