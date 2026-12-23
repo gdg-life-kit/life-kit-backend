@@ -42,7 +42,6 @@ class DatabaseShareExpiryProcessorTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ShareExpiryRepository repository;
     @Autowired PlatformTransactionManager manager;
-    @Autowired ShareExpiryProcessor withoutWriter;
     private final ShareExpiryService service = mock(ShareExpiryService.class);
     private final ExpiryReminderWriter writer = (key, owner, task, message) -> jdbc.update("""
             INSERT INTO test_reminders VALUES (?, ?, ?, ?)
@@ -241,7 +240,8 @@ class DatabaseShareExpiryProcessorTest {
         setting(7, TODAY_END);
         jdbc.update("UPDATE task_templates SET deleted_at = ? WHERE id = 6", NOW);
         jdbc.update("INSERT INTO notification_settings VALUES (107, FALSE), (102, TRUE)");
-        withoutWriter.notifyOwners(POLICY);
+        // #27이 클래스 경로에 있어도 저장 구현이 없는 환경을 명시적으로 검증한다.
+        new DatabaseShareExpiryProcessor(repository, service, Optional.empty(), manager, 2).notifyOwners(POLICY);
         assertThat(notified()).isEmpty();
         scheduler.notifyOwners();
         assertThat(notified()).containsExactly(1L, 2L);
