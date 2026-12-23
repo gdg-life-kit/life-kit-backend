@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.handover.start.service.TaskSmsQueue;
 import com.lifekit.backend.sms.entity.SmsMessage.StopReason;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.sms.scheduler.SmsConfirmationScheduler;
@@ -40,6 +41,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -59,6 +61,7 @@ class SmsMessageServiceTest {
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
 
+    @Autowired TaskSmsQueue queue;
     @Autowired SmsMessageService service;
     @Autowired SmsMessageRepository repository;
     @Autowired TaskAccessTokenService tokens;
@@ -83,6 +86,32 @@ class SmsMessageServiceTest {
                 UPDATE handover_tasks SET status = 'PENDING', access_revoked_at = NULL,
                 share_until = '2026-12-21 00:00:00'
                 """);
+    }
+
+    @Test
+    void handoverQueueRequiresAnExistingTransaction() {
+        assertThatThrownBy(() -> queue.enqueue(1, "dummy-a"))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(service.dueIds(10)).isEmpty();
+    }
+
+    @Test
+    void handoverQueueCommitsOneReservationPerTaskWithoutIssuingLinks() {
+        new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            queue.enqueue(1, "dummy-a");
+            queue.enqueue(2, "dummy-a");
+        });
+        assertThat(service.dueIds(10)).hasSize(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_access_tokens", Integer.class)).isZero();
+    }
+
+    @Test
+    void duplicateReservationRollsBackTheEntireBatch() {
+        assertThatThrownBy(() -> new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            queue.enqueue(1, "dummy-a");
+            queue.enqueue(1, "dummy-a");
+        })).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(service.dueIds(10)).isEmpty();
     }
 
     private int activeTokens() {

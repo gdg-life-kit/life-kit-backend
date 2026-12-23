@@ -1,0 +1,29 @@
+// #64·#40 병합 전 전용 검증. -I gradle/start-integration.gradle로 실행한 경우에만
+// 두 작업 트리의 서비스와 참조 SQL을 테스트 범위에 추가한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def start = project.file(project.property('startBackend'))
+        def keys = project.file(project.property('keysBackend'))
+        def base = 'com/lifekit/backend'
+        project.sourceSets.test.java.srcDir 'src/startIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${start}/src/main/java") {
+                include "${base}/handover/start/**/*.java"
+                exclude "${base}/handover/start/web/**", "${base}/handover/start/service/TaskSmsQueue.java"
+            }
+            source project.fileTree("${keys}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/end/**/*.java", "${base}/progress/**/*.java"
+                exclude "${base}/idempotency/web/**"
+            }
+        }
+        project.tasks.named('processTestResources') {
+            from("${start}/src/test/resources/start") {
+                include 'schema.sql', 'data.sql'
+                into 'start'
+            }
+            from("${keys}/db/pending/create_idempotency_keys.sql") {
+                into 'start'
+            }
+        }
+    }
+}
