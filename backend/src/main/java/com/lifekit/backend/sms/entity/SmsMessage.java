@@ -84,6 +84,16 @@ public class SmsMessage {
         nextRetryAt = now;
     }
 
+    // 최초 발송·재시도 대기만 중단한다. 실제 시도 횟수와 마지막 시각은 이력으로 남긴다.
+    public void stopForEndedHandover() {
+        if (status == SmsDeliveryStatus.QUEUED && nextRetryAt != null) {
+            status = SmsDeliveryStatus.FAILED;
+            stopReason = StopReason.HANDOVER_ENDED;
+            failureCode = null;
+            nextRetryAt = null;
+        }
+    }
+
     // 최초 시도는 재시도 횟수에서 제외한다. 발송 중에는 다른 작업자가 선택할 수 없다.
     public boolean claim(LocalDateTime now) {
         if (status != SmsDeliveryStatus.QUEUED || nextRetryAt == null || now.isBefore(nextRetryAt)) {

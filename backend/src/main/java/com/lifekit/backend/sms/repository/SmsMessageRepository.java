@@ -39,6 +39,28 @@ public interface SmsMessageRepository extends Repository<SmsMessage, Long> {
             """)
     List<PendingAttempt> findUnconfirmed(LocalDateTime cutoff, LocalDateTime now, long afterId, Limit limit);
 
+    // 선점된 건과 접수 미확정 건은 next_retry_at이 없다. 종료 시에는 발송 대기만 잠근다.
+    @Query(value = """
+            SELECT m.* FROM handover_recipients r
+            JOIN handover_tasks t ON t.handover_recipient_id = r.id
+            JOIN sms_messages m ON m.handover_task_id = t.id
+            WHERE r.handover_id = :handoverId AND m.message_type = 'TASK_REQUEST'
+              AND m.status = 'QUEUED' AND m.next_retry_at IS NOT NULL
+            ORDER BY m.id FOR UPDATE OF m
+            """, nativeQuery = true)
+    List<SmsMessage> lockPendingForHandover(long handoverId);
+
+    // 종료와 같은 순서로 인계를 먼저 잠근다. 외부 호출 뒤에는 종료 여부를 다시 읽는다.
+    @Query(value = """
+            SELECT status FROM handovers WHERE id = (
+                SELECT r.handover_id FROM sms_messages m
+                JOIN handover_tasks t ON t.id = m.handover_task_id
+                JOIN handover_recipients r ON r.id = t.handover_recipient_id
+                WHERE m.id = :messageId
+            ) FOR UPDATE
+            """, nativeQuery = true)
+    Optional<String> lockHandoverStatus(long messageId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from SmsMessage m where m.id = :id")
     Optional<SmsMessage> lockById(long id);

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import com.lifekit.backend.handover.end.service.EndSmsStopper;
 import com.lifekit.backend.handover.start.service.TaskSmsQueue;
 import com.lifekit.backend.sms.entity.SmsMessage.StopReason;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
@@ -61,6 +62,7 @@ class SmsMessageServiceTest {
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
 
+    @Autowired EndSmsStopper stopper;
     @Autowired TaskSmsQueue queue;
     @Autowired SmsMessageService service;
     @Autowired SmsMessageRepository repository;
@@ -112,6 +114,43 @@ class SmsMessageServiceTest {
             queue.enqueue(1, "dummy-a");
         })).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(service.dueIds(10)).isEmpty();
+    }
+
+    private void endHandover() {
+        new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            jdbc.update("UPDATE handovers SET status='ENDED' WHERE id=1");
+            stopper.stopPending(1, LocalDateTime.ofInstant(START, ZoneOffset.UTC));
+        });
+    }
+
+    @Test
+    void stoppingRequiresEndTransaction() {
+        assertThatThrownBy(() -> stopper.stopPending(1, LocalDateTime.ofInstant(START, ZoneOffset.UTC)))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void lateTemporaryFailureCannotScheduleRetryAfterEnd() {
+        long id = service.enqueue(1, "dummy-a");
+        service.dispatch(id, (attempt, task, phone, token) -> {
+            endHandover();
+            return new SmsSender.Rejected(TEMPORARY);
+        });
+        assertThat(repository.findById(id).orElseThrow().getStopReason()).isEqualTo(StopReason.HANDOVER_ENDED);
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
+    void endPreservesUnknownAttemptsButStopsRetryOnLateConfirmation() {
+        var first = loseResponse(1);
+        var second = loseResponse(2);
+        endHandover();
+        assertThat(service.confirm(first, key -> new SmsSender.Accepted(key.providerKey()))).isTrue();
+        assertThat(service.confirm(second, key -> new SmsSender.Rejected(TEMPORARY))).isTrue();
+        assertThat(repository.findById(first.messageId()).orElseThrow().getStatus()).isEqualTo(SENT);
+        assertThat(repository.findById(second.messageId()).orElseThrow().getStopReason())
+                .isEqualTo(StopReason.HANDOVER_ENDED);
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
     }
 
     private int activeTokens() {

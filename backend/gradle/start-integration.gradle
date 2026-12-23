@@ -1,5 +1,5 @@
-// #64·#40 병합 전 전용 검증. -I gradle/start-integration.gradle로 실행한 경우에만
-// 두 작업 트리의 서비스와 참조 SQL을 테스트 범위에 추가한다.
+// #64·#40·#60 병합 전 전용 검증. -I gradle/start-integration.gradle로 실행한 경우에만
+// 지정한 작업 트리의 서비스와 참조 SQL을 테스트 범위에 추가한다.
 rootProject { project ->
     project.plugins.withId('java') {
         def start = project.file(project.property('startBackend'))
@@ -14,6 +14,18 @@ rootProject { project ->
             source project.fileTree("${keys}/src/main/java") {
                 include "${base}/idempotency/**/*.java", "${base}/handover/end/**/*.java", "${base}/progress/**/*.java"
                 exclude "${base}/idempotency/web/**"
+            }
+        }
+        // 종료까지 검증할 때만 #60을 추가한다. #40이 이미 제공하는 종료 DTO와 계약은 제외한다.
+        if (project.hasProperty('endBackend')) {
+            def end = project.file(project.property('endBackend'))
+            project.sourceSets.test.java.srcDir 'src/endIntegrationTest/java'
+            project.tasks.named('compileTestJava') {
+                source project.fileTree("${end}/src/main/java") {
+                    include "${base}/handover/end/repository/HandoverEndRepository.java",
+                            "${base}/handover/end/service/HandoverEndService.java",
+                            "${base}/handover/end/service/EndLinkRevoker.java"
+                }
             }
         }
         project.tasks.named('processTestResources') {
