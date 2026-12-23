@@ -127,6 +127,7 @@ class HandoverStartIntegrationTest {
     @ValueSource(strings = {
             "UPDATE delegations SET status='REVOKED'",
             "UPDATE delegations SET status='PENDING'",
+            "UPDATE delegations SET status='PENDING_VERIFICATION'",
             "UPDATE delegations SET status='REJECTED'",
             "DELETE FROM delegation_permissions WHERE delegation_id=10 AND task_template_id=31",
             "UPDATE delegation_permissions SET revoked_at=NOW() WHERE task_template_id=31",

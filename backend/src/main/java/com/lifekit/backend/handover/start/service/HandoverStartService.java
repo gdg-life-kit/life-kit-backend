@@ -76,6 +76,8 @@ public class HandoverStartService {
     }
 
     private Link authorized(long memberId, String delegationId) {
+        // HAND-02는 최초 요청과 멱등 재시도 모두 연결을 잠근 뒤 인증 완료 여부를 확인한다.
+        // 수락만 한 PENDING_VERIFICATION에는 인계 생성과 기존 결과 조회를 모두 허용하지 않는다.
         Link link = sources.lockLink(delegationId).orElseThrow(() -> new StartException(NOT_FOUND));
         if (link.delegateId() != memberId || link.ownerId() == memberId || !"ACTIVE".equals(link.status())) {
             throw new StartException(TASK_NOT_ALLOWED);

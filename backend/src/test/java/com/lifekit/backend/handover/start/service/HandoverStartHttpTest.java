@@ -89,6 +89,33 @@ class HandoverStartHttpTest {
     }
 
     @Test
+    void verificationRequiredBeforeCheckingVersionOrReservingSms() throws Exception {
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=10");
+        error(request(), 403, "TASK_NOT_ALLOWED");
+        error(request().content(BODY.replace(":3,", ":4,")), 403, "TASK_NOT_ALLOWED");
+        assertNoStart();
+
+        // 인증 거부는 키를 소비하지 않는다. DEL-06 이후 같은 요청으로 한 번만 예약할 수 있다.
+        jdbc.update("UPDATE delegations SET status='ACTIVE' WHERE id=10");
+        mvc.perform(request()).andExpect(status().isCreated());
+        mvc.perform(request()).andExpect(status().isCreated());
+        assertThat(count("handovers")).isOne();
+        assertThat(count("test_keys")).isOne();
+        assertThat(count("test_sms WHERE status='QUEUED'")).isEqualTo(2);
+    }
+
+    @Test
+    void pendingVerificationBlocksReplayWithoutChangingExistingReservations() throws Exception {
+        mvc.perform(request()).andExpect(status().isCreated());
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=10");
+        error(request(), 403, "TASK_NOT_ALLOWED");
+        error(request().content(BODY.replace(":3,", ":4,")), 403, "TASK_NOT_ALLOWED");
+        assertThat(count("handovers")).isOne();
+        assertThat(count("test_keys")).isOne();
+        assertThat(count("test_sms WHERE status='QUEUED'")).isEqualTo(2);
+    }
+
+    @Test
     void distinguishesKeyReuseFromAnotherStart() throws Exception {
         mvc.perform(request()).andExpect(status().isCreated());
         error(request().content(BODY.replace("\"tk_32\",", "")), 409, "IDEMPOTENCY_KEY_REUSED");
@@ -205,6 +232,8 @@ class HandoverStartHttpTest {
         var response = mvc.perform(request).andExpect(status().is(expected))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.handoverId").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.requests").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.message").isNotEmpty())
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain(key, "dummy", "source", "fail_queue");
