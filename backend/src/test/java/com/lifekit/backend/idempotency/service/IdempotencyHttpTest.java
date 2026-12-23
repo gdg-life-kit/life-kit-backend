@@ -39,9 +39,10 @@ import tools.jackson.databind.JsonNode;
 class IdempotencyHttpTest {
 
     private static final String HEADER = "Idempotency-Key";
-    private static final String START = "/api/v1/delegations/dl_a/handovers";
-    private static final String END = "/api/v1/handovers/ho_a/end";
-    private static final String PROGRESS = "/api/v1/guest/request/records";
+    // 실제 업무 컨트롤러와 함께 로드해도 멱등성 헤더 검증 경로가 겹치지 않게 한다.
+    private static final String START = "/test/idempotency/delegations/dl_a/handovers";
+    private static final String END = "/test/idempotency/handovers/ho_a/end";
+    private static final String PROGRESS = "/test/idempotency/guest/request/records";
     private final String key = UUID.randomUUID().toString();
     private MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -56,7 +57,7 @@ class IdempotencyHttpTest {
         error(post(END).param(HEADER, key), 400, "INVALID_INPUT");
         error(post(END).header(HEADER, key, key), 400, "INVALID_INPUT");
         error(post(END).header(HEADER, key + "," + key), 400, "INVALID_INPUT");
-        mvc.perform(get("/api/v1/guest/request")).andExpect(status().isOk());
+        mvc.perform(get("/test/idempotency/guest/request")).andExpect(status().isOk());
         assertThat(count()).isZero();
     }
 
@@ -120,12 +121,12 @@ class IdempotencyHttpTest {
             this.service = service;
         }
 
-        @PostMapping("/api/v1/delegations/{id}/handovers")
+        @PostMapping("/test/idempotency/delegations/{id}/handovers")
         boolean start(IdempotencyHeader header, @PathVariable String id, @RequestBody JsonNode body) {
             return service.execute(header.start(1, id, body), () -> {}, () -> 2).replayed();
         }
 
-        @PostMapping("/api/v1/handovers/{id}/end")
+        @PostMapping("/test/idempotency/handovers/{id}/end")
         boolean end(IdempotencyHeader header, @PathVariable String id) {
             return service.execute(header.end(1, id), () -> {}, () -> 1).replayed();
         }
@@ -140,7 +141,7 @@ class IdempotencyHttpTest {
             throw new IdempotencyException(code);
         }
 
-        @GetMapping("/api/v1/guest/request")
+        @GetMapping("/test/idempotency/guest/request")
         void preview() {}
     }
 }
