@@ -42,3 +42,27 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// #32 병합 전에는 -PsmsBackend로 지정한 backend의 발송·토큰 코드만 테스트에 포함한다.
+def smsPackage = 'com/lifekit/backend/sms'
+def mergedSms = file("src/main/java/${smsPackage}/service/SmsMessageService.java").isFile()
+def smsBackend = providers.gradleProperty('smsBackend').orNull
+if (mergedSms || smsBackend) {
+	def backendDir = mergedSms ? projectDir : file(smsBackend)
+	sourceSets.test.java.srcDir 'src/smsIntegrationTest/java'
+	sourceSets.test.resources.srcDir 'src/smsIntegrationTest/resources'
+	if (!mergedSms) {
+		tasks.named('compileTestJava') {
+			source fileTree("${backendDir}/src/main/java") {
+				include "${smsPackage}/**/*.java", 'com/lifekit/backend/tasklink/**/*.java'
+				exclude "${smsPackage}/service/SmsDeliveryFailed.java"
+			}
+		}
+	}
+	tasks.named('processTestResources') {
+		from("${backendDir}/db/pending") {
+			include 'create_task_access_tokens.sql', 'create_sms_messages.sql'
+			into 'notification'
+		}
+	}
+}

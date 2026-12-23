@@ -10,6 +10,8 @@ import org.springframework.data.repository.Repository;
 // 이전 상태에서 발행된 이벤트가 늦게 도착해도 현재 상태에 맞지 않으면 저장하지 않는다.
 public interface NotificationSourceRepository extends Repository<Notification, Long> {
 
+    void flush();
+
     @Query(value = """
             SELECT CASE WHEN d.status = 'PENDING' THEN d.delegate_id ELSE d.owner_id END
             FROM delegations d WHERE d.id = :id AND d.status = :status FOR SHARE

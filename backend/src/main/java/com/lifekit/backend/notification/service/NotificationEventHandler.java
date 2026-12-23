@@ -58,6 +58,9 @@ public class NotificationEventHandler {
     @EventListener
     @Transactional
     public void onDeliveryFailed(SmsDeliveryFailed event) {
+        // #32가 변경한 FAILED 상태를 같은 트랜잭션의 네이티브 조회 전에 DB에 반영한다.
+        // 커밋은 발송 서비스가 담당하므로 알림 저장 실패 시 토큰 회수와 상태 변경도 롤백된다.
+        sources.flush();
         sources.failedDelivery(event.messageId(), event.handoverTaskId()).ifPresent(target ->
                 task(target, "sms:" + event.messageId(), DELIVERY_FAILED,
                         "문자 발송 실패", "담당자에게 업무 요청 문자를 보내지 못했습니다. 인계 현황을 확인해 주세요."));
