@@ -11,6 +11,12 @@ import org.springframework.stereotype.Component;
 @Conditional(LocalSmsSender.IsolatedProfile.class)
 public class LocalSmsSender implements SmsSender {
 
+    private final TaskRequestSmsComposer composer;
+
+    public LocalSmsSender(TaskRequestSmsComposer composer) {
+        this.composer = composer;
+    }
+
     static class IsolatedProfile implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
@@ -21,7 +27,8 @@ public class LocalSmsSender implements SmsSender {
 
     @Override
     public Result sendTaskRequest(Attempt attempt, long handoverTaskId, String phone, IssuedToken token) {
-        // 외부 호출 없이 접수 ID만 반환한다. 수신 번호나 문자 본문은 출력하지 않는다.
+        // 실제 발송과 같은 본문을 생성하되, 외부 호출이나 원문 보관 없이 접수만 모의한다.
+        composer.compose(token);
         return new Accepted("local-" + attempt.providerKey());
     }
 }

@@ -28,6 +28,26 @@ rootProject { project ->
                 }
             }
         }
+        // 발송한 링크의 LINK-01 검증에만 #52·#29·#46의 MVC 경로를 추가한다.
+        if (project.hasProperty('previewBackend')) {
+            def preview = project.file(project.property('previewBackend'))
+            def link = project.file(project.property('linkBackend'))
+            def rate = project.file(project.property('rateBackend'))
+            project.sourceSets.test.java.srcDir 'src/previewIntegrationTest/java'
+            project.tasks.named('compileTestJava') {
+                source project.fileTree("${preview}/src/main/java") {
+                    include "${base}/preview/**/*.java"
+                }
+                source project.fileTree("${link}/src/main/java") {
+                    include "${base}/tasklink/web/*.java", '**/Decision.java', '**/DecisionAuthorizer.java',
+                            '**/ProgressAuthorizer.java', '**/WorkTokenResolver.java'
+                }
+                source project.fileTree("${rate}/src/main/java") {
+                    include "${base}/ratelimit/*.java", '**/DecisionRateLimiter.java', '**/ProgressRateLimiter.java'
+                    exclude '**/HandoverStartRateLimiter.java'
+                }
+            }
+        }
         project.tasks.named('processTestResources') {
             from("${start}/src/test/resources/start") {
                 include 'schema.sql', 'data.sql'
