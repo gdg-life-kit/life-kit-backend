@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.notification.event.NotificationEvent.DelegationAccepted;
 import com.lifekit.backend.notification.service.NotificationService;
 import com.lifekit.backend.user.repository.UserRepository;
 import java.util.List;
@@ -77,6 +78,38 @@ class NotificationHttpTest {
                 .andReturn().getResponse();
         assertThat(response.getContentAsString()).contains("+09:00")
                 .doesNotContain("dummy-a", "eventKey", "userId", "other-title");
+    }
+
+    @Test
+    void onlyRequesterSeesCompletionAfterVerificationAndReplayPreservesReadState(
+            @Autowired WebApplicationContext context) throws Exception {
+        var requester = member("u_b");
+        var accepted = new DelegationAccepted(3);
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=3");
+        context.publishEvent(accepted);
+        mvc.perform(get(ROOT).principal(requester)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        jdbc.update("UPDATE delegations SET status='ACTIVE' WHERE id=3");
+        context.publishEvent(accepted);
+        mvc.perform(get(ROOT).principal(requester)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].type").value("DELEGATION_ACCEPTED"))
+                .andExpect(jsonPath("$.items[0].title").value("대리인 연결 완료"))
+                .andExpect(jsonPath("$.items[0].delegationId").value("dl_a"))
+                .andExpect(jsonPath("$.items[0].read").value(false))
+                .andExpect(jsonPath("$.items[0].handoverId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].taskId").doesNotExist());
+        mvc.perform(get(ROOT).principal(member("u_a"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        var id = service.inbox(2).items().getFirst().notificationId();
+        mvc.perform(put(READ, id).principal(requester)).andExpect(status().isNoContent());
+        context.publishEvent(accepted);
+        mvc.perform(get(ROOT).principal(requester)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].notificationId").value(id))
+                .andExpect(jsonPath("$.items[0].read").value(true));
     }
 
     @Test

@@ -101,6 +101,57 @@ class NotificationEventHandlerTest {
     }
 
     @Test
+    void cancelledVerificationIgnoresLateCompletion() {
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=3");
+        events.publishEvent(new DelegationAccepted(3));
+        jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=3");
+        events.publishEvent(new DelegationAccepted(3));
+        events.publishEvent(new DelegationRejected(3));
+        assertThat(service.inbox(1).items()).isEmpty();
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
+    void activationAndNotificationRollBackTogetherAndCanBeRetried() {
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=3");
+        var tx = new TransactionTemplate(manager);
+        tx.executeWithoutResult(status -> {
+            activateAfterVerification();
+            assertThat(service.inbox(1).items()).hasSize(1);
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("SELECT status FROM delegations WHERE id=3", String.class))
+                .isEqualTo("PENDING_VERIFICATION");
+        assertThat(service.inbox(1).items()).isEmpty();
+
+        tx.executeWithoutResult(status -> activateAfterVerification());
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::type)
+                .containsExactly(DELEGATION_ACCEPTED);
+    }
+
+    private void activateAfterVerification() {
+        // #20 연동 전 DEL-06의 상태 변경과 동기 이벤트 발행을 같은 트랜잭션에서 재현한다.
+        assertThat(jdbc.update("""
+                UPDATE delegations SET status='ACTIVE' WHERE id=3 AND status='PENDING_VERIFICATION'
+                """)).isOne();
+        events.publishEvent(new DelegationAccepted(3));
+    }
+
+    @Test
+    void concurrentCompletionIsUniquePerConnection() throws Exception {
+        // 선인증된 대리인은 DEL-03 수락 직후 바로 ACTIVE가 된다.
+        jdbc.update("UPDATE delegations SET status='ACTIVE' WHERE id=3");
+        publishTwiceConcurrently(new DelegationAccepted(3));
+        assertThat(service.inbox(1).items()).hasSize(1);
+        jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=3");
+        jdbc.update("INSERT INTO delegations VALUES (11, 'dl_next', 1, 2, 'ACTIVE')");
+        events.publishEvent(new DelegationAccepted(11));
+        assertThat(service.inbox(1).items()).extracting(Notifications.Item::delegationId)
+                .containsExactlyInAnyOrder("dl_example", "dl_next");
+        assertThat(service.inbox(2).items()).isEmpty();
+    }
+
+    @Test
     void distinguishesDelegationRejectionFromTaskRejectionAndPreservesReadState() {
         jdbc.update("UPDATE delegations SET status = 'REJECTED'");
         events.publishEvent(new DelegationRejected(3));
@@ -342,20 +393,23 @@ class NotificationEventHandlerTest {
 
     @Test
     void concurrentDuplicateDeliveryCreatesOneNotification() throws Exception {
-        var failure = new SmsDeliveryFailed(9, 8);
-        var start = new CountDownLatch(1);
+        publishTwiceConcurrently(new SmsDeliveryFailed(9, 8));
+        assertThat(service.inbox(1).items()).hasSize(1);
+    }
+
+    private void publishTwiceConcurrently(Object event) throws Exception {
+        var start = new CountDownLatch(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
             java.util.concurrent.Callable<Void> send = () -> {
-                start.await();
-                events.publishEvent(failure);
+                start.countDown();
+                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                events.publishEvent(event);
                 return null;
             };
             var a = pool.submit(send);
             var b = pool.submit(send);
-            start.countDown();
             a.get(15, TimeUnit.SECONDS);
             b.get(15, TimeUnit.SECONDS);
         }
-        assertThat(service.inbox(1).items()).hasSize(1);
     }
 }

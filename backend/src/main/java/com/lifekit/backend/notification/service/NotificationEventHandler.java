@@ -44,7 +44,7 @@ public class NotificationEventHandler {
             case DelegationInvited e -> delegation(e.delegationId(), "PENDING", DELEGATION_INVITED,
                     "새로운 대리인 지정 요청", "비상 대리인 지정 요청이 도착했습니다.");
             case DelegationAccepted e -> delegation(e.delegationId(), "ACTIVE", DELEGATION_ACCEPTED,
-                    "대리인 연결 완료", "상대방이 비상 대리인 지정 요청을 수락했습니다.");
+                    "대리인 연결 완료", "요청하신 비상 대리인 연결이 완료되었습니다.");
             case DelegationRejected e -> delegation(e.delegationId(), "REJECTED", DELEGATION_REJECTED,
                     "대리인 지정 거절", "상대방이 비상 대리인 지정 요청을 거절했습니다.");
             case TaskRejected e -> sources.rejectedTask(e.handoverTaskId()).ifPresent(target ->
