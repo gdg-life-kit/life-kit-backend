@@ -20,7 +20,7 @@ rootProject { project ->
             }
             source project.fileTree("${keys}/src/main/java") {
                 include "${base}/idempotency/**/*.java", "${base}/handover/**/*.java"
-                exclude "${base}/idempotency/web/**"
+                exclude "${base}/idempotency/web/**", "${base}/handover/start/service/StartException.java"
             }
         }
         project.tasks.named('processTestResources') {
