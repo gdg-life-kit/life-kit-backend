@@ -25,7 +25,8 @@ public class AllowedTaskRepository {
     }
 
     public Optional<Connection> findConnection(String publicId, long memberId) {
-        // 존재 여부는 구분하되 권한이 없는 회원에게는 소유자 이름과 버전을 가져오지 않는다.
+        // HAND-01은 수락 후 본인 인증까지 끝난 ACTIVE 연결만 허용한다.
+        // PENDING_VERIFICATION도 연결은 존재하므로 소유자 이름과 버전을 읽지 않고 403으로 구분한다.
         return jdbc.query("""
                 SELECT d.id, u.id IS NOT NULL AS allowed, u.name,
                        CASE WHEN u.id IS NOT NULL THEN d.settings_version END AS settings_version

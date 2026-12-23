@@ -63,6 +63,21 @@ class AllowedTaskHttpTest {
     }
 
     @Test
+    void hidesTasksUntilVerificationCompletesForThisConnection() throws Exception {
+        var delegate = member("user_b");
+        jdbc.update("UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=10");
+        error(get(ROOT).principal(delegate), 403, "FORBIDDEN");
+
+        // 같은 회원의 다른 ACTIVE 연결은 인증 대기 중인 연결의 권한과 무관하다.
+        mvc.perform(get(PATH, "dl_B").principal(delegate))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.delegationId").value("dl_B"));
+        jdbc.update("UPDATE delegations SET status='ACTIVE', settings_version=4 WHERE id=10");
+        mvc.perform(get(ROOT).principal(delegate))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.settingsVersion").value(4))
+                .andExpect(jsonPath("$.items.length()").value(3));
+    }
+
+    @Test
     void rechecksPermissionsVersionDeadlineAndConnection() throws Exception {
         var delegate = member("user_b");
         mvc.perform(get(ROOT).principal(delegate)).andExpect(jsonPath("$.items.length()").value(3));
@@ -142,6 +157,9 @@ class AllowedTaskHttpTest {
         var response = mvc.perform(request).andExpect(status().is(expected))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.ownerName").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.settingsVersion").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.items").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.message").isNotEmpty())
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain("private-marker", "dummy-a");

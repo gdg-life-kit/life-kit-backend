@@ -81,7 +81,7 @@ class AllowedTaskIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"PENDING", "REVOKED", "REJECTED"})
+    @ValueSource(strings = {"PENDING", "PENDING_VERIFICATION", "REVOKED", "REJECTED"})
     void blocksInactiveConnection(String status) {
         jdbc.update("UPDATE delegations SET status=? WHERE id=10", status);
         assertThatThrownBy(() -> service.list(2, "dl_A")).hasMessage("FORBIDDEN");
