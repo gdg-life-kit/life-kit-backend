@@ -24,7 +24,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-detail/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
+        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
+        "file:db/pending/create_sms_messages.sql"})
 class HandoverDetailIntegrationTest {
 
     @DynamicPropertySource
@@ -65,8 +67,9 @@ class HandoverDetailIntegrationTest {
                 (14, 3, 'rq_d', '업무D', 'IN_PROGRESS', '2027-01-05 15:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO sms_messages VALUES (11, 'TASK_REQUEST', 'SENT'), (12, 'TASK_REQUEST', 'FAILED'),
-                (13, 'TASK_REQUEST', 'QUEUED'), (14, 'TASK_REQUEST', 'SENT'), (11, 'OTHER', 'FAILED')
+                INSERT INTO sms_messages (handover_task_id, message_type, recipient_phone_number, status)
+                VALUES (11, 'TASK_REQUEST', 'dummy', 'SENT'), (12, 'TASK_REQUEST', 'dummy', 'FAILED'),
+                (13, 'TASK_REQUEST', 'dummy', 'QUEUED'), (14, 'TASK_REQUEST', 'dummy', 'SENT'), (11, 'OTHER', 'dummy', 'FAILED')
                 """);
         jdbc.update("""
                 INSERT INTO task_progress_logs VALUES
@@ -150,9 +153,17 @@ class HandoverDetailIntegrationTest {
         assertThat(service.detail(3, "ho_B").requests()).extracting(Request::requestId).containsExactly("rq_d");
     }
 
+    @Test
+    void rejectsHandoverWithoutRequests() {
+        jdbc.update("DELETE FROM sms_messages WHERE handover_task_id IN (11,12,13)");
+        jdbc.update("DELETE FROM task_progress_logs WHERE handover_task_id IN (11,12,13)");
+        jdbc.update("DELETE FROM handover_tasks WHERE handover_recipient_id IN (1,2)");
+        assertThatThrownBy(() -> service.detail(1, "ho_A")).isInstanceOf(HandoverDetailException.class)
+                .hasMessage("INTERNAL_ERROR").hasNoCause();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
-            "DELETE FROM handover_tasks WHERE handover_recipient_id IN (1,2)",
             "DELETE FROM sms_messages WHERE handover_task_id=11 AND message_type='TASK_REQUEST'",
             "UPDATE handovers SET started_at=NULL WHERE id=1",
             "UPDATE handover_tasks SET title=REPEAT('x',51) WHERE id=11",

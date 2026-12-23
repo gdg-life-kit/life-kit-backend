@@ -1,4 +1,4 @@
--- #20, #21, #32 병합 전 격리된 Testcontainers DB에서만 사용하는 HAND-04 참조 테이블
+-- #20, #21 병합 전 격리된 Testcontainers DB에서만 사용하는 HAND-04 참조 테이블
 CREATE TABLE delegations (
     id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL, delegate_id BIGINT NOT NULL, status VARCHAR(20) NOT NULL
 );
@@ -18,10 +18,6 @@ CREATE TABLE handover_recipients (
 CREATE TABLE handover_tasks (
     id BIGINT PRIMARY KEY, handover_recipient_id BIGINT NOT NULL, public_id VARCHAR(64) NOT NULL UNIQUE,
     title VARCHAR(100) NOT NULL, status VARCHAR(20) NOT NULL, share_until DATETIME(6) NOT NULL
-);
-CREATE TABLE sms_messages (
-    handover_task_id BIGINT NOT NULL, message_type VARCHAR(30) NOT NULL, status VARCHAR(20) NOT NULL,
-    UNIQUE (handover_task_id, message_type)
 );
 CREATE TABLE task_progress_logs (
     id BIGINT PRIMARY KEY, handover_task_id BIGINT NOT NULL, record_type VARCHAR(16) NOT NULL,

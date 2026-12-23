@@ -5,6 +5,8 @@ import com.lifekit.backend.handover.detail.dto.HandoverDetailResponse.Entry;
 import com.lifekit.backend.handover.detail.dto.HandoverDetailResponse.RecordType;
 import com.lifekit.backend.handover.detail.dto.HandoverDetailResponse.Request;
 import com.lifekit.backend.handover.detail.dto.HandoverDetailResponse.TaskStatus;
+import com.lifekit.backend.sms.entity.SmsDeliveryStatus;
+import com.lifekit.backend.sms.entity.SmsMessageType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -57,13 +59,13 @@ public class HandoverDetailRepository {
                        s.status AS delivery_status
                 FROM handover_recipients r
                 JOIN handover_tasks t ON t.handover_recipient_id = r.id
-                LEFT JOIN sms_messages s ON s.handover_task_id = t.id AND s.message_type = 'TASK_REQUEST'
+                LEFT JOIN sms_messages s ON s.handover_task_id = t.id AND s.message_type = ?
                 WHERE r.handover_id = ?
                 ORDER BY t.id
                 """, (rs, row) -> new Request(rs.getString("public_id"), rs.getString("title"),
                 rs.getString("recipient_name"), TaskStatus.valueOf(rs.getString("status")),
                 deliveryStatus(rs.getString("delivery_status")), seoul(rs, "share_until"),
-                records.getOrDefault(rs.getLong("id"), List.of())), handoverId);
+                records.getOrDefault(rs.getLong("id"), List.of())), SmsMessageType.TASK_REQUEST.name(), handoverId);
     }
 
     private Map<Long, List<Entry>> findRecords(long handoverId) {
@@ -88,7 +90,12 @@ public class HandoverDetailRepository {
         if (value == null) {
             throw new IllegalArgumentException("Missing task request SMS");
         }
-        return DeliveryStatus.valueOf(value);
+        // 재시도 대기와 접수 미확정은 #32가 QUEUED로 유지한다. 업무 응답이나 실패 코드로 추정하지 않는다.
+        return switch (SmsDeliveryStatus.valueOf(value)) {
+            case QUEUED -> DeliveryStatus.QUEUED;
+            case SENT -> DeliveryStatus.SENT;
+            case FAILED -> DeliveryStatus.FAILED;
+        };
     }
 
     private static OffsetDateTime seoul(ResultSet rs, String column) throws SQLException {

@@ -28,7 +28,9 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-detail/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
+        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
+        "file:db/pending/create_sms_messages.sql"})
 class HandoverDetailHttpTest {
 
     private static final String ROOT = "/api/v1/handovers/ho_A";
@@ -49,7 +51,8 @@ class HandoverDetailHttpTest {
                 (12, 1, 'rq_b', '업무B', 'PENDING', '2027-01-03 15:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO sms_messages VALUES (11, 'TASK_REQUEST', 'SENT'), (12, 'TASK_REQUEST', 'FAILED')
+                INSERT INTO sms_messages (handover_task_id, message_type, recipient_phone_number, status)
+                VALUES (11, 'TASK_REQUEST', 'dummy', 'SENT'), (12, 'TASK_REQUEST', 'dummy', 'FAILED')
                 """);
         jdbc.update("""
                 INSERT INTO task_progress_logs VALUES
