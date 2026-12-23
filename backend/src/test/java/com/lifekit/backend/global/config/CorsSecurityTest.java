@@ -19,7 +19,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @WebMvcTest(controllers = SignupController.class, properties = {
-        "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:8081",
+        "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173",
         "CORS_MAX_AGE=3600"
 })
 @ActiveProfiles("local")
@@ -51,14 +51,14 @@ class CorsSecurityTest {
     @ParameterizedTest
     @ValueSource(strings = {"GET", "POST", "PUT", "DELETE"})
     void supportsLocalFrontend(String method) throws Exception {
-        String origin = "http://localhost:8081";
+        String origin = "http://localhost:5173";
         mvc.perform(preflight("/api/v1/me", origin, method))
                 .andExpect(status().isOk()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"https://life-kit-front.vercel.app.example", "https://preview.vercel.app",
-            "http://life-kit-front.vercel.app", "null"})
+            "http://life-kit-front.vercel.app", "http://localhost:8081", "null"})
     void rejectsUnlistedOrigins(String origin) throws Exception {
         mvc.perform(preflight(RECORDS, origin, "POST"))
                 .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));

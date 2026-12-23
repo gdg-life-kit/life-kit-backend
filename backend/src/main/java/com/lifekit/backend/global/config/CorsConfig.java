@@ -19,7 +19,7 @@ public class CorsConfig {
     public UrlBasedCorsConfigurationSource corsConfigurationSource(Environment environment) {
         // local과 운영 프로필이 함께 켜진 경우에도 개발용 HTTP 출처를 열지 않는다.
         boolean local = Arrays.equals(environment.getActiveProfiles(), new String[]{"local"});
-        String defaults = local ? FRONTEND + ",http://localhost:8081" : FRONTEND;
+        String defaults = local ? FRONTEND + ",http://localhost:5173" : FRONTEND;
         String origins = environment.getProperty("CORS_ALLOWED_ORIGINS", defaults);
         long maxAge = environment.getProperty("CORS_MAX_AGE", Long.class, 3600L);
         if (maxAge < 0) {

@@ -16,7 +16,7 @@ API v0.4.0 기준으로 Spring Security에서 `/api/v1/**`의 교차 출처 요�
 | `CORS_ALLOWED_ORIGINS` | `https://life-kit-front.vercel.app` | 허용할 프론트 출처 전체를 쉼표로 구분한다. 직접 지정하면 기본값을 대체한다. |
 | `CORS_MAX_AGE` | `3600` | 사전 요청 결과를 캐시할 초 단위 정수다. 0 이상으로 지정한다. |
 
-`local` 프로필만 활성화하면 기본 목록에 `http://localhost:8081`이 추가된다. 8081은 제안 포트이므로 실제 개발 포트가 다르면 다음과 같이 설정한다.
+`local` 프로필만 활성화하면 기본 목록에 `http://localhost:5173`이 추가된다. 프론트와 합의한 로컬 포트는 5173이다. 환경변수로 허용 목록을 직접 지정하는 경우 다음과 같이 설정한다.
 
 ```dotenv
 CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173

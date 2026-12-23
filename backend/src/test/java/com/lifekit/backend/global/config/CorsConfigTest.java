@@ -23,9 +23,9 @@ class CorsConfigTest {
     void localDefaultRequiresOnlyLocalProfile() {
         assertThat(api().getAllowedOrigins()).containsExactly("https://life-kit-front.vercel.app");
         env.setActiveProfiles("local");
-        assertThat(api().getAllowedOrigins()).contains("http://localhost:8081");
+        assertThat(api().getAllowedOrigins()).containsExactly("https://life-kit-front.vercel.app", "http://localhost:5173");
         env.setActiveProfiles("local", "prod");
-        assertThat(api().getAllowedOrigins()).doesNotContain("http://localhost:8081");
+        assertThat(api().getAllowedOrigins()).doesNotContain("http://localhost:5173");
     }
 
     @Test
@@ -42,7 +42,7 @@ class CorsConfigTest {
     @ValueSource(strings = {"", "*", "null", "https://*.vercel.app", "https://a.example,",
             "https://user@a.example", "https://a.example/path", "https://a.example?x=1",
             "https://a.example#part", "https://a.example:65536", "https://a.example:",
-            "http://localhost:8081", "https://localhost:8081", "http://a.example", "invalid input"})
+            "http://localhost:5173", "https://localhost:5173", "http://a.example", "invalid input"})
     void rejectsInvalidOrigins(String value) {
         env.setProperty("CORS_ALLOWED_ORIGINS", value);
         assertThatThrownBy(this::api).isInstanceOf(IllegalArgumentException.class)
