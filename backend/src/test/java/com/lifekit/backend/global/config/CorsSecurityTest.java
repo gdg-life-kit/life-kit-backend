@@ -23,7 +23,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
         "CORS_MAX_AGE=3600"
 })
 @ActiveProfiles("local")
-@Import({SecurityConfig.class, CorsConfig.class})
+@Import(SecurityConfig.class)
 class CorsSecurityTest {
 
     private static final String FRONT = "https://life-kit-front.vercel.app";

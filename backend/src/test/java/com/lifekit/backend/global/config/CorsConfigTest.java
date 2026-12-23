@@ -50,6 +50,31 @@ class CorsConfigTest {
     }
 
     @Test
+    void devRequiresExplicitLocalFrontend() {
+        env.setActiveProfiles("dev");
+        assertThat(api().getAllowedOrigins()).containsExactly("https://life-kit-front.vercel.app");
+        env.setProperty("CORS_ALLOWED_ORIGINS", "http://localhost:5173");
+        assertThat(api().getAllowedOrigins()).containsExactly("http://localhost:5173");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:8081", "http://localhost:5173/", "http://127.0.0.1:5173",
+            "http://[::1]:5173", "https://localhost:5173", "http://localhost:5173.example", "http://localhost:*"})
+    void devRejectsOtherLocalOverrides(String origin) {
+        env.setActiveProfiles("dev");
+        env.setProperty("CORS_ALLOWED_ORIGINS", "https://life-kit-front.vercel.app," + origin);
+        assertThatThrownBy(this::api).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "dev,prod", "local,dev", "prod,local"})
+    void productionAndMixedProfilesRejectLocalFrontend(String profiles) {
+        env.setActiveProfiles(profiles.split(","));
+        env.setProperty("CORS_ALLOWED_ORIGINS", "http://localhost:5173");
+        assertThatThrownBy(this::api).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void rejectsNegativeCacheTime() {
         env.setProperty("CORS_MAX_AGE", "-1");
         assertThatThrownBy(this::api).isInstanceOf(IllegalArgumentException.class)

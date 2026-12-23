@@ -15,11 +15,15 @@ public class CorsConfig {
 
     private static final String FRONTEND = "https://life-kit-front.vercel.app";
 
+    private static final String LOCAL_FRONTEND = "http://localhost:5173";
+
     @Bean
     public UrlBasedCorsConfigurationSource corsConfigurationSource(Environment environment) {
-        // local과 운영 프로필이 함께 켜진 경우에도 개발용 HTTP 출처를 열지 않는다.
-        boolean local = Arrays.equals(environment.getActiveProfiles(), new String[]{"local"});
-        String defaults = local ? FRONTEND + ",http://localhost:5173" : FRONTEND;
+        // dev에서는 명시한 프론트 출처만 예외로 허용한다. 혼합 프로필에는 예외를 적용하지 않는다.
+        String[] profiles = environment.getActiveProfiles();
+        boolean local = profiles.length == 1 && "local".equals(profiles[0]);
+        boolean dev = profiles.length == 1 && "dev".equals(profiles[0]);
+        String defaults = local ? FRONTEND + "," + LOCAL_FRONTEND : FRONTEND;
         String origins = environment.getProperty("CORS_ALLOWED_ORIGINS", defaults);
         long maxAge = environment.getProperty("CORS_MAX_AGE", Long.class, 3600L);
         if (maxAge < 0) {
@@ -29,7 +33,7 @@ public class CorsConfig {
         var api = new CorsConfiguration();
         api.setAllowedOrigins(Arrays.stream(origins.split(",", -1))
                 .map(String::strip)
-                .map(origin -> validateOrigin(origin, local))
+                .map(origin -> validateOrigin(origin, local, dev))
                 .distinct().toList());
         // OPTIONS 사전 요청은 CorsFilter가 요청 대상 메서드를 기준으로 처리한다.
         api.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
@@ -48,7 +52,10 @@ public class CorsConfig {
         return source;
     }
 
-    private static String validateOrigin(String origin, boolean local) {
+    private static String validateOrigin(String origin, boolean local, boolean dev) {
+        if (dev && LOCAL_FRONTEND.equals(origin)) {
+            return origin;
+        }
         try {
             URI uri = new URI(origin);
             String host = uri.getHost();

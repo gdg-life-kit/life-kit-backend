@@ -23,7 +23,39 @@ CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173
 CORS_MAX_AGE=3600
 ```
 
-브라우저 Origin과 동일하게 스킴, 호스트, 필요한 경우 포트만 사용한다. 끝의 슬래시, 경로, 쿼리, 프래그먼트, 사용자 정보와 와일드카드를 포함하지 않는다. HTTP는 단독 local 프로필의 localhost, 127.0.0.1, [::1]에만 허용한다. 새 배포 주소는 소유권을 확인한 후 개별 등록한다. 이 설정은 문자 링크 생성용 `lifekit.sms.frontend-origin`과 독립적이다.
+브라우저 Origin과 동일하게 스킴, 호스트, 필요한 경우 포트만 사용한다. 끝의 슬래시, 경로, 쿼리, 프래그먼트, 사용자 정보와 와일드카드를 포함하지 않는다. local 단독 프로필에서는 HTTP로 localhost, 127.0.0.1, [::1]을 지정할 수 있다. dev 예외는 아래 표를 따른다. 새 배포 주소는 소유권을 확인한 후 개별 등록한다. 이 설정은 문자 링크 생성용 `lifekit.sms.frontend-origin`과 독립적이다.
+
+## AWS 개발 서버 직접 호출
+
+시드니 개발 서버의 API 기본 주소는 `https://life-kit-api.duckdns.org/api/v1`이다. 허용 목록에는 브라우저가 실행되는 프론트 주소를 넣는다. 로컬 프론트도 HTTPS 백엔드로 직접 요청한다.
+
+| 활성 프로필 | 기본 허용 | 환경변수로 HTTP 출처 지정 |
+|---|---|---|
+| local 단독 | Vercel 및 http://localhost:5173 | 기존 루프백 개발 주소 허용 |
+| dev 단독 | Vercel | http://localhost:5173 만 추가 가능 |
+| 미지정, 운영, 혼합 | Vercel | 불가 |
+
+#71 기본 설정은 Vercel만 허용한다. 로컬 프론트에서 개발 서버를 호출할 기간에는 **두 변경이 모두 포함된 버전**을 배포하고 서버의 `.env.dev`에서 아래 두 항목을 설정한다. #69 단독 브랜치에는 Caddy 및 상태 확인 API가 없다. dev에 local 프로필을 추가하지 않는다.
+
+```dotenv
+CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173
+CORS_MAX_AGE=600
+```
+
+- 앱 컨테이너를 새 환경변수로 재생성한다. 로컬 연동 종료 시 목록에서 localhost를 제거하고 앱을 다시 생성한다. 기존 환경 파일의 나머지 값은 유지한다.
+- 개발 서버에서 8081, 127.0.0.1, 다른 HTTP 호스트 등 허용하지 않는 설정을 입력하면 앱 기동이 실패한다. 목록에 없는 출처의 교차 출처 API 요청은 403으로 거부한다.
+- CORS 허용으로 인증 권한이 생기지 않는다. 카카오 인증의 쿠키 정책은 기존과 같으며 실제 브라우저에서 별도 검증한다.
+
+배포 후 외부 PowerShell에서 다음 명령으로 사전 요청을 확인한다. 상태 확인 경로 `/health`는 API CORS 범위 밖이므로 이 검사에 사용하지 않는다.
+
+```powershell
+$api = 'https://life-kit-api.duckdns.org/api/v1'
+foreach ($origin in 'http://localhost:5173', 'https://life-kit-front.vercel.app', 'http://localhost:8081') {
+    curl.exe -i -X OPTIONS "$api/auth/signup" -H "Origin: $origin" -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type,authorization,idempotency-key"
+}
+```
+
+앞의 두 요청은 200과 각각의 Origin에 일치하는 Access-Control-Allow-Origin, Max-Age 600을 기대한다. 마지막 요청은 403이며 허용 헤더가 없어야 한다. 실제 프론트에서도 응답을 읽을 수 있는지 확인한다.
 
 ## 허용 범위
 
