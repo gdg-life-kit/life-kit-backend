@@ -2,6 +2,7 @@
 CREATE TABLE sms_messages (
     id BIGINT NOT NULL AUTO_INCREMENT,
     handover_task_id BIGINT NOT NULL,
+    access_token_id BIGINT NULL,
     message_type VARCHAR(30) NOT NULL,
     recipient_phone_number VARCHAR(20) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'QUEUED',
@@ -23,5 +24,6 @@ CREATE TABLE sms_messages (
     CHECK (next_confirmation_at IS NULL OR (status = 'QUEUED' AND next_retry_at IS NULL AND last_attempt_at IS NOT NULL)),
     CHECK (retry_count >= 0),
     CHECK (stop_reason IS NULL OR (status = 'FAILED' AND failure_code IS NULL AND next_retry_at IS NULL)),
+    FOREIGN KEY (access_token_id, handover_task_id) REFERENCES task_access_tokens (id, handover_task_id),
     FOREIGN KEY (handover_task_id) REFERENCES handover_tasks (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -26,6 +26,16 @@ public class SmsMessage {
     @Column(nullable = false, updatable = false)
     private long handoverTaskId;
 
+    // 접수 결과가 늦게 도착해도 해당 시도에서 발급한 토큰만 회수한다.
+    private Long accessTokenId;
+
+    public void bindToken(int attemptNumber, long tokenId) {
+        if (!awaitingResult(attemptNumber) || accessTokenId != null || tokenId <= 0) {
+            throw new IllegalStateException("현재 발송 시도에 토큰을 연결할 수 없습니다.");
+        }
+        accessTokenId = tokenId;
+    }
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
     private SmsMessageType messageType = SmsMessageType.TASK_REQUEST;
@@ -127,6 +137,7 @@ public class SmsMessage {
         if (reason == Failure.UNKNOWN) {
             return;
         }
+        accessTokenId = null;
         if (reason == Failure.TEMPORARY && retryCount < delays.size()) {
             nextRetryAt = now.plus(delays.get(retryCount));
         } else {

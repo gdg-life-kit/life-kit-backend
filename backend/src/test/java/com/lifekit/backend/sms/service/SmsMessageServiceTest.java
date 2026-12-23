@@ -12,6 +12,9 @@ import com.lifekit.backend.sms.scheduler.SmsConfirmationScheduler;
 import com.lifekit.backend.sms.scheduler.SmsDispatchScheduler;
 import com.lifekit.backend.sms.sender.LocalSmsSender;
 import com.lifekit.backend.sms.sender.SmsSender;
+import com.lifekit.backend.tasklink.service.SmsTokenTestConfiguration;
+import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
+import com.lifekit.backend.tasklink.service.TaskLinkException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -30,6 +33,7 @@ import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -41,10 +45,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
+@Import(SmsTokenTestConfiguration.class)
 @ActiveProfiles("test")
 @RecordApplicationEvents
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/sms/references.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_sms_messages.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
+        "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
 class SmsMessageServiceTest {
 
     @DynamicPropertySource
@@ -55,6 +61,7 @@ class SmsMessageServiceTest {
 
     @Autowired SmsMessageService service;
     @Autowired SmsMessageRepository repository;
+    @Autowired TaskAccessTokenService tokens;
     @Autowired LocalSmsSender local;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager manager;
@@ -67,7 +74,9 @@ class SmsMessageServiceTest {
     @BeforeEach
     void resetFixtures() {
         when(clock.instant()).thenReturn(START);
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         jdbc.update("DELETE FROM sms_messages");
+        jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("UPDATE handovers SET status = 'ACTIVE'");
         jdbc.update("UPDATE delegations SET status = 'ACTIVE'");
         jdbc.update("""
@@ -76,9 +85,86 @@ class SmsMessageServiceTest {
                 """);
     }
 
+    private int activeTokens() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM task_access_tokens WHERE revoked_at IS NULL", Integer.class);
+    }
+
+    @Test
+    void commitsOneScopedLinkPerTaskBeforeCallingSender() {
+        for (long taskId : new long[]{1, 2}) {
+            long id = service.enqueue(taskId, "dummy-a");
+            assertThat(service.dispatch(id, (attempt, task, phone, token) -> {
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                assertThat(token.toString()).isEqualTo("[REDACTED]");
+                var access = tokens.resolve(token.forDelivery());
+                assertThat(access.handoverTaskId()).isEqualTo(taskId);
+                assertThat(repository.findById(id).orElseThrow().getAccessTokenId()).isEqualTo(access.tokenId());
+                return new SmsSender.Accepted(attempt.providerKey());
+            })).isTrue();
+        }
+        assertThat(activeTokens()).isEqualTo(2);
+    }
+
+    @Test
+    void confirmedFailureRevokesTokenAndRetryIssuesNewOne() {
+        long id = service.enqueue(1, "dummy-a");
+        service.dispatch(id, (attempt, task, phone, token) -> new SmsSender.Rejected(TEMPORARY));
+        assertThat(activeTokens()).isZero();
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
+        assertThat(service.dispatch(id, local)).isTrue();
+        assertThat(activeTokens()).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_access_tokens", Integer.class)).isEqualTo(2);
+        assertThat(service.reconcile(new SmsSender.Attempt(id, 1), new SmsSender.Rejected(PERMANENT))).isFalse();
+        assertThat(activeTokens()).isOne();
+    }
+
+    @Test
+    void unknownAndAcceptedReceiptsKeepOriginalToken() {
+        var attempt = loseResponse(1);
+        var original = repository.findById(attempt.messageId()).orElseThrow().getAccessTokenId();
+        assertThat(original).isNotNull();
+        assertThat(service.confirm(attempt, ignored -> new SmsSender.Rejected(UNKNOWN))).isFalse();
+        assertThat(activeTokens()).isOne();
+        when(clock.instant()).thenReturn(START.plusSeconds(300));
+        assertThat(service.confirm(attempt, ignored -> new SmsSender.Accepted("confirmed"))).isTrue();
+        assertThat(repository.findById(attempt.messageId()).orElseThrow().getAccessTokenId()).isEqualTo(original);
+        assertThat(activeTokens()).isOne();
+    }
+
+    @Test
+    void confirmedRejectionOnlyRevokesTheAssociatedLink() {
+        var first = loseResponse(1);
+        var second = loseResponse(2);
+        var replacement = tokens.issue(1, LocalDateTime.ofInstant(START.plusSeconds(86400), ZoneOffset.UTC));
+        assertThat(service.confirm(first, ignored -> new SmsSender.Rejected(PERMANENT))).isTrue();
+        assertThat(service.reconcile(second, new SmsSender.Rejected(TEMPORARY))).isTrue();
+        assertThat(activeTokens()).isOne();
+        assertThat(tokens.resolveTaskId(replacement.forDelivery())).isEqualTo(1);
+    }
+
+    @Test
+    void failedTokenBindingRollsBackIssuanceAndDefersWithoutSending() {
+        var original = tokens.issue(1, LocalDateTime.ofInstant(START.plusSeconds(86400), ZoneOffset.UTC));
+        long id = service.enqueue(1, "dummy-a");
+        // 테스트 DB에서 연결 저장만 거부해 커밋 실패를 재현한다.
+        jdbc.execute("ALTER TABLE sms_messages ADD CONSTRAINT reject_binding CHECK (access_token_id IS NULL)");
+        try {
+            assertThatThrownBy(() -> service.dispatch(id, (attempt, task, phone, token) -> {
+                throw new AssertionError();
+            })).isInstanceOf(IllegalStateException.class);
+        } finally {
+            jdbc.execute("ALTER TABLE sms_messages DROP CHECK reject_binding");
+        }
+        assertThat(tokens.resolveTaskId(original.forDelivery())).isEqualTo(1);
+        assertThat(repository.findById(id).orElseThrow().getRetryCount()).isZero();
+        when(clock.instant()).thenReturn(START.plusSeconds(60));
+        assertThat(service.dispatch(id, local)).isTrue();
+        assertThatThrownBy(() -> tokens.resolveTaskId(original.forDelivery())).isInstanceOf(TaskLinkException.class);
+    }
+
     private SmsSender.Attempt loseResponse(long taskId) {
         long id = service.enqueue(taskId, "dummy-a");
-        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(UNKNOWN));
+        service.dispatch(id, (attempt, task, phone, token) -> new SmsSender.Rejected(UNKNOWN));
         return new SmsSender.Attempt(id, 1);
     }
 
@@ -140,7 +226,7 @@ class SmsMessageServiceTest {
         jdbc.update("UPDATE handover_tasks SET status='ACCEPTED' WHERE id=2");
         when(clock.instant()).thenReturn(START.plusSeconds(60));
         var sends = new AtomicInteger();
-        new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+        new SmsDispatchScheduler(service, (attempt, task, phone, token) -> {
             assertThat(attempt).isEqualTo(new SmsSender.Attempt(first.messageId(), 2));
             sends.incrementAndGet();
             return new SmsSender.Accepted("retry");
@@ -215,7 +301,7 @@ class SmsMessageServiceTest {
     @Test
     void originalDispatchCanCompleteDuringConfirmation() {
         long id = service.enqueue(1, "dummy-a");
-        service.dispatch(id, (attempt, task, phone) -> {
+        service.dispatch(id, (attempt, task, phone, token) -> {
             when(clock.instant()).thenReturn(START.plusSeconds(600));
             assertThat(service.confirm(attempt, ignored -> new SmsSender.Rejected(UNKNOWN))).isFalse();
             return new SmsSender.Accepted("original");
@@ -231,7 +317,7 @@ class SmsMessageServiceTest {
         long first = service.enqueue(1, "dummy-a");
         long second = service.enqueue(2, "dummy-a");
         assertThat(service.dueIds(20)).contains(first, second);
-        service.dispatch(first, (id, task, phone) -> new SmsSender.Rejected(PERMANENT));
+        service.dispatch(first, (id, task, phone, token) -> new SmsSender.Rejected(PERMANENT));
         service.dispatch(second, local);
         assertThat(repository.findById(first).orElseThrow().getStatus()).isEqualTo(FAILED);
         var sent = repository.findById(second).orElseThrow();
@@ -250,7 +336,7 @@ class SmsMessageServiceTest {
     @Test
     void retryOnlyRunsWhenDue() {
         long id = service.enqueue(4, "dummy-c");
-        service.dispatch(id, (key, task, phone) -> new SmsSender.Rejected(TEMPORARY));
+        service.dispatch(id, (key, task, phone, token) -> new SmsSender.Rejected(TEMPORARY));
         var queued = repository.findById(id).orElseThrow();
         assertThat(queued.getStatus()).isEqualTo(QUEUED);
         assertThat(queued.getNextRetryAt()).isAfter(queued.getLastAttemptAt());
@@ -265,7 +351,7 @@ class SmsMessageServiceTest {
     @Test
     void missingProviderResponseSuspendsAutomaticRetry() {
         long id = service.enqueue(5, "dummy-d");
-        service.dispatch(id, (key, task, phone) -> { throw new IllegalStateException(); });
+        service.dispatch(id, (key, task, phone, token) -> { throw new IllegalStateException(); });
         var held = repository.findById(id).orElseThrow();
         assertThat(held.getStatus()).isEqualTo(QUEUED);
         assertThat(held.getFailureCode()).isEqualTo(UNKNOWN);
@@ -282,7 +368,7 @@ class SmsMessageServiceTest {
     @Test
     void confirmedRejectionReschedulesOnlyTheMatchingAttempt() {
         long id = service.enqueue(8, "dummy-test");
-        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(UNKNOWN));
+        service.dispatch(id, (attempt, task, phone, token) -> new SmsSender.Rejected(UNKNOWN));
         var rejected = new SmsSender.Rejected(TEMPORARY);
         assertThat(service.reconcile(new SmsSender.Attempt(id, 2), rejected)).isFalse();
         assertThat(service.reconcile(new SmsSender.Attempt(id, 1), rejected)).isTrue();
@@ -303,10 +389,10 @@ class SmsMessageServiceTest {
         var calls = new AtomicInteger();
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
-        SmsSender sender = (key, task, phone) -> {
+        SmsSender sender = (key, task, phone, token) -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             calls.incrementAndGet();
-            return local.sendTaskRequest(key, task, phone);
+            return local.sendTaskRequest(key, task, phone, token);
         };
         try (var pool = Executors.newFixedThreadPool(2)) {
             java.util.concurrent.Callable<Boolean> dispatch = () -> {
@@ -337,7 +423,8 @@ class SmsMessageServiceTest {
             case ALREADY_DECIDED -> jdbc.update("UPDATE handover_tasks SET status = 'ACCEPTED'");
             case RECIPIENT_MISMATCH -> { /* 대기열에 다른 수신 번호를 입력했다. */ }
         }
-        assertThat(service.dispatch(id, (attempt, task, number) -> { throw new AssertionError(); })).isFalse();
+        assertThat(service.dispatch(id, (attempt, task, number, token) -> { throw new AssertionError(); })).isFalse();
+        assertThat(activeTokens()).isZero();
         var stopped = repository.findById(id).orElseThrow();
         assertThat(stopped.getStatus()).isEqualTo(FAILED);
         assertThat(stopped.getStopReason()).isEqualTo(reason);
@@ -350,7 +437,7 @@ class SmsMessageServiceTest {
     @Test
     void retryAtExactDeadlineIsStoppedWithoutCountingAnotherAttempt() {
         long id = service.enqueue(1, "dummy-a");
-        service.dispatch(id, (attempt, task, phone) -> new SmsSender.Rejected(TEMPORARY));
+        service.dispatch(id, (attempt, task, phone, token) -> new SmsSender.Rejected(TEMPORARY));
         jdbc.update("UPDATE handover_tasks SET share_until = '2026-12-20 00:01:00'");
         when(clock.instant()).thenReturn(START.plusSeconds(60));
         new SmsDispatchScheduler(service, local, 10).dispatchDue();
@@ -384,7 +471,7 @@ class SmsMessageServiceTest {
     void schedulerHandlesTemporaryFailuresAndPublishesOnlyFinalFailure() {
         long id = service.enqueue(1, "dummy-a");
         var calls = new AtomicInteger();
-        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone, token) -> {
             assertThat(attempt.number()).isEqualTo(calls.incrementAndGet());
             return new SmsSender.Rejected(TEMPORARY);
         }, 10);
@@ -403,7 +490,7 @@ class SmsMessageServiceTest {
         long first = service.enqueue(1, "dummy-a");
         long second = service.enqueue(2, "dummy-a");
         doThrow(new IllegalStateException()).doCallRealMethod()
-                .when(guard).stopReason(new SmsSender.Attempt(first, 1));
+                .when(guard).check(new SmsSender.Attempt(first, 1));
         var scheduler = new SmsDispatchScheduler(service, local, 2);
         scheduler.dispatchDue();
         var waiting = repository.findById(first).orElseThrow();
@@ -424,11 +511,11 @@ class SmsMessageServiceTest {
     void schedulerIsolatesOneProviderTimeoutFromTheNextTask() {
         long first = service.enqueue(1, "dummy-a");
         long second = service.enqueue(2, "dummy-a");
-        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone) -> {
+        var scheduler = new SmsDispatchScheduler(service, (attempt, task, phone, token) -> {
             if (task == 1) {
                 throw new IllegalStateException();
             }
-            return local.sendTaskRequest(attempt, task, phone);
+            return local.sendTaskRequest(attempt, task, phone, token);
         }, 2);
         scheduler.dispatchDue();
         assertThat(service.confirmationCandidates(0, 10)).containsExactly(new SmsSender.Attempt(first, 1));
