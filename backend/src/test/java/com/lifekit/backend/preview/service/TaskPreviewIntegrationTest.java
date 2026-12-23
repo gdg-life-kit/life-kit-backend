@@ -109,9 +109,9 @@ class TaskPreviewIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ENDED", "ACCEPTED", "REJECTED"})
+    @ValueSource(strings = {"ENDED", "ACCEPTED", "REJECTED", "IN_PROGRESS", "COMPLETED"})
     void readsLatestCommitEvenInsideAnOlderTransaction(String status) {
-        // 외부 트랜잭션에 이전 스냅샷이 남아 있어도 종료 또는 응답 커밋을 반영해야 한다.
+        // 외부 트랜잭션에 이전 스냅샷이 남아 있어도 종료, 수락·거절 및 진행·완료 커밋을 반영해야 한다.
         try (var writer = Executors.newSingleThreadExecutor()) {
             new TransactionTemplate(manager).executeWithoutResult(tx -> {
                 jdbc.queryForList("SELECT status FROM handovers");
