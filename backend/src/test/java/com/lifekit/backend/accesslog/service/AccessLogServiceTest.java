@@ -8,6 +8,8 @@ import static org.mockito.Mockito.when;
 import com.lifekit.backend.accesslog.entity.AccessAction;
 import com.lifekit.backend.accesslog.entity.AccessLog;
 import com.lifekit.backend.accesslog.repository.AccessLogRepository;
+import com.lifekit.backend.work.service.WorkAccess;
+import com.lifekit.backend.work.service.WorkException;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -20,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -66,6 +69,28 @@ class AccessLogServiceTest {
                 """, NOW.plusDays(1), NOW.plusDays(1));
         jdbc.update("INSERT INTO task_access_tokens VALUES (5, 3, ?, NULL), (6, 4, ?, NULL)",
                 NOW.plusDays(1), NOW.plusDays(1));
+    }
+
+    @ParameterizedTest
+    @EnumSource(WorkException.Code.class)
+    void workReaderFailurePreservesOnlyItsCodeAndCommitsOneFailedAttempt(WorkException.Code code) {
+        WorkAccess work = new LoggedWorkAccess(service);
+        assertThatThrownBy(() -> work.readSharedInfo(5, task -> {
+            assertThat(task).isEqualTo(3);
+            throw new WorkException(code);
+        })).isInstanceOf(WorkException.class).hasMessage(code.name()).hasNoCause();
+        assertThat(service.history(3)).singleElement().matches(log -> !log.isSuccess());
+    }
+
+    @Test
+    void workAccessReturnsOnlyAfterCommitAndDoesNotReadOnDenial() {
+        WorkAccess work = new LoggedWorkAccess(service);
+        assertThat(work.<Long>readSharedInfo(5, task -> task)).isEqualTo(3L);
+        assertThat(service.history(3)).singleElement().matches(AccessLog::isSuccess);
+        jdbc.update("UPDATE handover_tasks SET status='PENDING' WHERE id=3");
+        assertThatThrownBy(() -> work.readSharedInfo(5, task -> { throw new AssertionError(); }))
+                .isInstanceOf(WorkException.class).hasMessage("REQUEST_FORBIDDEN");
+        assertThat(service.history(3)).extracting(AccessLog::isSuccess).containsExactly(false, true);
     }
 
     @Test

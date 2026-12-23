@@ -1,0 +1,24 @@
+// #29·#54 병합 전 -I gradle/work-access-integration.gradle 실행 시에만 테스트 소스를 조합한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def link = project.file(project.property('linkBackend'))
+        def work = project.file(project.property('workBackend'))
+        def base = 'com/lifekit/backend'
+        project.sourceSets.test.java.srcDir 'src/workAccessIntegrationTest/java'
+        project.sourceSets.test.resources.srcDir 'src/workAccessIntegrationTest/resources'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${link}/src/main/java") {
+                include "${base}/tasklink/**/*.java", "${base}/preview/service/PreviewAuthorizer.java",
+                        "${base}/decision/service/DecisionAuthorizer.java", "${base}/decision/dto/Decision.java",
+                        "${base}/progress/service/ProgressAuthorizer.java"
+            }
+            source project.fileTree("${work}/src/main/java") {
+                include "${base}/work/**/*.java"
+                exclude '**/WorkAccess.java', '**/WorkException.java'
+            }
+        }
+        project.tasks.named('processTestResources') {
+            from("${link}/db/pending/create_task_access_tokens.sql") { into 'accesslog' }
+        }
+    }
+}
