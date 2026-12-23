@@ -1,6 +1,6 @@
 # 개발 서버 실행 가이드 (#71)
 
-API v0.4 연동을 준비하는 1차 구성이다. 저장소 루트에서 Docker Compose v2 이상(기동 대기 옵션 `up --wait` 지원)으로 실행한다. 현재 단계에서는 AWS 리소스를 생성하지 않으며 호스트에 포트를 열지 않는다.
+API v0.4 연동을 준비하는 개발 서버 구성이다. 저장소 루트에서 Docker Compose v2 이상(기동 대기 옵션 `up --wait` 지원)으로 실행한다. 기본 구성은 포트를 열지 않는다. HTTPS 구성은 Caddy만 노출한다. 두 구성 모두 AWS 리소스를 직접 생성하지 않는다.
 
 ## 1. 설정 준비
 
@@ -19,7 +19,7 @@ Windows에서는 파일이 없을 때만 `Copy-Item .env.dev.example .env.dev`�
 - 셸에 같은 이름의 환경변수가 있으면 파일보다 우선하므로 분리된 세션을 사용한다. 실제 환경 파일, 전체 `docker compose config` 출력, 컨테이너 환경변수를 공유하지 않는다.
 - 이미지에는 로컬 application.yaml을 포함하지 않는다. #22의 빌드 파일을 사용하고 dev 설정만 읽기 전용으로 연결한다. 앱 실행 사용자(UID 10001)가 deploy/dev/application-dev.yaml을 읽을 수 있어야 한다.
 
-## 2. 빌드 및 기동
+## 2. 프록시 없이 내부 기동
 
 로컬 확인용 태그는 local이다. 서버 배포 시에는 전체 테스트를 통과한 커밋 SHA를 IMAGE_TAG로 지정한다.
 
@@ -30,7 +30,7 @@ docker compose --env-file .env.dev -f compose.dev.yaml up -d --no-build --wait -
 docker compose --env-file .env.dev -f compose.dev.yaml ps
 ```
 
-MySQL은 앱 계정으로 SELECT 1이 성공해야 준비된 것으로 본다. 앱은 Flyway 실행과 JPA 스키마 검증 후 8080 TCP 연결을 확인한다. TCP 검사만으로 API 동작이나 기동 이후의 DB 가용성을 보장하지 않는다. 두 컨테이너에 호스트 포트 매핑이 없어야 한다.
+MySQL은 앱 계정으로 SELECT 1이 성공해야 준비된 것으로 본다. 앱은 Flyway 실행과 JPA 스키마 검증 후 `GET /health`의 HTTP 200 응답을 검사한다. 인증 없이 조회할 수 있으며 응답은 `{"status":"UP"}`으로 제한한다. 이 경로는 DB 상태를 보장하지 않는다. 두 컨테이너에 호스트 포트 매핑이 없어야 한다.
 
 Linux에서 DB 적용 이력을 확인한다.
 
@@ -38,20 +38,39 @@ Linux에서 DB 적용 이력을 확인한다.
 docker compose --env-file .env.dev -f compose.dev.yaml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -u "$MYSQL_USER" -D "$MYSQL_DATABASE" -e "SELECT version, success FROM flyway_schema_history ORDER BY installed_rank"'
 ```
 
-## 3. 중지와 복구
+## 3. Caddy와 HTTPS 배포
+
+Git, Bash, Docker Compose가 설치된 Linux에서 사용한다. 배포 전 별도 테스트 DB로 전체 빌드를 통과한 커밋을 체크아웃한다. 작업 트리에 변경 사항이 있으면 배포와 롤백이 중단된다. 실행 중에는 같은 작업 트리에서 다른 배포를 시작하지 않는다.
+
+- 로컬 검증은 API_DOMAIN=localhost, CADDY_BIND_IP=127.0.0.1을 유지한다. Caddy 내부 CA는 컨테이너에서만 신뢰한다. 호스트에 루트 인증서를 설치할 필요가 없다.
+- EC2에서는 소유한 개발용 DNS 이름을 API_DOMAIN에 입력한다. 스킴, 포트와 경로는 제외한다. DNS를 연결하고 보안 그룹을 확인한 후 CADDY_BIND_IP=0.0.0.0, HTTP_PORT=80, HTTPS_PORT=443을 사용한다. 외부에서 앱 8080과 MySQL 3306은 열지 않는다.
+- Caddy가 TLS를 종료하고 HTTP를 HTTPS로 전환한다. 공개 도메인의 자동 인증서 발급과 갱신에는 외부 연결이 필요하다. 인증서와 키를 저장하는 caddy-data 볼륨은 삭제하거나 공유하지 않는다.
+- edge 네트워크의 Caddy가 원래 경로를 유지해 app:8080으로 전달한다. 외부 Forwarded, X-Real-IP, X-Forwarded-Prefix는 제거한다. Spring에서 전달 헤더를 일괄 신뢰하지 않는다. #46 통합 시 실제 요청 IP 판정과 위조 헤더 처리를 별도로 검증한다.
 
 ```sh
-docker compose --env-file .env.dev -f compose.dev.yaml down
+# Compose와 Caddy 설정 검사. 임시 검증 컨테이너가 실행된다.
+bash deploy/dev/deploy.sh check
+# 현재 커밋 SHA로 이미지를 빌드한 뒤 MySQL, 앱, Caddy 순서로 기동한다.
+bash deploy/dev/deploy.sh deploy
+docker compose --env-file .env.dev -f compose.dev.yaml -f compose.https.yaml ps
+```
+
+스크립트는 .env.dev의 IMAGE_TAG보다 현재 커밋 SHA를 우선한다. 앱과 Caddy를 재생성하므로 짧은 중단이 발생한다. Caddy 내부에서 인증서와 HTTPS 상태 응답을 확인하며 실패하면 0이 아닌 종료 코드로 끝난다. 공개 DNS, 보안 그룹, 외부 HTTP 리다이렉트 및 HTTPS 응답은 배포 후 외부에서도 확인한다.
+
+## 4. 중지와 복구
+
+```sh
+docker compose --env-file .env.dev -f compose.dev.yaml -f compose.https.yaml down
 ```
 
 - DB는 life-kit-dev 프로젝트의 mysql-data 볼륨에 남는다. 같은 프로젝트명으로 다시 기동한다. 볼륨 삭제 옵션을 사용하지 않는다. MySQL 초기화 변수 변경만으로 기존 계정의 암호가 바뀌지 않는다.
 - 배포 전 개발 DB를 별도 저장소에 백업하고 복원 가능 여부를 확인한다. 볼륨 자체는 백업이 아니다.
-- 장애 시 이전 이미지와 현재 스키마의 호환성을 먼저 확인한다. 호환되면 서버에 남아 있는 이전 태그로 IMAGE_TAG를 변경하고 해당 버전의 설정과 함께 `up -d --no-build --pull never --wait`로 기동한다. 호환되지 않으면 변경을 중단하고 DB 복구 계획을 검토한다.
+- 장애 시 스키마와 설정 호환성을 먼저 확인한다. 호환되면 같은 디렉터리에서 이전 정상 커밋으로 전환 후 `bash deploy/dev/deploy.sh rollback`을 실행한다. 해당 스크립트와 상태 API가 포함된 커밋 및 서버에 보관된 동일 SHA 이미지가 필요하다. 이미지를 다시 빌드하거나 DB를 되돌리지 않는다. 호환되지 않으면 배포를 중단하고 DB 복구 계획을 검토한다.
 - Docker 재시작 정책은 unless-stopped이며 로그는 서비스당 10MB씩 최대 3개를 보관한다. 로그 공유 전 비밀값과 사용자 정보가 없는지 확인한다.
 
 ## 후속 연동
 
-- Caddy는 edge 네트워크에서 app:8080으로만 전달하도록 구성할 예정이다. DB는 내부망에만 둔다. 도메인, HTTPS, HTTP 상태 API, AWS 비용 및 접근 권한 확인은 후속 작업이다.
+- AWS 비용과 접근 권한, 실제 DNS 및 인증서 갱신, 서버 재부팅과 DB 복구는 별도 검증한다.
 - #69 통합 후 배포 출처 https://life-kit-front.vercel.app 에서 HTTPS 직접 호출을 검증한다. 로컬 출처 http://localhost:5173 은 local 프로필만 활성화한 경우에 허용한다. API 경로에 /api/v1을 한 번만 붙인다.
 - #32 통합 시 문자 링크 경로는 /guest/request를 사용한다. 자동 발송과 확인 발송은 꺼 둔다.
 - 현재 main의 PhoneVerificationService는 local에서만 인증을 허용한다. dev에서 인증을 우회하거나 local을 함께 활성화하지 않는다. 실제 가입 흐름은 인증 담당자와 개발 서버용 인증 방식을 합의한 뒤 검증한다.

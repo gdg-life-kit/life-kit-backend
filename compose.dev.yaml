@@ -38,7 +38,7 @@ services:
       mysql:
         condition: service_healthy
     networks: [edge, database]
-    # Caddy 연결 전까지 호스트에 포트를 공개하지 않는다.
+    # 외부 요청은 edge 네트워크의 Caddy를 통해서만 받는다.
     configs:
       - source: dev-profile
         target: /app/config/application-dev.yaml
@@ -61,8 +61,16 @@ services:
       LIFEKIT_SMS_ENABLED: "false"
       LIFEKIT_SMS_CONFIRMATION_ENABLED: "false"
     healthcheck:
-      # TCP 기동 확인 전용. HTTP 상태 API는 후속 단계에서 연결한다.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      # Spring Security까지 통과한 HTTP 200만 정상으로 간주한다.
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r protocol status reason <&3
+          test "$$status" = 200
       interval: 10s
       timeout: 3s
       retries: 9
