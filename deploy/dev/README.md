@@ -2,6 +2,8 @@
 
 API v0.4 연동을 준비하는 개발 서버 구성이다. 저장소 루트에서 Docker Compose v2 이상(기동 대기 옵션 `up --wait` 지원)으로 실행한다. 기본 구성은 포트를 열지 않는다. HTTPS 구성은 Caddy만 노출한다. 두 구성 모두 AWS 리소스를 직접 생성하지 않는다.
 
+시드니 서버의 접속 방법, 기동·중지·재배포 명령과 외부 검증 결과는 [EC2 운영 가이드](EC2.md)를 참고한다. 이미 배포된 서버에서는 초기 설정을 반복하지 않는다.
+
 ## 1. 설정 준비
 
 Linux에서 새 환경을 처음 만들 때만 실행한다.
@@ -70,7 +72,7 @@ docker compose --env-file .env.dev -f compose.dev.yaml -f compose.https.yaml dow
 
 ## 후속 연동
 
-- AWS 비용과 접근 권한, 실제 DNS 및 인증서 갱신, 서버 재부팅과 DB 복구는 별도 검증한다.
+- 시드니 EC2의 DNS 연결과 최초 공개 HTTPS 응답은 확인했다. 비용 알림, 인증서 갱신, 서버 재부팅과 DB 복구는 별도로 확인한다.
 - #69 통합 후 배포 출처 https://life-kit-front.vercel.app 에서 HTTPS 직접 호출을 검증한다. 로컬 출처 http://localhost:5173 은 local 프로필만 활성화한 경우에 허용한다. API 경로에 /api/v1을 한 번만 붙인다.
 - #32 통합 시 문자 링크 경로는 /guest/request를 사용한다. 자동 발송과 확인 발송은 꺼 둔다.
 - 현재 main의 PhoneVerificationService는 local에서만 인증을 허용한다. dev에서 인증을 우회하거나 local을 함께 활성화하지 않는다. 실제 가입 흐름은 인증 담당자와 개발 서버용 인증 방식을 합의한 뒤 검증한다.
