@@ -23,7 +23,7 @@ public class TaskRequestSmsComposer {
                 throw invalidOrigin();
             }
             // URL 쿼리에 토큰을 넣지 않는다. 프론트가 fragment를 읽어 API의 Bearer 헤더에 전달한다.
-            prefix = "[Life Kit] 업무 요청을 확인해 주세요.\n" + uri.resolve("/task-request#token=");
+            prefix = "[Life Kit] 업무 요청을 확인해 주세요.\n" + uri.resolve("/guest/request#token=");
         } catch (URISyntaxException ignored) {
             // 예외 원문에 잘못 입력된 설정값이 포함될 수 있다.
             throw invalidOrigin();

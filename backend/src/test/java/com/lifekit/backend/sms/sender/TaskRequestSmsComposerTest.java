@@ -17,7 +17,7 @@ class TaskRequestSmsComposerTest {
         when(token.forDelivery()).thenReturn(UUID.randomUUID().toString());
         var message = new TaskRequestSmsComposer(origin).compose(token);
         assertThat(message.toString()).isEqualTo("[REDACTED]");
-        assertThat(message.forDelivery().endsWith("\nhttps://front.example/task-request#token="
+        assertThat(message.forDelivery().endsWith("\nhttps://front.example/guest/request#token="
                 + token.forDelivery())).isTrue();
     }
 

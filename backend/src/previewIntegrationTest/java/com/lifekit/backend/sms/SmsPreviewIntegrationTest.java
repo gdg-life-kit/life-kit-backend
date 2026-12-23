@@ -88,7 +88,7 @@ class SmsPreviewIntegrationTest {
         var link = URI.create(body.lines().toList().getLast());
         assertThat(link.getScheme()).isEqualTo("https");
         assertThat(link.getAuthority()).isEqualTo("front.example");
-        assertThat(link.getPath()).isEqualTo("/task-request");
+        assertThat(link.getPath()).isEqualTo("/guest/request");
         assertThat(link.getRawQuery() == null).isTrue();
         assertThat(link.getRawFragment().matches("token=[a-zA-Z0-9_-]{43}")).isTrue();
         return link.getRawFragment().substring("token=".length());
