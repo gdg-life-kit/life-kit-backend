@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.decision.service.DecisionRateLimiter;
+import com.lifekit.backend.preview.service.PreviewRateLimiter;
+import com.lifekit.backend.progress.service.ProgressRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
@@ -60,7 +63,8 @@ class RequestRateLimiterTest {
 
     @TestConfiguration
     @EnableWebMvc
-    @Import({RateLimitService.class, RequestRateLimiter.class, RateLimitExceptionHandler.class, Probe.class,
+    @Import({RateLimitService.class, RequestRateLimiter.class, TaskLinkRateLimiter.class,
+            RateLimitExceptionHandler.class, Probe.class,
             InvalidLinkRateLimitAdvice.class, LinkErrors.class})
     static class Config implements WebMvcConfigurer {
         @Bean
@@ -247,12 +251,19 @@ class RequestRateLimiterTest {
     @RestController
     static class Probe {
         private final RequestRateLimiter limiter;
+        private final PreviewRateLimiter preview;
+        private final DecisionRateLimiter decision;
+        private final ProgressRateLimiter progress;
         final Results starts = new Results();
         final Results records = new Results();
         int decisions;
 
-        Probe(RequestRateLimiter limiter) {
+        Probe(RequestRateLimiter limiter, PreviewRateLimiter preview, DecisionRateLimiter decision,
+              ProgressRateLimiter progress) {
             this.limiter = limiter;
+            this.preview = preview;
+            this.decision = decision;
+            this.progress = progress;
         }
 
         @PostMapping(START)
@@ -271,17 +282,17 @@ class RequestRateLimiterTest {
             if (invalid) {
                 throw new InvalidLink();
             }
-            limiter.checkTaskLink(2);
+            preview.checkTaskLink(2);
             return ResponseEntity.ok().build();
         }
 
         @PostMapping(GUEST + "/decision")
         ResponseEntity<Void> decide(@RequestParam(defaultValue = "false") boolean invalid) {
             if (invalid) {
-                limiter.checkInvalidLink();
+                decision.checkInvalidLink();
                 throw new InvalidLink();
             }
-            limiter.checkTaskLink(2);
+            decision.checkTaskLink(2);
             decisions++;
             return ResponseEntity.ok().build();
         }
@@ -295,7 +306,7 @@ class RequestRateLimiterTest {
             if (ended) {
                 return ResponseEntity.status(410).build();
             }
-            limiter.checkTaskLink(2);
+            progress.checkTaskLink(2);
             limiter.checkTaskLink(2);
             records.execute(key);
             return ResponseEntity.ok().build();
