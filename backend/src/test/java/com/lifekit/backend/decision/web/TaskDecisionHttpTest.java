@@ -15,8 +15,10 @@ import com.lifekit.backend.decision.dto.Decision;
 import com.lifekit.backend.decision.service.TaskDecisionService;
 import com.lifekit.backend.decision.service.TaskRejectionNotifier;
 import jakarta.servlet.http.HttpServletRequest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,8 +45,10 @@ class TaskDecisionHttpTest {
 
     private static final String PATH = "/api/v1/guest/request/decision";
     private static final String CREDENTIAL = "taskLinkCredential";
-    private static final Object LINK_A = new Object();
-    private static final Object LINK_B = new Object();
+    private static final String AUTHORIZATION = "Authorization";
+    private final String linkA = randomBearer();
+    private final String linkB = randomBearer();
+
 
     @Autowired WebApplicationContext context;
     @Autowired HttpServletRequest request;
@@ -60,12 +64,12 @@ class TaskDecisionHttpTest {
     void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-24T14:00:00Z"));
-        // #29 인터셉터 이후의 서버 속성만 대체한다. 실제 헤더나 문자 토큰은 사용하지 않는다.
+        // 권한 대역은 두 가상 헤더만 구분하고 #29 인터셉터의 요청 속성은 건드리지 않는다.
         when(authorizer.authorizeDecision(any())).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
-            Object credential = request.getAttribute(CREDENTIAL);
-            if (credential == LINK_A) return 7L;
-            if (credential == LINK_B) return 8L;
+            String header = request.getHeader(AUTHORIZATION);
+            if (linkA.equals(header)) return 7L;
+            if (linkB.equals(header)) return 8L;
             throw new DecisionException(INVALID_LINK);
         });
         jdbc.update("DELETE FROM test_rejections");
@@ -102,12 +106,19 @@ class TaskDecisionHttpTest {
     }
 
     @Test
+    void missingHeaderCannotBeReplacedByMemberOrRequestParameters() throws Exception {
+        error(body(REJECT), 401, "INVALID_LINK");
+        error(body(REJECT).principal(() -> "member").param(CREDENTIAL, "7"),
+                401, "INVALID_LINK");
+    }
+
+    @Test
     void choosesTaskOnlyFromVerifiedLink() throws Exception {
         mvc.perform(link(ACCEPT).param("tokenId", "8").param("requestId", "rq_b"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.requestId").value("rq_a"));
         assertThat(jdbc.queryForObject("SELECT status FROM handover_tasks WHERE id=4", String.class))
                 .isEqualTo("PENDING");
-        mvc.perform(body(REJECT).requestAttr(CREDENTIAL, LINK_B))
+        mvc.perform(body(REJECT).header(AUTHORIZATION, linkB))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.requestId").value("rq_b"));
         verify(notifier).notifyOwner(4);
         verify(limiter).checkTaskLink(8);
@@ -131,8 +142,9 @@ class TaskDecisionHttpTest {
 
     @Test
     void requiresTaskLinkAndDecisionPermission() throws Exception {
-        error(body(REJECT), 401, "INVALID_LINK");
-        error(body(REJECT).principal(() -> "member").param(CREDENTIAL, "7"), 401, "INVALID_LINK");
+        error(body(REJECT).header(AUTHORIZATION, randomBearer()), 401, "INVALID_LINK");
+        error(body(REJECT).header(AUTHORIZATION, randomBearer())
+                .principal(() -> "member").param(CREDENTIAL, "7"), 401, "INVALID_LINK");
         verify(limiter, times(2)).checkInvalidLink();
         doThrow(new DecisionException(REQUEST_FORBIDDEN)).when(authorizer).authorizeDecision(REJECT);
         error(link(REJECT), 403, "REQUEST_FORBIDDEN");
@@ -145,7 +157,7 @@ class TaskDecisionHttpTest {
         doThrow(new DecisionException(TOO_MANY_REQUESTS)).when(limiter).checkTaskLink(7);
         doThrow(new DecisionException(TOO_MANY_REQUESTS)).when(limiter).checkInvalidLink();
         error(link(REJECT), 429, "TOO_MANY_REQUESTS");
-        error(body(REJECT), 429, "TOO_MANY_REQUESTS");
+        error(body(REJECT).header(AUTHORIZATION, randomBearer()), 429, "TOO_MANY_REQUESTS");
         assertUnchanged();
     }
 
@@ -217,7 +229,7 @@ class TaskDecisionHttpTest {
     }
 
     private MockHttpServletRequestBuilder link(Decision choice) {
-        return body(choice).requestAttr(CREDENTIAL, LINK_A);
+        return body(choice).header(AUTHORIZATION, linkA);
     }
 
     private void error(MockHttpServletRequestBuilder call, int statusCode, String code) throws Exception {
@@ -227,5 +239,12 @@ class TaskDecisionHttpTest {
                 .andExpect(jsonPath("$.message").isNotEmpty())
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain("private-marker", "rq_a", "dummy-a");
+    }
+
+    // #29의 헤더 검사를 통과할 수 있는 일회용 값만 만들고 실제 토큰은 저장하지 않는다.
+    private static String randomBearer() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return "Bearer " + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }
