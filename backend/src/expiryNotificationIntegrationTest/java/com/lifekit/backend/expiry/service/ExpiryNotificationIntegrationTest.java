@@ -67,6 +67,7 @@ class ExpiryNotificationIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class FixedTime {
         @Bean
+        @Primary // 회원 인증용 verificationClock과 함께 실행해도 만료 판정은 고정 시각을 사용한다.
         Clock clock() {
             return Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
         }
