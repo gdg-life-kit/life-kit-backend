@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Life Kit 비상 대리 인계 API
   version: 0.4.0
-  description: 프론트엔드 연동용 계약 · 36개 작업 · API v0.4. 아직 병합 전인 기능을 포함합니다. 개발 서버의 실제 배포 범위는 별도로 확인해 주세요. 예시 값은 테스트용입니다. AUTH-01·02는 현재 local에서만 동작합니다.
+  description: 프론트엔드 연동용 계약 · 36개 작업 · API v0.4. 아직 병합 전인 기능을 포함합니다. 개발 서버의 실제 배포 범위는 별도로 확인해 주세요. 예시 값은 테스트용입니다. 인증번호 발송은 서버 설정에 따라 제한됩니다.
     기존 회원은 DEL-03 수락 후 본인 인증과 DEL-06이 필요합니다. 유효한 대리인 선인증이 있으면 수락 시 연결됩니다.
   x-review-points:
     - 운영 API 주소와 카카오 콜백 등록 확인
@@ -34,12 +34,12 @@ paths:
       tags:
         - 회원 인증
       operationId: sendCode
-      summary: AUTH-01 · 휴대폰 인증번호 요청  [Bearer 없음]
+      summary: AUTH-01 · 휴대폰 인증번호 요청  [수락 후 인증은 회원 JWT]
       description: >-
         **AUTH-01 · 회원가입 · 대리인 본인 인증 → 인증번호 받기**
 
 
-        미로그인 · BE A
+        SIGNUP과 DELEGATE_AUTH는 로그인 없이 요청합니다. DELEGATION_CONFIRM은 수락한 회원의 JWT가 필요합니다.
 
 
         목적과 전화번호를 묶어 관리한다. 재전송 횟수 및 간격을 제한한다. 가입 여부를 노출하지 않는다. DELEGATION_CONFIRM은 인증 대기 요청과 수신자 등록 번호가 일치할 때만
@@ -47,7 +47,10 @@ paths:
 
 
         성공 시 challengeId를 보관하고 expiresAt까지 입력 시간을 표시합니다.
-      security: []
+      # OpenAPI 3.0은 요청 본문의 purpose에 따른 인증 조건을 직접 표현할 수 없습니다.
+      security:
+        - Member: []
+        - {}
       requestBody:
         required: true
         content:
@@ -83,13 +86,21 @@ paths:
                 expiresAt: 2027-01-10T18:03:00+09:00
         "400":
           $ref: "#/components/responses/E400_INVALID_INPUT"
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          $ref: "#/components/responses/E403_FORBIDDEN"
+        "404":
+          $ref: "#/components/responses/E404_NOT_FOUND"
+        "409":
+          $ref: "#/components/responses/E409_DELEGATION_DECIDED"
         "429":
           $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
       x-backend: A
-      x-actor: 미로그인
+      x-actor: 가입·선인증은 미로그인, 수락 후 인증은 수신 회원
       x-api-id: AUTH-01
       x-screen: 회원가입 · 대리인 본인 인증
       x-action: 인증번호 받기
