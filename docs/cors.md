@@ -94,3 +94,30 @@ const response = await fetch(`${apiBase}/auth/login`, {
 ```
 
 실제 배포 후에는 브라우저 개발자 도구에서 허용 출처 응답이 페이지 Origin과 일치하는지, 사전 요청에 이어 실제 요청이 전송되는지 확인한다. 카카오 로그인은 두 요청 사이에 임시 쿠키가 전달되는지도 확인한다. 인증값은 기록하지 않는다.
+
+## 회원 JWT와 문자 링크 통합 검증 (API v0.4)
+
+기본 CI는 두 허용 출처에서 NOTI-01과 LINK-01의 Authorization 사전 요청을 확인한다.
+실제 인증은 선행 PR을 선택적으로 연결한 아래 테스트에서 확인한다. JDK 25와 Docker가 필요하다.
+각 경로는 해당 브랜치의 backend 폴더로 바꾼다. 기본 빌드와 같은 디렉터리에서 동시에 실행하지 않는다.
+
+| Gradle 속성 | 테스트에서 사용하는 코드 |
+|---|---|
+| securityBackend (#73) | 회원·문자 링크 필터 체인 |
+| notificationBackend (#27) | 회원 알림 조회 |
+| linkBackend (#29) | 업무 토큰 발급·인증 |
+| previewBackend (#52) | 업무 요청 요약 조회 |
+| rateBackend (#46) | 링크별 요청 제한과 참조 스키마 |
+
+```powershell
+.\gradlew.bat test --tests '*CorsAuthIntegrationTest' -I gradle/cors-auth-integration.gradle '-PsecurityBackend=../../life-kit-backend-security-73/backend' '-PnotificationBackend=../../life-kit-backend-notifications-27/backend' '-PlinkBackend=../../life-kit-backend-task-link-29/backend' '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' '-PrateBackend=../../life-kit-backend-rate-limit-46/backend' --max-workers=2 --console=plain
+```
+
+테스트는 dev 단독 프로필과 127.0.0.1의 임의 포트, MySQL Testcontainers를 사용한다.
+#15의 jwtDecoder가 없을 때만 테스트 전용 검증기로 로그인 JWT의 서명·발급자·시간을 검사한다.
+세션 회수는 #15 통합 후 별도로 검증한다. 실제 문자 발송이나 배포 서버 호출은 없다.
+
+- 허용된 출처에는 인증 성공(200), 토큰 교차 사용(401), 회수된 링크(410), 요청 제한(429) 응답 모두 해당 출처 하나만 반환한다. 쿠키와 자격 증명 허용 헤더는 없다.
+- 비허용 출처의 사전 요청과 실제 요청은 403이며 허용 출처 헤더가 없다. 정상 토큰을 보내도 마찬가지다.
+- LINK-01 한도는 테스트에서만 토큰당 2회로 줄였다. 사전 요청과 비허용 출처 요청 후에도 두 번 조회할 수 있어야 한다.
+- HTTP 테스트는 두 프론트 주소를 Origin 헤더로 전달한다. 배포 후 실제 브라우저와 프록시를 거치는 확인은 별도다.

@@ -60,6 +60,21 @@ class DevCorsSecurityTest {
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {LOCAL, "https://life-kit-front.vercel.app"})
+    void permitsBearerPreflightForBothAuthenticationChains(String origin) throws Exception {
+        for (String path : new String[]{"/api/v1/me/notifications", "/api/v1/guest/request"}) {
+            mvc.perform(options(path).header(ORIGIN, origin)
+                            .header(ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                            .header(ACCESS_CONTROL_REQUEST_HEADERS, "Authorization"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin))
+                    .andExpect(header().string(ACCESS_CONTROL_ALLOW_HEADERS, "Authorization"))
+                    .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS))
+                    .andExpect(header().doesNotExist(SET_COOKIE));
+        }
+    }
+
     @Test
     void localFrontendStillRequiresAuthorization() throws Exception {
         mvc.perform(get("/api/v1/me").header(ORIGIN, LOCAL))
