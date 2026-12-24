@@ -57,6 +57,25 @@ foreach ($origin in 'http://localhost:5173', 'https://life-kit-front.vercel.app'
 
 앞의 두 요청은 200과 각각의 Origin에 일치하는 Access-Control-Allow-Origin, Max-Age 600을 기대한다. 마지막 요청은 403이며 허용 헤더가 없어야 한다. 실제 프론트에서도 응답을 읽을 수 있는지 확인한다.
 
+## 일반 회원 로그인 직접 호출 (AUTH-04)
+
+`POST /api/v1/auth/login`은 회원 JWT 발급 경로다. 기존 테스트 계정의 `phone`과 `password`를 JSON으로 전달하고 Bearer 헤더나 교차 출처 쿠키를 추가하지 않는다. 브라우저가 Origin과 OPTIONS 사전 요청을 처리한다.
+
+```javascript
+// apiBase는 /api/v1까지 포함하며 끝에 슬래시를 붙이지 않는다.
+const response = await fetch(`${apiBase}/auth/login`, {
+  method: "POST",
+  credentials: "omit",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ phone, password })
+});
+```
+
+- 허용된 출처는 200 응답에서 `accessToken`, `expiresAt`, `member`를 읽을 수 있다. 응답 본문이나 인증 정보를 로그에 남기지 않는다.
+- 400(입력 오류), 401(계정 정보 불일치), 429(요청 제한) 응답에도 요청 출처와 일치하는 허용 헤더가 있어 프론트에서 오류 코드를 읽을 수 있다. 동일 번호의 요청 제한은 출처를 바꿔도 유지된다.
+- 허용 목록 밖의 출처는 사전 요청과 직접 보낸 POST 모두 403이며 허용 헤더가 없다. 브라우저에서는 CORS 오류로 표시될 수 있다.
+- 위 PowerShell 예제에서 경로를 `/auth/login`으로, 요청 헤더 목록을 `content-type`으로 바꾸면 로그인 사전 요청도 확인할 수 있다.
+
 ## 허용 범위
 
 | API 경로 | 사전 요청의 대상 메서드 | 교차 출처 쿠키 허용 |
@@ -68,7 +87,7 @@ foreach ($origin in 'http://localhost:5173', 'https://life-kit-front.vercel.app'
 
 ## 검증
 
-`backend`에서 JDK 25로 다음 명령을 실행한다.
+[CI 가이드](ci.md)에 따라 일회용 MySQL, JWT 키 및 테스트 환경변수를 준비하고 `backend`에서 JDK 25로 다음 명령을 실행한다. `LoginCorsIntegrationTest`는 `TEST_DB_URL`이 MySQL의 `life_kit_test`를 가리킬 때만 실행된다. dev 단독 프로필로 루프백 임의 포트에 서버를 띄우고 두 프론트 출처를 Origin 헤더로 지정한다. AWS나 실제 프론트에는 연결하지 않는다.
 
 ```powershell
 .\gradlew.bat test --tests '*Cors*Test'
