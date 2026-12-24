@@ -10,8 +10,10 @@ import com.lifekit.backend.work.repository.TaskWorkRepository.Snapshot;
 import com.lifekit.backend.work.web.TaskWorkController;
 import com.lifekit.backend.work.web.WorkExceptionHandler;
 import jakarta.servlet.http.HttpServletRequest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,8 +42,10 @@ class TaskWorkHttpTest {
 
     private static final String PATH = "/api/v1/guest/request/work";
     private static final String CREDENTIAL = "taskLinkCredential";
-    private static final Object LINK_A = new Object();
-    private static final Object LINK_B = new Object();
+    private static final String AUTHORIZATION = "Authorization";
+    private final String linkA = randomBearer();
+    private final String linkB = randomBearer();
+
 
     @Autowired WebApplicationContext context;
     @Autowired HttpServletRequest request;
@@ -55,12 +59,12 @@ class TaskWorkHttpTest {
     void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-24T14:00:00Z"));
-        // #29 인터셉터가 전달한 서버 속성을 대체한다. 업무 잠금은 #44의 열람 트랜잭션부터 시작한다.
+        // 권한 대역은 두 가상 헤더만 구분하고 #29 인터셉터의 요청 속성은 건드리지 않는다.
         when(tokens.resolveTokenId()).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            Object credential = request.getAttribute(CREDENTIAL);
-            if (credential == LINK_A) return 31L;
-            if (credential == LINK_B) return 32L;
+            String header = request.getHeader(AUTHORIZATION);
+            if (linkA.equals(header)) return 31L;
+            if (linkB.equals(header)) return 32L;
             throw new WorkException(WorkException.Code.INVALID_LINK);
         });
         when(decryptor.decrypt(any())).thenAnswer(call -> {
@@ -111,7 +115,7 @@ class TaskWorkHttpTest {
         }
         verify(tokens, times(2)).resolveTokenId();
         assertThat(jdbc.queryForList("SELECT token_id FROM test_reads", Long.class)).containsExactly(31L, 31L);
-        mvc.perform(get(PATH).requestAttr(CREDENTIAL, LINK_B))
+        mvc.perform(get(PATH).header(AUTHORIZATION, linkB))
                 .andExpect(jsonPath("$.requestId").value("task_b"))
                 .andExpect(jsonPath("$.sharedInfo[0].value").value("값-b"))
                 .andExpect(jsonPath("$.records[0].note").value("별도 기록"));
@@ -120,6 +124,7 @@ class TaskWorkHttpTest {
 
     @Test
     void memberOrQueryParametersCannotReplaceCredential() throws Exception {
+        error(get(PATH).header(AUTHORIZATION, randomBearer()), 401, "INVALID_LINK");
         error(get(PATH), 401, "INVALID_LINK");
         error(get(PATH).principal(() -> "member").param("tokenId", "31").param(CREDENTIAL, "31"),
                 401, "INVALID_LINK");
@@ -182,7 +187,7 @@ class TaskWorkHttpTest {
     }
 
     private MockHttpServletRequestBuilder link() {
-        return get(PATH).requestAttr(CREDENTIAL, LINK_A);
+        return get(PATH).header(AUTHORIZATION, linkA);
     }
 
     private void error(MockHttpServletRequestBuilder call, int statusCode, String code) throws Exception {
@@ -200,5 +205,12 @@ class TaskWorkHttpTest {
 
     private int reads() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM test_reads", Integer.class);
+    }
+
+    // #29의 헤더 검사를 통과할 수 있는 일회용 값만 만들고 실제 토큰은 저장하지 않는다.
+    private static String randomBearer() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return "Bearer " + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }
