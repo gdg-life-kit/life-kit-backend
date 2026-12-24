@@ -128,7 +128,7 @@ public class HandoverStartService {
             for (SourceField field : grouped.getOrDefault(task.id(), List.of())) {
                 // 같은 생활 정보라도 업무마다 별도 암호화 문맥을 부여한다.
                 String uid = UUID.randomUUID().toString();
-                var encrypted = cipher.getObject().reencrypt(link.ownerId(), field, uid);
+                var encrypted = cipher.getObject().reencrypt(taskId, field, uid);
                 repository.snapshot(taskId, field.entryId(), uid, encrypted);
             }
             requests.add(Started.Request.initial(requestId, task.title(), task.name(), task.until()));

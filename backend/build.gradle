@@ -42,3 +42,12 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// #19의 실제 암호화 서비스에는 테스트 실행마다 별도 키를 주입한다.
+tasks.withType(Test).configureEach {
+    doFirst {
+        def key = new byte[32]
+        new java.security.SecureRandom().nextBytes(key)
+        environment 'LIFE_KIT_DATA_KEY', key.encodeBase64().toString()
+    }
+}

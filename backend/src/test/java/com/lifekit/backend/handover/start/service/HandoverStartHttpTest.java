@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.life.service.LifeEncryptionService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -46,12 +47,14 @@ class HandoverStartHttpTest {
 
     @MockitoBean StartRateLimiter limiter;
     @Autowired JdbcTemplate jdbc;
+    @Autowired LifeEncryptionService encryption;
     @Autowired WebApplicationContext context;
     @MockitoBean Clock clock;
     private MockMvc mvc;
 
     @BeforeEach
     void prepare() {
+        StartTestConfig.encryptSource(jdbc, encryption);
         // 보안 필터 이후의 인증 주체를 주입한다. 요청별 서비스 트랜잭션은 실제로 커밋하거나 롤백한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-01T14:59:30Z"));

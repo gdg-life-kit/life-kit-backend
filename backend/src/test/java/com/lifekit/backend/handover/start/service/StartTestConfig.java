@@ -2,6 +2,7 @@ package com.lifekit.backend.handover.start.service;
 
 import static com.lifekit.backend.handover.start.service.StartException.Code.IDEMPOTENCY_KEY_REUSED;
 
+import com.lifekit.backend.life.service.LifeEncryptionService;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,14 +16,10 @@ class StartTestConfig {
         return (id, phone) -> jdbc.update("INSERT INTO test_sms VALUES (?, ?, 'QUEUED')", id, phone);
     }
 
-    @Bean
-    SnapshotCipher cipher() {
-        return (owner, field, uid) -> {
-            if (field.valueCiphertext() == null) {
-                throw new IllegalStateException("invalid source");
-            }
-            return new SnapshotCipher.Encrypted("label-" + uid, "value-" + uid);
-        };
+    static void encryptSource(JdbcTemplate jdbc, LifeEncryptionService encryption) {
+        jdbc.update("UPDATE life_entries SET label_ciphertext=?, value_ciphertext=? WHERE id=51",
+                encryption.encrypt("공유 항목", "user_a:le_A:label"),
+                encryption.encrypt("공유 값", "user_a:le_A:value"));
     }
 
     @Bean

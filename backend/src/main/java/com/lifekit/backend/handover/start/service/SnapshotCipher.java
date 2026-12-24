@@ -19,5 +19,5 @@ public interface SnapshotCipher {
     }
 
     // #16의 원본 문맥을 검증하고 #54가 읽을 사본 UID와 필드 종류에 맞춰 재암호화한다.
-    Encrypted reencrypt(long ownerId, SourceField field, String snapshotUid);
+    Encrypted reencrypt(long taskId, SourceField field, String snapshotUid);
 }

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.lifekit.backend.handover.start.dto.StartInput;
 import com.lifekit.backend.handover.start.dto.Started;
+import com.lifekit.backend.life.service.LifeEncryptionService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -41,6 +42,7 @@ class HandoverStartIntegrationTest {
 
     @Autowired HandoverStartService service;
     @Autowired JdbcTemplate jdbc;
+    @Autowired LifeEncryptionService encryption;
     @Autowired JsonMapper json;
     @MockitoBean Clock clock;
     @MockitoBean StartRateLimiter limiter;
@@ -51,7 +53,13 @@ class HandoverStartIntegrationTest {
 
     @BeforeEach
     void prepare() {
+        StartTestConfig.encryptSource(jdbc, encryption);
         when(clock.instant()).thenReturn(DEADLINE.minusSeconds(30));
+        jdbc.update("DELETE FROM users");
+        jdbc.update("""
+                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (1, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW())
+                """);
     }
 
     @Test
@@ -69,8 +77,13 @@ class HandoverStartIntegrationTest {
         assertThat(count("test_sms WHERE status='QUEUED'")).isEqualTo(3);
         assertThat(count("test_sms WHERE destination='dummyA'")).isEqualTo(2);
         assertThat(count("handover_task_fields")).isEqualTo(2);
-        assertThat(count("handover_task_fields WHERE life_entry_id=51 AND label_ciphertext=CONCAT('label-',snapshot_uid)"
-                + " AND value_ciphertext=CONCAT('value-',snapshot_uid)")).isEqualTo(2);
+        var rows = jdbc.queryForList("SELECT * FROM handover_task_fields WHERE life_entry_id=51");
+        assertThat(rows).hasSize(2);
+        for (var row : rows) {
+            String prefix = "handover:" + row.get("handover_task_id") + ":" + row.get("snapshot_uid") + ":";
+            assertThat(encryption.decrypt((String) row.get("label_ciphertext"), prefix + "label")).isEqualTo("공유 항목");
+            assertThat(encryption.decrypt((String) row.get("value_ciphertext"), prefix + "value")).isEqualTo("공유 값");
+        }
         String body = json.writeValueAsString(result);
         assertThat(body).contains("ACTIVE", "PENDING", "QUEUED", "nameA", "+09:00")
                 .doesNotContain("internal", "dummy", "source", "tk_", "ownerId", "snapshot", key);
@@ -180,6 +193,14 @@ class HandoverStartIntegrationTest {
             jdbc.execute("ALTER TABLE " + parts[0] + " DROP CHECK fail_step");
         }
         assertThat(start().requests()).hasSize(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"other:le_A:value", "user_a:other:value", "user_a:le_A:label"})
+    void mismatchedSourceContextRollsBackRequestsAndSms(String context) {
+        jdbc.update("UPDATE life_entries SET value_ciphertext=? WHERE id=51", encryption.encrypt("값", context));
+        reject(INTERNAL_ERROR, this::start);
+        assertEmpty();
     }
 
     @Test
