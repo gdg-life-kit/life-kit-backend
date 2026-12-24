@@ -24,7 +24,22 @@ public interface AccessLogRepository extends Repository<AccessLog, Long> {
         LocalDateTime getAccessRevokedAt();
     }
 
-    // #29에서 식별된 내부 토큰 ID만 기준으로 업무를 찾는다. 종료·회수와 경합하면 잠금 후 상태를 읽는다.
+    // 종료·만료와 동일하게 인계를 먼저 잠근다. 토큰부터 잠그면 업무를 회수하는 트랜잭션과 교착될 수 있다.
+    default Optional<Target> lockTarget(long tokenId) {
+        return lockHandover(tokenId).flatMap(id -> lockTargetInHandover(tokenId, id));
+    }
+
+    // 하위 쿼리는 인계 ID만 찾는다. 종료된 인계도 거부 이력을 남기기 위해 조회한다.
+    @Query(value = """
+            SELECT id FROM handovers WHERE id = (
+                SELECT r.handover_id FROM task_access_tokens k
+                JOIN handover_tasks t ON t.id = k.handover_task_id
+                JOIN handover_recipients r ON r.id = t.handover_recipient_id
+                WHERE k.id = :tokenId
+            ) FOR SHARE
+            """, nativeQuery = true)
+    Optional<Long> lockHandover(long tokenId);
+
     // 해제된 연결도 결과에 남겨야 식별 가능한 거부 요청에 실패 기록을 남길 수 있다.
     @Query(value = """
             SELECT t.id AS taskId, h.status AS handoverStatus, t.status AS taskStatus,
@@ -39,8 +54,8 @@ public interface AccessLogRepository extends Repository<AccessLog, Long> {
             JOIN handover_recipients r ON r.id = t.handover_recipient_id
             JOIN handovers h ON h.id = r.handover_id
             LEFT JOIN delegations d ON d.id = h.delegation_id
-            WHERE k.id = :tokenId
+            WHERE k.id = :tokenId AND h.id = :handoverId
             FOR SHARE
             """, nativeQuery = true)
-    Optional<Target> lockTarget(long tokenId);
+    Optional<Target> lockTargetInHandover(long tokenId, long handoverId);
 }

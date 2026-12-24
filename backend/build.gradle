@@ -41,3 +41,21 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// #21 통합 전에는 회원 테스트의 빈 로컬 DB에도 열람 기록 엔티티 검증용 스키마가 필요하다.
+// 운영 리소스와 별도 Testcontainers의 @Sql에는 적용하지 않는다.
+def accessLogTestDb = System.getenv('TEST_DB_URL')
+if (accessLogTestDb ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/ &&
+        accessLogTestDb == System.getenv('DB_URL') && !System.getenv('SPRING_DATASOURCE_URL') &&
+        !System.getenv('SPRING_FLYWAY_URL') && !providers.gradleProperty('backendBPending').isPresent() &&
+        !providers.gradleProperty('handoverMigrations').isPresent()) {
+    tasks.named('processTestResources') {
+        into('db/accesslog-test') {
+            from('src/test/resources/accesslog/references.sql') { rename { 'V1400__test_access_references.sql' } }
+            from('db/pending/create_access_logs.sql') { rename { 'V1401__test_access_logs.sql' } }
+        }
+    }
+    tasks.named('test') {
+        systemProperty 'spring.flyway.locations', 'classpath:db/migration,classpath:db/accesslog-test'
+    }
+}
