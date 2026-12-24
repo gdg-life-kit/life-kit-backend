@@ -32,7 +32,7 @@
 - 경로 테스트는 검증기 대역과 테스트 컨트롤러로 11개 경로의 분리, 중복 헤더 거절, 미연동 시 차단을 확인한다.
 - 로그인 통합 테스트는 격리 MySQL의 `life_kit_test`를 가리키는 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`가 필요하다. URL 조건이 맞지 않으면 건너뛰므로 결과에서 실행 여부를 확인한다.
 - `LoginJwtSecurityTest`는 임시 키와 트랜잭션 내 가상 회원으로 로그인한다. 발급받은 JWT로 인계 목록 조회와 알림 읽음 경로의 인증 주체를 확인한다. 업무 처리는 테스트 컨트롤러로 대체한다. 잘못된 발급자·대상, 만료, 인증 헤더 누락은 401이어야 한다.
-- #15의 `jwtDecoder`가 없을 때만 이 테스트에서 Nimbus 검증기를 등록한다. 실제 앱은 검증기가 없으면 회원 요청을 차단한다. 세션 회수와 회원 상태는 #15 연동 후 확인한다. 문자 링크 경로는 #29 미연동 시 403이며 실제 링크 인증과 업무 API를 연결한 뒤에는 회원 JWT에 401을 기대한다.
+- #15의 `jwtDecoder`가 없을 때만 이 테스트에서 Nimbus 검증기를 등록한다. 실제 앱은 검증기가 없으면 회원 요청을 차단한다. 세션 회수와 회원 상태는 아래 별도 통합 테스트에서 #15와 함께 검증한다. 문자 링크 경로는 #29 미연동 시 403이며 실제 링크 인증과 업무 API를 연결한 뒤에는 회원 JWT에 401을 기대한다.
 
 실제 연동 시에는 격리 DB, 임시 키와 대체 발송기를 사용한다. 모의 회원 주체를 직접 주입하지 않고 전체 Spring Security 필터를 거쳐 다음을 확인한다.
 
@@ -40,3 +40,25 @@
 2. 발급한 업무 토큰으로 요약 조회·수락·상세 열람·기록을 실행한다. 종료 후 링크 접근은 차단돼야 한다.
 3. JWT를 문자 링크에 보내면 401 INVALID_LINK, 문자 토큰을 회원 API에 보내면 401 AUTH_REQUIRED가 반환돼야 한다. #46 요청 제한을 초과한 경우에는 429가 우선할 수 있다.
 4. 허용 출처의 사전 요청과 실제 요청, 비허용 출처 차단, 상태 확인 API를 함께 검사한다.
+
+## 회원 세션과 문자 링크 회수 통합 테스트
+
+`sessionBoundaryTest`는 #73 단독 빌드와 별도로 실행한다. 회원 로그인과 #15의 실제 JWT 검증기·세션 API, #30 문자 인증, 인계·알림·업무 API와 #21의 `prepareHandoverSchema`가 포함된 통합 사본이 필요하다. Docker를 실행하고 해당 사본의 `backend`에서 아래 경로를 바꿔 실행한다.
+
+```powershell
+$securityBackend = '<#73 작업 트리의 backend 경로>'
+$migrations = '<#33의 src/main/resources/db/migration 경로>'
+.\gradlew.bat -I "$securityBackend/src/sessionBoundaryTest/session.gradle" "-PhandoverMigrations=$migrations" "-PbackendBPending=db/pending" sessionBoundaryTest
+```
+
+#33의 V1~V8과 통합 사본의 대기 SQL을 일회용 MySQL 8.4에 적용한다. 별도 Flyway URL은 사용하지 않는다. 임시 키와 가상 회원을 사용하고 실제 발송 없이 업무 토큰을 발급한다. MockMvc는 실제 Spring Security 필터와 컨트롤러를 통과하며 로그인과 로그아웃을 별도 요청으로 실행한다.
+
+| 조건 | 확인할 결과 |
+|---|---|
+| 같은 회원의 두 세션 중 하나만 로그아웃 | 해당 JWT로 HAND-01~05·NOTI-01~02 및 내 정보 조회 시 401. 다른 세션은 인계 목록·알림 조회 가능. 문자 링크는 요약 조회·수락 가능 |
+| 로그인 후 회원 상태를 WITHDRAWN으로 변경 | 이전 JWT를 회원 전용 7개 경로에서 거절 |
+| JWT와 업무 토큰을 서로 바꿔 전송 | 회원 경로는 401 AUTH_REQUIRED, LINK-01~04는 401 INVALID_LINK |
+| 두 종류의 Authorization 헤더를 함께 전송 | 순서와 관계없이 양쪽에서 401. 업무 상태·진행 기록 유지 |
+| 같은 담당자의 업무 중 한 건만 링크 회수 | 해당 LINK-01~04만 410 ACCESS_ENDED. 다른 업무의 요약 조회와 회원 세션 유지 |
+
+실행 범위는 API 인증 경계다. 프론트엔드의 로그아웃 시 저장소 삭제, 실제 문자 수신과 배포 프록시 동작은 별도 검증한다.
