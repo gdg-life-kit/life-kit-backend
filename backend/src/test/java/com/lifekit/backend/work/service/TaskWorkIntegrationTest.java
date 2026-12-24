@@ -3,11 +3,12 @@ package com.lifekit.backend.work.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lifekit.backend.life.service.LifeEncryptionService;
 import com.lifekit.backend.work.dto.WorkResponse.SharedField;
-import com.lifekit.backend.work.repository.TaskWorkRepository.Snapshot;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,15 +48,19 @@ class TaskWorkIntegrationTest {
     @Autowired PlatformTransactionManager manager;
     @MockitoBean Clock clock;
 
-    @MockitoBean SnapshotDecryptor decryptor;
+    @Autowired LifeEncryptionService encryption;
+    @MockitoSpyBean SnapshotDecryptor decryptor;
+
+    private void saveField(int id, long taskId, Long original, String name) {
+        var uid = UUID.randomUUID().toString();
+        var prefix = "handover:" + taskId + ":" + uid + ":";
+        jdbc.update("INSERT INTO handover_task_fields VALUES (?, ?, ?, ?, ?, ?)", id, taskId, original, uid,
+                encryption.encrypt("항목-" + name, prefix + "label"), encryption.encrypt("값-" + name, prefix + "value"));
+    }
 
     @BeforeEach
     void prepare() {
         when(clock.instant()).thenReturn(NOW.toInstant(ZoneOffset.UTC));
-        when(decryptor.decrypt(any())).thenAnswer(call -> {
-            Snapshot snapshot = call.getArgument(0);
-            return new SharedField("항목-" + snapshot.uid(), "값-" + snapshot.uid());
-        });
         jdbc.update("DELETE FROM test_reads");
         jdbc.update("DELETE FROM task_progress_logs");
         jdbc.update("DELETE FROM handover_task_fields");
@@ -68,11 +74,9 @@ class TaskWorkIntegrationTest {
                 """, END, END);
         jdbc.update("INSERT INTO task_access_tokens VALUES (31, 1, ?, NULL), (32, 2, ?, NULL)",
                 END.minusMinutes(10), END);
-        jdbc.update("""
-                INSERT INTO handover_task_fields VALUES
-                (2, 1, 11, 'b', 'label-b', 'value-b'), (1, 1, NULL, 'a', 'label-a', 'value-a'),
-                (3, 2, 12, 'c', 'label-c', 'value-c')
-                """);
+        saveField(2, 1, 11L, "b");
+        saveField(1, 1, null, "a");
+        saveField(3, 2, 12L, "c");
         jdbc.update("""
                 INSERT INTO task_progress_logs VALUES
                 (3, 1, 'NOTE', '둘', ?), (1, 1, 'COMPLETE', NULL, ?),
@@ -88,8 +92,7 @@ class TaskWorkIntegrationTest {
         var work = service.read(31);
         assertThat(work.sharedInfo()).containsExactly(
                 new SharedField("항목-a", "값-a"), new SharedField("항목-b", "값-b"));
-        verify(decryptor).decrypt(new Snapshot("a", "label-a", "value-a"));
-        verify(decryptor).decrypt(new Snapshot("b", "label-b", "value-b"));
+        verify(decryptor, times(2)).decrypt(argThat(field -> field.taskId() == 1));
         verifyNoMoreInteractions(decryptor);
 
         var body = json.readTree(json.writeValueAsString(work));
@@ -133,8 +136,15 @@ class TaskWorkIntegrationTest {
 
     @Test
     void partialDecryptionCannotProduceSuccessfulRead() {
-        doThrow(new IllegalStateException("value-b")).when(decryptor).decrypt(new Snapshot("b", "label-b", "value-b"));
+        jdbc.update("UPDATE handover_task_fields SET value_ciphertext=label_ciphertext WHERE id=2");
         assertThatThrownBy(() -> service.read(31)).hasMessage("INTERNAL_ERROR").hasNoCause();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reads", Integer.class)).isZero();
+    }
+
+    @Test
+    void movedSnapshotCannotBeReadByAnotherTask() {
+        jdbc.update("UPDATE handover_task_fields SET handover_task_id=2 WHERE id=1");
+        assertThatThrownBy(() -> service.read(32)).hasMessage("INTERNAL_ERROR").hasNoCause();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM test_reads", Integer.class)).isZero();
     }
 

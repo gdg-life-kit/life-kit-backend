@@ -85,7 +85,7 @@ class TaskWorkServiceTest {
 
     @Test
     void rejectsInvalidFieldsAndDoesNotPrintSensitiveValues() {
-        var snapshot = new Snapshot("test-uid", "test-label", "test-value");
+        var snapshot = new Snapshot(1, "test-uid", "test-label", "test-value");
         var field = new SharedField("test-label", "test-value");
         var entry = new Entry(Type.NOTE, "test-note", END.atOffset(ZoneOffset.UTC));
         var work = new WorkResponse("test-id", "test-title", WorkResponse.Status.ACCEPTED,
