@@ -28,7 +28,7 @@ class ProgressSharedInfoReaderTest {
     private final Clock clock = mock(Clock.class);
     private final Instant now = Instant.parse("2027-01-24T14:59:59Z");
     private final LocalDateTime end = LocalDateTime.ofInstant(now.plusSeconds(1), ZoneOffset.UTC);
-    private final Snapshot snapshot = new Snapshot("uid", "encrypted-label", "encrypted-value");
+    private final Snapshot snapshot = new Snapshot(3, "uid", "encrypted-label", "encrypted-value");
 
     private ProgressSharedInfoReader reader(String status, SnapshotDecryptor decryptor) {
         var beans = new DefaultListableBeanFactory();

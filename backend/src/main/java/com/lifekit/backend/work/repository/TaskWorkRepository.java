@@ -47,7 +47,7 @@ public class TaskWorkRepository {
                 tokenId, taskId).stream().findFirst();
     }
 
-    public record Snapshot(String uid, String labelCiphertext, String valueCiphertext) {
+    public record Snapshot(long taskId, String uid, String labelCiphertext, String valueCiphertext) {
         @Override
         public String toString() {
             return "Snapshot[redacted]";
@@ -60,7 +60,7 @@ public class TaskWorkRepository {
                 SELECT snapshot_uid, label_ciphertext, value_ciphertext
                 FROM handover_task_fields WHERE handover_task_id = ?
                 ORDER BY id FOR SHARE
-                """, (rs, row) -> new Snapshot(rs.getString("snapshot_uid"),
+                """, (rs, row) -> new Snapshot(taskId, rs.getString("snapshot_uid"),
                 rs.getString("label_ciphertext"), rs.getString("value_ciphertext")), taskId);
     }
 

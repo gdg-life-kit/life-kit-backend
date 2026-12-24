@@ -1,14 +1,13 @@
 package com.lifekit.backend.progress;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.decision.service.TaskRejectionNotifier;
-import com.lifekit.backend.work.dto.WorkResponse;
-import com.lifekit.backend.work.service.SnapshotDecryptor;
-import com.lifekit.backend.work.repository.TaskWorkRepository;
+import com.lifekit.backend.handover.start.repository.StartSourceRepository.SourceField;
+import com.lifekit.backend.handover.start.service.SnapshotCipher;
+import com.lifekit.backend.life.service.LifeEncryptionService;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService.IssuedToken;
 import java.time.LocalDateTime;
@@ -58,7 +57,8 @@ class ProgressWorkIntegrationTest {
     @Autowired JsonMapper json;
     @Autowired TaskAccessTokenService tokens;
     @MockitoBean TaskRejectionNotifier notifier;
-    @MockitoBean SnapshotDecryptor decryptor;
+    @Autowired LifeEncryptionService encryption;
+    @Autowired SnapshotCipher cipher;
     private MockMvc mvc;
     private IssuedToken first;
     private IssuedToken second;
@@ -66,11 +66,6 @@ class ProgressWorkIntegrationTest {
     @BeforeEach
     void prepare(@Autowired WebApplicationContext context) {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        // #16 복호화 경계만 대체한다. 원본 생활 정보가 삭제된 사본도 업무별로 조회해야 한다.
-        when(decryptor.decrypt(any())).thenAnswer(call -> {
-            TaskWorkRepository.Snapshot snapshot = call.getArgument(0);
-            return new WorkResponse.SharedField(snapshot.uid(), "value-" + snapshot.uid());
-        });
         first = issue(11);
         second = issue(12);
     }
@@ -81,9 +76,14 @@ class ProgressWorkIntegrationTest {
                 INSERT INTO handover_tasks (id, handover_recipient_id, public_id, title, status, share_until)
                 VALUES (?, 1, ?, '업무', 'PENDING', ?)
                 """, id, "rq_" + id, until);
-        jdbc.update("""
-                INSERT INTO handover_task_fields VALUES (?, ?, NULL, ?, 'encoded-label', 'encoded-value')
-                """, id, id, "field-" + id);
+        String uid = UUID.randomUUID().toString();
+        var source = new SourceField(id, 7, 11, "le_A",
+                encryption.encrypt("field-" + id, "user_a:le_A:label"),
+                encryption.encrypt("value-field-" + id, "user_a:le_A:value"));
+        var snapshot = cipher.reencrypt(id, source, uid);
+        // 원본 삭제 후에는 인계 당시 사본만으로 응답할 수 있어야 한다.
+        jdbc.update("INSERT INTO handover_task_fields VALUES (?, ?, NULL, ?, ?, ?)",
+                id, id, uid, snapshot.label(), snapshot.value());
         return tokens.issue(id, until);
     }
 
@@ -110,7 +110,7 @@ class ProgressWorkIntegrationTest {
     private JsonNode created(IssuedToken token, String key, String body) throws Exception {
         var response = record(token, key, body).andExpect(status().isCreated()).andReturn().getResponse();
         var result = json.readTree(response.getContentAsByteArray());
-        assertThat(result.toString()).doesNotContain("encoded-", "snapshot_uid");
+        assertThat(result.toString()).doesNotContain("v1:", "snapshot_uid");
         return result;
     }
 
@@ -140,7 +140,7 @@ class ProgressWorkIntegrationTest {
     void sameRecipientAndKeyCannotMixSnapshots() throws Exception {
         String key = UUID.randomUUID().toString();
         record(first, key, NOTE).andExpect(status().isForbidden());
-        verifyNoInteractions(decryptor);
+        assertThat(reads()).isZero();
         decide(first, "ACCEPT").andExpect(status().isOk());
         decide(second, "ACCEPT").andExpect(status().isOk());
         var a = created(first, key, NOTE);
@@ -157,10 +157,12 @@ class ProgressWorkIntegrationTest {
     void decryptionFailureRollsBackCompletionAndAllowsRetry() throws Exception {
         decide(first, "ACCEPT").andExpect(status().isOk());
         String key = UUID.randomUUID().toString();
-        doThrow(new IllegalStateException()).doReturn(new WorkResponse.SharedField("label", "value"))
-                .when(decryptor).decrypt(any());
+        String original = jdbc.queryForObject("SELECT value_ciphertext FROM handover_task_fields WHERE id=11",
+                String.class);
+        jdbc.update("UPDATE handover_task_fields SET value_ciphertext=label_ciphertext WHERE id=11");
         record(first, key, COMPLETE).andExpect(status().isInternalServerError());
         assertUnchanged();
+        jdbc.update("UPDATE handover_task_fields SET value_ciphertext=? WHERE id=11", original);
         created(first, key, COMPLETE);
     }
 

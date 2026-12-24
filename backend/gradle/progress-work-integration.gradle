@@ -9,6 +9,12 @@ rootProject { project ->
         suite.runtimeClasspath = suite.output + project.sourceSets.main.output + project.configurations.testRuntimeClasspath
         project.tasks.named(suite.compileJavaTaskName) {
             options.annotationProcessorPath = project.configurations.testAnnotationProcessor
+            // HAND-02에서 생성한 사본을 LINK-03과 LINK-04가 같은 문맥으로 읽는지 검증한다.
+            source project.fileTree("${backend('start')}/src/main/java") {
+                include "${base}/snapshot/LifeSnapshotCipher.java",
+                        "${base}/handover/start/service/SnapshotCipher.java",
+                        "${base}/handover/start/repository/StartSourceRepository.java"
+            }
             source project.fileTree("${backend('decision')}/src/main/java") { include "${base}/decision/**/*.java" }
             source project.fileTree("${backend('work')}/src/main/java") {
                 include "${base}/work/**/*.java"
