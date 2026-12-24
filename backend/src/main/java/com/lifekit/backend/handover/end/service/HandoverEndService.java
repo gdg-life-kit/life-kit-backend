@@ -74,6 +74,7 @@ public class HandoverEndService {
                 || (actor != target.ownerId() && actor != target.initiatedBy())) {
             throw new HandoverEndException(FORBIDDEN);
         }
+        // HAND-05 재시도는 종료 확인만 반환한다. 이후 바뀔 수 있는 원본 설정에서 초기화 목록을 재구성하지 않는다.
         return response(publicId, target.endedAt(), List.of());
     }
 

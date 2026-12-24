@@ -80,7 +80,10 @@ class HandoverEndIntegrationTest {
     @Test
     void directOwnerCanEndWithNoSettingsToClear() {
         jdbc.update("UPDATE task_share_settings SET share_until=NULL");
-        assertThat(service.end(3, "ho_B", key).clearedTaskIds()).isEmpty();
+        var first = service.end(3, "ho_B", key);
+        assertThat(first.clearedTaskIds()).isEmpty();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        assertThat(service.end(3, "ho_B", key)).isEqualTo(first);
         assertThat(count("handovers WHERE id=1 AND status='ACTIVE'")).isOne();
     }
 
@@ -126,6 +129,26 @@ class HandoverEndIntegrationTest {
         assertThatThrownBy(() -> service.end(1, "ho_a", key)).hasMessage("NOT_FOUND");
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {1, 2})
+    void repeatedRetriesConfirmOriginalEndWithoutRepeatingSideEffects(long actor) {
+        var first = service.end(actor, "ho_A", key);
+        assertThat(first.clearedTaskIds()).containsExactly("tk_a", "tk_b", "tk_done", "tk_expired");
+        var confirmation = new HandoverEndResponse(first.handoverId(), first.status(), first.endedAt(), List.of());
+
+        // 응답 유실 뒤 같은 기한을 다시 설정해도 재시도는 새 설정이나 기존 중단 시각을 바꾸지 않는다.
+        jdbc.update("UPDATE task_share_settings SET share_until='2027-01-03' WHERE task_template_id=11");
+        for (int retry = 1; retry <= 2; retry++) {
+            when(clock.instant()).thenReturn(NOW.plusSeconds(60L * retry));
+            assertThat(service.end(actor, "ho_A", key)).isEqualTo(confirmation);
+        }
+        assertThat(count("task_share_settings WHERE task_template_id=11 AND share_until='2027-01-03'")).isOne();
+        assertThat(count("test_sms WHERE stopped_at='2027-01-01 15:00:00.123456'")).isEqualTo(2);
+        assertThat(count("test_links WHERE revoked_at='2027-01-01 15:00:00.123456'")).isEqualTo(5);
+        assertThat(count("handover_tasks WHERE version=1")).isEqualTo(5);
+        assertThat(count("test_keys")).isOne();
+    }
+
     @Test
     void confirmsOriginalEndAfterDisconnectWithoutClearingNewSettings() {
         var original = service.end(2, "ho_A", key);
@@ -133,8 +156,8 @@ class HandoverEndIntegrationTest {
         jdbc.update("UPDATE task_share_settings SET share_until='2027-01-03' WHERE task_template_id=11");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var replay = service.end(2, "ho_A", key);
-        assertThat(replay.endedAt()).isEqualTo(original.endedAt());
-        assertThat(replay.clearedTaskIds()).isEmpty();
+        assertThat(replay).isEqualTo(new HandoverEndResponse(
+                original.handoverId(), original.status(), original.endedAt(), List.of()));
         assertThat(count("task_share_settings WHERE task_template_id=11 AND share_until IS NOT NULL")).isOne();
         assertThatThrownBy(() -> service.end(2, "ho_A", UUID.randomUUID().toString())).hasMessage("FORBIDDEN");
         assertThatThrownBy(() -> service.end(1, "ho_A", key)).hasMessage("HANDOVER_ENDED");
@@ -187,7 +210,14 @@ class HandoverEndIntegrationTest {
         assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
         try {
             HandoverEndResponse result = service.end(actor, "ho_A", requestKey);
-            return result.clearedTaskIds().isEmpty() ? "confirmed" : "changed";
+            assertThat(result.handoverId()).isEqualTo("ho_A");
+            assertThat(result.status()).isEqualTo(HandoverEndResponse.Status.ENDED);
+            assertThat(result.endedAt()).isEqualTo("2027-01-02T00:00:00.123456+09:00");
+            if (result.clearedTaskIds().isEmpty()) {
+                return "confirmed";
+            }
+            assertThat(result.clearedTaskIds()).containsExactly("tk_a", "tk_b", "tk_done", "tk_expired");
+            return "changed";
         } catch (HandoverEndException e) {
             return e.getCode().name();
         }
