@@ -41,3 +41,45 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// #33 병합 전에는 검증할 마이그레이션 디렉터리를 명시한 경우에만 테스트에 추가한다.
+def taskSchema = providers.gradleProperty('handoverMigrations')
+if (taskSchema.isPresent()) {
+	def migrations = file(taskSchema.get())
+	def missingScripts = []
+	(1..8).each { version ->
+		def pattern = "V${version}__*.sql"
+		def sql = fileTree(migrations).matching { include pattern }.singleFile
+		// main에 먼저 반영된 버전은 중복 등록하지 않고 동일한 원본인지 확인한다.
+		def local = fileTree('src/main/resources/db/migration').matching { include pattern }
+		if (local.isEmpty()) {
+			missingScripts.add(sql)
+		} else if (local.singleFile.name != sql.name ||
+				local.singleFile.readLines('UTF-8') != sql.readLines('UTF-8')) {
+			throw new GradleException("기존 마이그레이션과 다릅니다: ${sql.name}")
+		}
+	}
+
+	def prepareSchema = tasks.register('prepareHandoverSchema', Sync) {
+		into layout.buildDirectory.dir('handover-schema')
+		into('db/migration') {
+			from(missingScripts)
+			from('db/pending/create_handover_tables.sql') {
+				// 테스트 전용 버전. 운영 마이그레이션 번호는 선행 PR 병합 후 결정한다.
+				rename { 'V1000__test_handover.sql' }
+			}
+		}
+	}
+	tasks.named('test') {
+		// 전체 빌드에서도 개발 DB로 테스트 전용 마이그레이션이 전달되지 않게 한다.
+		def url = System.getenv('TEST_DB_URL')
+		if (url && !(url ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/)) {
+			throw new GradleException('일회용 로컬 MySQL의 life_kit_test URL을 지정하세요.')
+		}
+		environment 'DB_URL', url ?: 'jdbc:tc:mysql:8.4:///handover'
+		environment 'DB_USERNAME', System.getenv('TEST_DB_USERNAME') ?: 'test'
+		environment 'DB_PASSWORD', System.getenv('TEST_DB_PASSWORD') ?: 'test'
+		classpath += files(prepareSchema)
+		systemProperty 'handover.realSchema', 'true'
+	}
+}

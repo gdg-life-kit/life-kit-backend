@@ -17,16 +17,19 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -35,15 +38,24 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        // users는 Flyway V1을 사용한다. 아직 병합되지 않은 참조 테이블만 대체한다.
-        "CREATE TABLE delegations (id BIGINT PRIMARY KEY)",
-        "CREATE TABLE contacts (id BIGINT PRIMARY KEY)",
-        "CREATE TABLE task_templates (id BIGINT PRIMARY KEY)",
-        "CREATE TABLE life_entries (id BIGINT PRIMARY KEY)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_handover_tables.sql")
 class HandoverRepositoryTest {
+
+    private static final boolean REAL_SCHEMA = Boolean.getBoolean("handover.realSchema");
+
+    @BeforeAll
+    static void prepareReferences(@Autowired JdbcTemplate jdbc) {
+        if (REAL_SCHEMA) {
+            assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "1000"), jdbc.queryForList(
+                    "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank", String.class));
+            return;
+        }
+        // 선행 PR 없이 실행하는 단독 테스트에서만 최소 참조 테이블을 사용한다.
+        for (String table : List.of("delegations", "contacts", "task_templates", "life_entries")) {
+            jdbc.execute("CREATE TABLE " + table + " (id BIGINT PRIMARY KEY)");
+        }
+        new ResourceDatabasePopulator(new FileSystemResource("db/pending/create_handover_tables.sql"))
+                .execute(jdbc.getDataSource());
+    }
 
     // 외부 테이블을 포함한 검증은 개발 DB와 격리된 일회성 MySQL에서 수행한다.
     @DynamicPropertySource
@@ -53,7 +65,7 @@ class HandoverRepositoryTest {
         properties.add("spring.datasource.username", () -> "test");
         properties.add("spring.datasource.password", () -> "test");
         properties.add("spring.flyway.enabled", () -> "true");
-        properties.add("spring.jpa.hibernate.ddl-auto", () -> "none");
+        properties.add("spring.jpa.hibernate.ddl-auto", () -> REAL_SCHEMA ? "validate" : "none");
     }
 
     @Autowired HandoverRepository handovers;
@@ -78,10 +90,15 @@ class HandoverRepositoryTest {
                        (2, 'u_delegate', '대리인', 'dummy-delegate', 'DELEGATE_ONLY', NOW(), NOW()),
                        (8, 'u_other', '다른 회원', 'dummy-other', 'GENERAL', NOW(), NOW())
                 """);
-        jdbc.update("INSERT INTO delegations VALUES (3), (9)");
-        jdbc.update("INSERT INTO contacts VALUES (4), (10)");
-        jdbc.update("INSERT INTO task_templates VALUES (5), (6)");
-        jdbc.update("INSERT INTO life_entries VALUES (7)");
+        if (REAL_SCHEMA) {
+            new ResourceDatabasePopulator(new ClassPathResource("handover/references.sql"))
+                    .execute(jdbc.getDataSource());
+        } else {
+            jdbc.update("INSERT INTO delegations VALUES (3), (9)");
+            jdbc.update("INSERT INTO contacts VALUES (4), (10)");
+            jdbc.update("INSERT INTO task_templates VALUES (5), (6)");
+            jdbc.update("INSERT INTO life_entries VALUES (7)");
+        }
         handover = handovers.save(new Handover(1, 2, 3L, "DELEGATE", "EMERGENCY", now));
         recipient = recipients.save(handover.addRecipient(4, "테스트", "dummy", now));
         task = tasks.save(recipient.assign(5, "업무", null, now.plusDays(1), now));
@@ -132,7 +149,12 @@ class HandoverRepositoryTest {
         task.accept(now);
         UUID uid = UUID.randomUUID();
         fields.saveAndFlush(new HandoverTaskField(task, 7L, uid, "label-cipher", "value-cipher"));
-        jdbc.update("DELETE FROM life_entries WHERE id = 7");
+        if (REAL_SCHEMA) {
+            // V8의 공개 설정은 원본 삭제를 제한한다. 설정을 해제한 뒤에도 인계 사본은 남아야 한다.
+            assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("DELETE FROM life_entries WHERE id = 7"));
+            assertEquals(1, jdbc.update("DELETE FROM task_share_fields WHERE life_entry_id = 7"));
+        }
+        assertEquals(1, jdbc.update("DELETE FROM life_entries WHERE id = 7"));
         em.clear();
 
         var snapshot = fields.findReadableForTask(task.getId(), now).getFirst();
@@ -160,6 +182,19 @@ class HandoverRepositoryTest {
                     title, share_until, created_at, updated_at)
                 VALUES ('duplicate', ?, 5, '중복', ?, ?, ?)
                 """, recipient.getId(), now.plusDays(1), now, now));
+    }
+
+    @Test
+    void missingSourceReferencesAreRejected() {
+        fields.saveAndFlush(new HandoverTaskField(task, 7L, UUID.randomUUID(), "label", "value"));
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("UPDATE handovers SET delegation_id = 99 WHERE id = ?", handover.getId()));
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("UPDATE handover_recipients SET contact_id = 99 WHERE id = ?", recipient.getId()));
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("UPDATE handover_tasks SET task_template_id = 99 WHERE id = ?", task.getId()));
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("UPDATE handover_task_fields SET life_entry_id = 99 WHERE handover_task_id = ?", task.getId()));
     }
 
     @Test
@@ -230,6 +265,11 @@ class HandoverRepositoryTest {
     void cleanCommittedFixtures() {
         if (TestTransaction.isActive()) {
             return;
+        }
+        if (REAL_SCHEMA) {
+            jdbc.update("DELETE FROM delegation_permissions");
+            jdbc.update("DELETE FROM task_share_fields");
+            jdbc.update("DELETE FROM task_share_settings");
         }
         for (String table : List.of("task_progress_logs", "handover_task_fields", "handover_tasks",
                 "handover_recipients", "handovers", "life_entries", "task_templates",
