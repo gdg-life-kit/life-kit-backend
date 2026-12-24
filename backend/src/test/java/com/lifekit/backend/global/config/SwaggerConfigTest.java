@@ -45,6 +45,26 @@ class SwaggerConfigTest {
     }
 
     @Test
+    void keepsMemberAuthorizationSeparateFromTaskLinks() throws Exception {
+        var spec = new JsonMapper().readTree(mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertThat(spec.at("/components/securitySchemes/Member/bearerFormat").asString()).isEqualTo("JWT");
+        assertThat(spec.at("/components/securitySchemes/TaskLink/bearerFormat").asString()).isEqualTo("opaque");
+        assertThat(spec.at("/paths/~1auth~1login/post/security").isEmpty()).isTrue();
+        for (var pointer : List.of("/paths/~1me/get", "/paths/~1auth~1session/delete",
+                "/paths/~1me~1notifications/get")) {
+            var operation = spec.at(pointer);
+            assertThat(operation.at("/security/0").propertyNames()).as(pointer).containsExactly("Member");
+            assertThat(operation.at("/responses/401/$ref").asString()).as(pointer)
+                    .isEqualTo("#/components/responses/E401_AUTH_REQUIRED");
+        }
+        mvc.perform(get("/swagger-ui/init.js")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("persistAuthorization: false")))
+                .andExpect(content().string(containsString("queryConfigEnabled: false")));
+    }
+
+
+    @Test
     void exposesTheSameContractForBothFormats() throws Exception {
         var json = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.info.version").value("0.4.0"))
@@ -68,10 +88,12 @@ class SwaggerConfigTest {
                 if (security.isEmpty()) {
                     assertThat(operation.get("tags").get(0).asString()).isIn("회원 인증", "카카오 인증");
                 } else if (operation.get("tags").get(0).asString().equals("문자 링크")) {
-                    assertThat(security.get(0).has("TaskLink")).isTrue();
+                    assertThat(security.size()).as(id).isOne();
+                    assertThat(security.get(0).propertyNames()).as(id).containsExactly("TaskLink");
                     links++;
                 } else {
-                    assertThat(security.get(0).has("Member")).isTrue();
+                    assertThat(security.size()).as(id).isOne();
+                    assertThat(security.get(0).propertyNames()).as(id).containsExactly("Member");
                     members++;
                 }
                 for (var parameter : operation.path("parameters")) {

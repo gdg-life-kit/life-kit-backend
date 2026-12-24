@@ -50,3 +50,38 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 ```
 
 로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 36개 작업, 두 인증 방식과 허용된 프로필을 확인한다. 실제 JWT·문자 링크의 유효성은 선행 PR을 포함한 환경에서 확인한다.
+
+## Swagger UI에서 보호 API 검증
+
+`Member`에는 로그인 응답의 `accessToken`만 입력한다. `TaskLink`는 문자 링크의 업무 토큰 전용이다.
+화면의 **Authorize → Logout**은 브라우저에서 인증 값을 지우는 기능이다. 서버 세션을 회수하려면 먼저 **AUTH-06**을 실행한다.
+
+| 순서 | Swagger UI 작업 | 기대 결과 |
+|---|---|---|
+| 1 | 인증 없이 AUTH-07 조회 후 TaskLink만 등록해 다시 조회 | 두 요청 모두 인증 헤더 없이 401 |
+| 2 | AUTH-04 로그인 후 Authorize → Member에 JWT 입력 | 로그인 요청에는 인증 헤더가 없고 응답은 200 |
+| 3 | AUTH-07 내 정보 조회, 선택적으로 NOTI-01 알림 조회 | 로그인한 회원의 프로필과 알림 목록 200 |
+| 4 | AUTH-06 로그아웃 후 화면에 남은 JWT로 AUTH-07 조회 | 빈 응답 204 이후 401 AUTH_REQUIRED |
+| 5 | 새로고침 후 AUTH-07 조회 | 인증 헤더 없이 401 |
+
+### Chrome 자동 검증 (선택)
+
+`scripts/swagger-auth.cjs`는 위 순서를 실제 Swagger UI에서 실행한다. 기본 Gradle 빌드와 분리돼 있다.
+로컬 일회용 DB와 테스트 계정을 사용한다. #15의 세션 검증·내 정보·로그아웃이 제공되는 서버가 필요하다.
+알림까지 확인하려면 #74의 회원 인증 체인과 #28의 알림 API 및 참조 테이블도 준비한다. #77 단독 서버에서는 이 시나리오가 완료되지 않는다.
+
+Node.js 24와 Chrome을 설치한 Windows에서 `backend`를 기준으로 실행한다. 테스트 계정의 번호와 비밀번호는
+현재 프로세스의 `SWAGGER_PHONE`, `SWAGGER_PASSWORD`에 비공개로 주입한다. 실제 계정이나 서버 비밀키는 사용하지 않는다.
+
+```powershell
+$tools = Join-Path $env:TEMP ("life-kit-swagger-" + [guid]::NewGuid())
+npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+$env:NODE_PATH = Join-Path $tools 'node_modules'
+$env:CHROME_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+$env:SWAGGER_PORT = '8080'
+$env:SWAGGER_NOTIFICATIONS = 'true' # 알림 API 미연동 시 false
+node .\scripts\swagger-auth.cjs
+```
+
+검증 대상은 `127.0.0.1`의 지정 포트로 제한한다. 스크립트는 응답 본문이나 토큰을 출력하지 않는다.
+실행 후 계정 환경변수를 해제하고 일회용 DB를 정리한다.
