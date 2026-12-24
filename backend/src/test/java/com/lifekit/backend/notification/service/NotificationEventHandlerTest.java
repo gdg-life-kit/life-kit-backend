@@ -41,6 +41,7 @@ class NotificationEventHandlerTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
+        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///notification_events");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }

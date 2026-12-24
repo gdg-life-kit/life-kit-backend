@@ -41,6 +41,7 @@ class NotificationRepositoryTest {
     // V1 회원 테이블 외에 아직 병합되지 않은 참조 테이블은 일회용 MySQL에서만 만든다.
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
+        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///notifications");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
