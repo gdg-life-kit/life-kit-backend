@@ -14,7 +14,8 @@ Docker Desktop을 Linux 컨테이너 모드로 실행합니다. 아래 명령은
 
 3. `.env`의 `DB_PASSWORD`와 `MYSQL_ROOT_PASSWORD`에 서로 다른 개발용 임의 암호를 넣습니다. 비밀번호 관리자로 생성한 영문·숫자 조합을 권장합니다. root 계정은 초기화에만 사용하며 백엔드에는 전달하지 않습니다.
 4. `AUTH_OTP_SECRET`에 32자 이상의 독립적인 무작위 문자열을 설정합니다. 기존 `.env` 사용자도 이 항목을 추가하세요. Compose는 빈 값, 인증 서비스는 32자 미만을 거부합니다. MySQL만 실행할 때도 Compose가 전체 파일을 해석하므로 값이 필요합니다.
-5. `docker compose config --quiet`로 설정을 검사합니다. 셸에 같은 이름의 환경변수가 있으면 파일보다 우선합니다. 실제 값이 들어 있는 `.env`와 설정 전체 출력은 공유하지 않습니다.
+5. 기존 `.env`와 테스트용 파일에도 `LIFE_KIT_JWT_SECRET`을 추가합니다. OTP와 별도로 생성한 32바이트 이상의 난수를 표준 Base64로 인코딩해 한 줄로 저장합니다. 예를 들어 비공개 로컬 터미널에서 `openssl rand -base64 32`로 생성할 수 있습니다. 키를 바꾸면 이전 JWT를 검증할 수 없습니다. 개발 서버의 키를 재사용하지 마세요.
+6. JWT 키가 비어 있으면 Compose 설정 검사가 실패합니다. Base64 형식과 디코딩 후 길이는 Spring Boot 기동 시 검사합니다. `docker compose config --quiet`로 설정을 검사합니다. 셸에 같은 이름의 환경변수가 있으면 파일보다 우선합니다. 실제 값이 들어 있는 `.env`와 설정 전체 출력은 공유하지 않습니다.
 
 | 변수 | 기본값 | 용도 |
 |---|---|---|
@@ -56,6 +57,7 @@ IntelliJ의 BackendApplication 실행 구성에 아래 환경변수를 지정합
 | SPRING_DATASOURCE_USERNAME | DB_USERNAME 값 |
 | SPRING_DATASOURCE_PASSWORD | DB_PASSWORD 값 |
 | SPRING_JPA_HIBERNATE_DDL_AUTO | `none` |
+| LIFE_KIT_JWT_SECRET | 로컬 `.env`의 JWT 키 |
 
 DB_PORT 또는 DB_NAME을 변경했다면 JDBC URL에도 반영합니다. 전체 실행으로 돌아갈 때는 같은 포트의 IntelliJ 서버를 먼저 중지합니다.
 
@@ -63,11 +65,11 @@ DB_PORT 또는 DB_NAME을 변경했다면 JDBC URL에도 반영합니다. 전체
 
 `local` 프로필만 활성화하고 `SERVER_ADDRESS=127.0.0.1`로 바인딩합니다. 위 표의 두 약관 버전과 `AUTH_OTP_SECRET`을 실행 구성에도 지정합니다. 고정 인증번호가 필요할 때만 `AUTH_LOCAL_TEST_ENABLED=true`, `AUTH_LOCAL_TEST_PHONE`, `AUTH_LOCAL_TEST_CODE`를 추가합니다.
 
-## Docker에서 인증과 가입 검증하기
+## Docker에서 인증·가입·로그인 검증하기 (API v0.4)
 
 Compose의 `!reset`을 지원하는 버전(2.24.4 이상 권장)을 사용합니다. 테스트 구성은 백엔드의 호스트 포트를 제거하고 서버를 컨테이너의 127.0.0.1에 바인딩합니다. Python 3.13 테스트 컨테이너가 백엔드와 네트워크를 공유해 이 주소에 접근합니다. 실제 문자는 발송되지 않습니다.
 
-새 PowerShell에서 루트의 `.env.example`을 별도의 `.env.auth`로 복사한 뒤 테스트 전용 암호 두 개와 OTP 비밀값을 채웁니다. `DB_PORT`는 사용하지 않는 포트로 바꾸고 `AUTH_LOCAL_TEST_PHONE`에는 010으로 시작하는 11자리 가상 번호, `AUTH_LOCAL_TEST_CODE`에는 6자리 숫자를 지정합니다. 실제 연락처는 사용하지 않습니다.
+새 PowerShell에서 루트의 `.env.example`을 별도의 `.env.auth`로 복사한 뒤 테스트 전용 암호 두 개와 OTP 비밀값, JWT 키를 채웁니다. `DB_PORT`는 사용하지 않는 포트로 바꾸고 `AUTH_LOCAL_TEST_PHONE`에는 010으로 시작하는 11자리 가상 번호, `AUTH_LOCAL_TEST_CODE`에는 6자리 숫자를 지정합니다. 실제 연락처는 사용하지 않습니다.
 
 ```powershell
 $project = 'lk-auth-' + [guid]::NewGuid().ToString('N')
@@ -78,40 +80,62 @@ try {
     docker @dc up -d --build --wait backend
     if ($LASTEXITCODE) { throw '백엔드 시작 실패' }
     docker @dc run --rm --no-deps auth-check
-    if ($LASTEXITCODE) { throw '가입 검증 실패' }
+    if ($LASTEXITCODE) { throw '가입·로그인 검증 실패' }
 } finally {
     # 이번 검증을 위해 만든 임시 프로젝트와 볼륨만 삭제합니다.
     docker @dc down -v
 }
 ```
 
-검증 순서는 인증 요청(202), 확인(200), 가입(201), 증표 재사용 거부(400 INVALID_PROOF)입니다. 재발급 제한이 끝나도록 61초 기다린 뒤 같은 번호로 새 증표를 발급받아 중복 가입 거부(409 PHONE_IN_USE)를 확인합니다. 매번 빈 DB로 시작하세요.
+매번 빈 DB로 시작하세요. 검증 결과에는 경로와 상태 코드, 오류 코드만 표시하고 응답 본문과 인증 정보는 출력하지 않습니다.
+
+1. AUTH-01~03에서 인증 요청(202), 확인(200), 가입(201)과 증표 재사용 거부(400 INVALID_PROOF)를 확인합니다.
+2. AUTH-04에서 가입한 회원으로 로그인(200)하고 회원 정보, 마스킹된 번호, JWT 형식, 만료 시각을 확인합니다. JWT 서명 키는 백엔드에만 전달하고 서명 검증은 Gradle의 LoginControllerTest에서 수행합니다.
+3. 입력 누락(400), 잘못된 암호(401)와 같은 번호의 여섯 번째 유효 형식 요청 제한(429)을 확인합니다. 로그인 성공도 횟수에 포함됩니다.
+4. 재발급 제한이 끝나도록 61초 기다린 뒤 새 증표로 같은 번호의 중복 가입 거부(409 PHONE_IN_USE)를 확인합니다.
 
 ## 테스트 및 종료
 
-개발 DB와 분리하려면 루트에서 `.env.example`을 `.env.test`로 복사한 뒤 DB_NAME을 life_kit_test, DB_PORT를 3308, DB_USERNAME을 lifekit_test로 바꾸고 두 암호와 AUTH_OTP_SECRET을 테스트 전용으로 설정합니다. 새 PowerShell에서 실행합니다. 아래 예시는 영문·숫자 암호를 사용합니다. Compose 프로젝트 이름을 분리해 테스트용 볼륨만 사용합니다.
+루트의 `.env.example`을 `.env.test`로 복사해 DB_NAME은 life_kit_test, DB_PORT는 3308, DB_USERNAME은 lifekit_test로 지정합니다. 두 암호와 AUTH_OTP_SECRET, LIFE_KIT_JWT_SECRET은 테스트 전용 값을 채웁니다. 아래 예시는 영문·숫자 암호를 사용합니다.
+
+#75의 회원가입 동시성 검증에는 MySQL 잠금 대기 정보가 필요합니다. 아래 명령은 다른 DB 설정이나 SPRING_DATASOURCE 환경변수가 없는 새 PowerShell에서 일회용 프로젝트를 만들고 테스트 계정에 두 테이블의 조회 권한만 추가합니다. 기존 개발 DB에는 적용하지 않습니다.
 
 ```powershell
+# 인증용 컨테이너의 고정 인증번호 설정은 Gradle 테스트에 전달하지 않습니다.
+if ($env:AUTH_LOCAL_TEST_ENABLED -eq 'true') { throw '고정 인증 모드가 없는 새 PowerShell을 사용하세요.' }
 $config = Get-Content .env.test -Raw | ConvertFrom-StringData
-if ($config.DB_NAME -ne 'life_kit_test' -or $config.DB_PORT -ne '3308') { throw '테스트 DB 설정을 확인하세요.' }
-docker compose -p life-kit-test --env-file .env.test up -d --wait mysql
-if ($LASTEXITCODE) { throw '테스트 DB 시작 실패' }
-$env:TEST_DB_URL = 'jdbc:mysql://127.0.0.1:3308/life_kit_test'
-$env:TEST_DB_USERNAME = $config.DB_USERNAME
-$env:TEST_DB_PASSWORD = $config.DB_PASSWORD
-$env:SPRING_DATASOURCE_URL = $env:TEST_DB_URL
-$env:SPRING_DATASOURCE_USERNAME = $env:TEST_DB_USERNAME
-$env:SPRING_DATASOURCE_PASSWORD = $env:TEST_DB_PASSWORD
-$env:SPRING_JPA_HIBERNATE_DDL_AUTO = 'none'
-Set-Location backend
-.\gradlew.bat clean build
-Set-Location ..
-docker compose -p life-kit-test --env-file .env.test down
+if ($config.DB_NAME -ne 'life_kit_test' -or $config.DB_PORT -ne '3308' -or $config.DB_USERNAME -ne 'lifekit_test') { throw '테스트 DB 설정을 확인하세요.' }
+$project = 'lk-test-' + [guid]::NewGuid().ToString('N')
+$dc = @('compose', '-p', $project, '--env-file', '.env.test', '-f', 'compose.yaml')
+try {
+    docker @dc up -d --wait mysql
+    if ($LASTEXITCODE) { throw '테스트 DB 시작 실패' }
+@'
+GRANT SELECT ON performance_schema.data_locks TO 'lifekit_test'@'%';
+GRANT SELECT ON performance_schema.data_lock_waits TO 'lifekit_test'@'%';
+'@ | docker @dc exec -T mysql sh -ec 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql --protocol=socket -uroot'
+if ($LASTEXITCODE) { throw '잠금 조회 권한 설정 실패' }
+    $env:TEST_DB_URL = 'jdbc:mysql://127.0.0.1:3308/life_kit_test?serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false'
+    $env:TEST_DB_USERNAME = $config.DB_USERNAME
+    $env:TEST_DB_PASSWORD = $config.DB_PASSWORD
+    $env:DB_URL = $env:TEST_DB_URL
+    $env:DB_USERNAME = $config.DB_USERNAME
+    $env:DB_PASSWORD = $config.DB_PASSWORD
+    $env:LIFE_KIT_JWT_SECRET = $config.LIFE_KIT_JWT_SECRET
+    $env:JAVA_TOOL_OPTIONS = '-Duser.timezone=UTC'
+    Push-Location backend
+    try {
+        .\gradlew.bat clean build --max-workers=2 --console=plain
+        if ($LASTEXITCODE) { throw '빌드 실패' }
+    } finally { Pop-Location }
+} finally {
+    docker @dc down -v
+}
 ```
 
-macOS/Linux에서는 같은 환경변수를 설정하고 `backend`에서 `./gradlew build`를 실행합니다. Flyway SQL은 `backend/src/main/resources/db/migration`에 포함된 버전만 적용됩니다. 현재 기준은 V1 회원, V2 인증, V3 약관 동의입니다. 인증과 가입 통합 테스트는 `TEST_DB_URL`의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
+macOS/Linux에서는 같은 테스트 계정 권한과 환경변수를 설정하고 `backend`에서 `./gradlew build`를 실행합니다. Flyway SQL은 `backend/src/main/resources/db/migration`에 포함된 버전만 적용됩니다. 현재 기준은 V1 회원, V2 인증, V3 약관 동의입니다. 인증과 가입 통합 테스트는 `TEST_DB_URL`의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
 
-JWT·생활 정보·카카오 기능을 병합할 때는 해당 브랜치의 필수 환경변수와 Flyway 버전을 대조합니다. `flyway_schema_history`에서 성공 여부를 확인하고 회원·인증 테스트가 건너뛰어지지 않았는지 Gradle 보고서를 확인합니다.
+생활 정보·카카오 기능을 병합할 때는 해당 브랜치의 필수 환경변수와 Flyway 버전을 대조합니다. `flyway_schema_history`에서 성공 여부를 확인하고 회원·인증 테스트가 건너뛰어지지 않았는지 Gradle 보고서를 확인합니다.
 
 - 종료할 때는 `docker compose down`을 사용합니다. 다음 실행에서도 `mysql-data` 볼륨을 재사용합니다.
 - `down -v`는 DB 볼륨까지 삭제하므로 일반 종료에 사용하지 않습니다.

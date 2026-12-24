@@ -1,0 +1,132 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PR의 이전 실행만 취소한다. main 푸시와 수동 실행은 각각 검증한다.
+concurrency:
+  group: backend-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Backend build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # 일회용 컨테이너 안에서만 관리자 연결을 허용한다.
+          MYSQL_ROOT_HOST: localhost
+          MYSQL_ROOT_PASSWORD: setup-${{ github.run_id }}-${{ github.run_attempt }}
+          # 휴대폰 인증 및 회원가입 통합 테스트의 실행 조건과 일치해야 한다.
+          MYSQL_DATABASE: life_kit_test
+          MYSQL_USER: lk_ci
+          MYSQL_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Check Wrapper and Docker
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --version
+          docker version
+
+      - name: Test JUnit report checks
+        run: python3 -B -m unittest discover -s ../.github/scripts -p 'test_check_tests.py'
+
+      - name: Allow signup test to inspect MySQL lock waits
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          # #75에서 두 가입 요청의 실제 잠금 대기를 확인하는 데 필요한 두 테이블만 허용한다.
+          docker exec -i "$MYSQL_CONTAINER" sh -ec '
+            MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot
+          ' <<'SQL'
+          GRANT SELECT ON performance_schema.data_locks TO 'lk_ci'@'%';
+          GRANT SELECT ON performance_schema.data_lock_waits TO 'lk_ci'@'%';
+          SQL
+
+      - name: Build and test
+        id: build
+        env:
+          # 가입 증표의 UTC 만료 시각을 JDBC와 JPA가 같은 기준으로 읽도록 맞춘다.
+          TZ: UTC
+          DB_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports['3306'] }}/life_kit_test?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+          DB_USERNAME: lk_ci
+          DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          # 실제 DB나 비밀값을 사용하지 않고 이 실행의 서비스 컨테이너만 사용한다.
+          export TEST_DB_URL="$DB_URL" TEST_DB_USERNAME="$DB_USERNAME" TEST_DB_PASSWORD="$DB_PASSWORD"
+          # #11의 전체 Spring 컨텍스트에서 필요한 테스트 전용 키를 이 단계에서만 사용한다.
+          LIFE_KIT_JWT_SECRET="$(openssl rand -base64 32)"
+          echo "::add-mask::$LIFE_KIT_JWT_SECRET"
+          export LIFE_KIT_JWT_SECRET
+          ./gradlew build --no-daemon --max-workers=2 --console=plain
+
+      - name: Verify Flyway migrations
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          # 임시 SQL은 적용하지 않는다. 정식 V1~V3와 후속 마이그레이션의 실패 여부를 확인한다.
+          result=$(docker exec -i "$MYSQL_CONTAINER" sh -ec '
+            MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" -N -B "$MYSQL_DATABASE"
+          ' <<'SQL'
+          SELECT COUNT(DISTINCT CASE WHEN version IN ('1', '2', '3') AND success = 1 THEN version END),
+                 SUM(success = 0) FROM flyway_schema_history;
+          SQL
+          )
+          [[ "$result" == $'3\t0' ]] || { echo "::error::Flyway migration check failed"; exit 1; }
+
+      - name: Verify test execution and summarize results
+        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
+        run: |
+          set -o pipefail
+          python3 ../.github/scripts/check_tests.py build/test-results/test \
+            | tee -a "$RUNNER_TEMP/test-summary.md" "$GITHUB_STEP_SUMMARY"
+
+      # 원본 XML과 HTML에는 예외 원문과 표준 출력이 포함될 수 있어 요약만 보관한다.
+      - name: Upload failed test summary
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-summary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-summary.md
+          if-no-files-found: ignore
+          retention-days: 7
