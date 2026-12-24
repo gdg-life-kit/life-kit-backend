@@ -9,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.lifekit.backend.progress.web.ProgressExceptionHandler;
 import com.lifekit.backend.progress.web.TaskProgressController;
 import jakarta.servlet.http.HttpServletRequest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,8 +43,9 @@ class TaskProgressHttpTest {
     private static final String PATH = "/api/v1/guest/request/records";
     private static final String HEADER = "Idempotency-Key";
     private static final String CREDENTIAL = "taskLinkCredential";
-    private static final Object LINK_A = new Object();
-    private static final Object LINK_B = new Object();
+    private static final String AUTHORIZATION = "Authorization";
+    private final String linkA = randomBearer();
+    private final String linkB = randomBearer();
     private static final String NOTE = "{\"type\":\"NOTE\",\"note\":\"진행 예시\"}";
     private static final String DONE = "{\"type\":\"COMPLETE\"}";
     private final String key = UUID.randomUUID().toString();
@@ -59,12 +62,12 @@ class TaskProgressHttpTest {
     void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-24T14:00:00Z"));
-        // #29 인터셉터 이후의 서버 속성만 대체한다. 실제 기록과 키는 요청별 트랜잭션에서 저장한다.
+        // 권한 대역은 두 가상 헤더만 구분하고 #29 인터셉터의 요청 속성은 건드리지 않는다.
         when(authorizer.authorizeProgress()).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
-            var credential = request.getAttribute(CREDENTIAL);
-            if (credential == LINK_A) return 7L;
-            if (credential == LINK_B) return 8L;
+            String header = request.getHeader(AUTHORIZATION);
+            if (linkA.equals(header)) return 7L;
+            if (linkB.equals(header)) return 8L;
             throw new ProgressException(INVALID_LINK);
         });
         jdbc.update("DELETE FROM test_keys");
@@ -79,6 +82,13 @@ class TaskProgressHttpTest {
                        (4, 'rq_b', '업무 B', 1, 'ACCEPTED', '2027-01-24 15:00:00')
                 """);
         jdbc.update("INSERT INTO task_access_tokens VALUES (7,3,'2027-01-25',NULL),(8,4,'2027-01-25',NULL)");
+    }
+
+    @Test
+    void missingHeaderCannotBeReplacedByMemberOrRequestParameters() throws Exception {
+        error(body(NOTE).header(HEADER, key), 401, "INVALID_LINK");
+        error(body(NOTE).header(HEADER, key).principal(() -> "member").param(CREDENTIAL, "7"),
+                401, "INVALID_LINK");
     }
 
     @Test
@@ -108,7 +118,7 @@ class TaskProgressHttpTest {
     void scopesSameKeyAndResponsesToVerifiedTask() throws Exception {
         mvc.perform(write(key, NOTE).param("tokenId", "8").param("requestId", "rq_b"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.requestId").value("rq_a"));
-        mvc.perform(body(DONE).requestAttr(CREDENTIAL, LINK_B).header(HEADER, key))
+        mvc.perform(body(DONE).header(AUTHORIZATION, linkB).header(HEADER, key))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.requestId").value("rq_b"))
                 .andExpect(jsonPath("$.sharedInfo").isEmpty())
                 .andExpect(jsonPath("$.records.length()").value(1))
@@ -126,7 +136,7 @@ class TaskProgressHttpTest {
 
     @Test
     void requiresExactlyOneUuid() throws Exception {
-        error(body(NOTE).requestAttr(CREDENTIAL, LINK_A), 400, "INVALID_INPUT");
+        error(body(NOTE).header(AUTHORIZATION, linkA), 400, "INVALID_INPUT");
         error(write("invalid", NOTE), 400, "INVALID_INPUT");
         error(write(key, NOTE).header(HEADER, key), 400, "INVALID_INPUT");
         assertCounts(0);
@@ -134,8 +144,9 @@ class TaskProgressHttpTest {
 
     @Test
     void requiresTaskLink() throws Exception {
-        error(body(NOTE).header(HEADER, key), 401, "INVALID_LINK");
-        error(body(NOTE).header(HEADER, key).principal(() -> "member").param(CREDENTIAL, "7"), 401, "INVALID_LINK");
+        error(body(NOTE).header(HEADER, key).header(AUTHORIZATION, randomBearer()), 401, "INVALID_LINK");
+        error(body(NOTE).header(HEADER, key).header(AUTHORIZATION, randomBearer())
+                .principal(() -> "member").param(CREDENTIAL, "7"), 401, "INVALID_LINK");
         verify(limiter, times(2)).checkInvalidLink();
         verifyNoMoreInteractions(limiter);
         assertCounts(0);
@@ -169,7 +180,7 @@ class TaskProgressHttpTest {
         doThrow(new ProgressException(TOO_MANY_REQUESTS)).when(limiter).checkInvalidLink();
         error(write(key, NOTE), 429, "TOO_MANY_REQUESTS");
         error(write(UUID.randomUUID().toString(), DONE), 429, "TOO_MANY_REQUESTS");
-        error(body(DONE).header(HEADER, key), 429, "TOO_MANY_REQUESTS");
+        error(body(DONE).header(HEADER, key).header(AUTHORIZATION, randomBearer()), 429, "TOO_MANY_REQUESTS");
         assertCounts(1);
         assertThat(taskStatus()).isEqualTo("IN_PROGRESS");
     }
@@ -220,7 +231,7 @@ class TaskProgressHttpTest {
     }
 
     private MockHttpServletRequestBuilder write(String uuid, String input) {
-        return body(input).requestAttr(CREDENTIAL, LINK_A).header(HEADER, uuid);
+        return body(input).header(AUTHORIZATION, linkA).header(HEADER, uuid);
     }
 
     private void error(MockHttpServletRequestBuilder call, int statusCode, String code) throws Exception {
@@ -232,5 +243,12 @@ class TaskProgressHttpTest {
                 .andExpect(jsonPath("$.sharedInfo").doesNotExist())
                 .andExpect(jsonPath("$.records").doesNotExist()).andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain(key, "fail_result", "rq_a", "진행 예시", "가상 값");
+    }
+
+    // #29의 헤더 검사를 통과할 수 있는 일회용 값만 만들고 실제 토큰은 저장하지 않는다.
+    private static String randomBearer() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return "Bearer " + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

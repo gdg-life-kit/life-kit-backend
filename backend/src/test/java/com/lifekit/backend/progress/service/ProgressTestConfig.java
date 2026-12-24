@@ -4,6 +4,7 @@ import com.lifekit.backend.progress.dto.WorkResponse.SharedField;
 import java.util.List;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -12,6 +13,7 @@ class ProgressTestConfig {
 
     // #40 병합 전 테스트에서만 사용하는 대체 구현. 실제 서비스와 같은 트랜잭션에 참여한다.
     @Bean
+    @Primary // #40이 함께 로드돼도 이 테스트의 test_keys 스키마를 사용한다.
     ProgressIdempotency testKeys(JdbcTemplate jdbc, JsonMapper json) {
         return (token, key, input, access, insert) -> {
             String body = json.writeValueAsString(input);
