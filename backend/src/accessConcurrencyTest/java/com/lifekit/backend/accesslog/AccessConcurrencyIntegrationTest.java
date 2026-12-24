@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.auth.service.JwtTokenService;
 import com.lifekit.backend.delegation.service.DelegationService;
 import com.lifekit.backend.expiry.repository.ShareExpiryRepository;
 import com.lifekit.backend.expiry.scheduler.ShareExpiryProcessor;
@@ -24,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.stubbing.Answer;
@@ -69,6 +72,7 @@ class AccessConcurrencyIntegrationTest {
 
     @Autowired JdbcTemplate db;
     @Autowired DelegationService delegations;
+    @Autowired JwtTokenService jwt;
     @Autowired TransactionTemplate transactions;
     @Autowired TaskAccessTokenService tokens;
     @Autowired LifeEncryptionService encryption;
@@ -175,12 +179,62 @@ class AccessConcurrencyIntegrationTest {
         assertDisconnected(id, before);
     }
 
+    @ParameterizedTest
+    @CsvSource({"9,owner", "10,delegate"})
+    void memberRevokeStopsExistingLink(long id, String actor) throws Exception {
+        String token = acceptedTask(id, true);
+        read(token, true);
+        String member = jwt.issue(participant(id, actor)).getTokenValue();
+
+        mvc.perform(delete("/api/v1/delegations/{id}", "dg_" + id)
+                        .header("Authorization", "Bearer " + member))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string(""));
+
+        // 해제 성공 직후부터 기존 문자 링크의 공유 정보 접근을 차단한다.
+        read(token, false);
+        assertRevokedHistory(id);
+    }
+
+    @Test
+    void invalidRevokeLeavesLinkAndHistoryIntact() throws Exception {
+        long id = 11;
+        String token = acceptedTask(id, true);
+        db.update("""
+                INSERT INTO users(id, public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (212, 'user_212', 'other', 'dummy-212', 'GENERAL', NOW(), NOW())
+                """);
+        String path = "/api/v1/delegations/dg_11";
+        mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        // 유효한 회원이어도 연결 당사자가 아니면 해당 연결의 존재를 노출하지 않는다.
+        mvc.perform(delete(path).header("Authorization", "Bearer " + jwt.issue("user_212").getTokenValue()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        assertThat(db.queryForObject("SELECT status FROM delegations WHERE id=?", String.class, id))
+                .isEqualTo("ACTIVE");
+        read(token, true);
+        assertThat(db.queryForList("SELECT success FROM access_logs WHERE handover_task_id=?",
+                Boolean.class, id)).containsExactly(true);
+    }
+
+    private String participant(long id, String actor) {
+        return "user_" + ("owner".equals(actor) ? id : id + 100);
+    }
+
     private void revoke(long id, String actor) {
-        delegations.revoke("user_" + ("owner".equals(actor) ? id : id + 100), "dg_" + id);
+        delegations.revoke(participant(id, actor), "dg_" + id);
     }
 
     private void assertDisconnected(long id, long before) {
         assertThat(deadlocks()).isEqualTo(before);
+        assertRevokedHistory(id);
+    }
+
+    private void assertRevokedHistory(long id) {
         assertThat(db.queryForObject("SELECT status FROM delegations WHERE id=?", String.class, id))
                 .isEqualTo("REVOKED");
         // 연결 해제만으로도 접근을 거부해야 한다. 종료·만료의 토큰 회수를 전제로 하지 않는다.
