@@ -30,7 +30,9 @@ jobs:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+          # 일회용 컨테이너 안에서만 관리자 연결을 허용한다.
+          MYSQL_ROOT_HOST: localhost
+          MYSQL_ROOT_PASSWORD: setup-${{ github.run_id }}-${{ github.run_attempt }}
           # 휴대폰 인증 및 회원가입 통합 테스트의 실행 조건과 일치해야 한다.
           MYSQL_DATABASE: life_kit_test
           MYSQL_USER: lk_ci
@@ -69,6 +71,18 @@ jobs:
       - name: Test JUnit report checks
         run: python3 -B -m unittest discover -s ../.github/scripts -p 'test_check_tests.py'
 
+      - name: Allow signup test to inspect MySQL lock waits
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          # #75에서 두 가입 요청의 실제 잠금 대기를 확인하는 데 필요한 두 테이블만 허용한다.
+          docker exec -i "$MYSQL_CONTAINER" sh -ec '
+            MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot
+          ' <<'SQL'
+          GRANT SELECT ON performance_schema.data_locks TO 'lk_ci'@'%';
+          GRANT SELECT ON performance_schema.data_lock_waits TO 'lk_ci'@'%';
+          SQL
+
       - name: Build and test
         id: build
         env:
@@ -80,6 +94,10 @@ jobs:
         run: |
           # 실제 DB나 비밀값을 사용하지 않고 이 실행의 서비스 컨테이너만 사용한다.
           export TEST_DB_URL="$DB_URL" TEST_DB_USERNAME="$DB_USERNAME" TEST_DB_PASSWORD="$DB_PASSWORD"
+          # #11의 전체 Spring 컨텍스트에서 필요한 테스트 전용 키를 이 단계에서만 사용한다.
+          LIFE_KIT_JWT_SECRET="$(openssl rand -base64 32)"
+          echo "::add-mask::$LIFE_KIT_JWT_SECRET"
+          export LIFE_KIT_JWT_SECRET
           ./gradlew build --no-daemon --max-workers=2 --console=plain
 
       - name: Verify Flyway migrations

@@ -9,6 +9,8 @@
 - Ubuntu 24.04, Temurin JDK 25, 저장소의 Gradle Wrapper, MySQL 8.4를 사용합니다. 작업 제한 시간은 20분입니다.
 - 매 실행마다 빈 `life_kit_test` 데이터베이스를 만들고 임시 사용자로 연결합니다. 저장소 시크릿, 로컬 환경 파일, 운영 DB가 필요하지 않습니다.
 - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`는 앱 기동에 사용합니다. 빌드 단계에서 같은 값을 각각 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`로 전달합니다. 휴대폰 인증 및 회원가입 테스트는 JDBC URL의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
+- #75의 잠금 대기 확인을 위해 일회용 MySQL 내부에서만 관리자로 접속해 `lk_ci`에 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 SELECT 권한을 추가합니다. 로컬에서 같은 테스트를 실행할 때도 격리된 테스트 계정에만 두 권한을 부여합니다. 조회가 거부되면 워크플로의 GRANT 단계와 실제 테스트 계정을 확인하세요.
+- #11의 JWT 설정에 필요한 `LIFE_KIT_JWT_SECRET`은 빌드 단계에서 매번 32바이트 난수로 생성하고 Base64로 인코딩해 로그에서 마스킹합니다. 로컬 재현 시에도 별도 테스트 셸에서 `export LIFE_KIT_JWT_SECRET="$(openssl rand -base64 32)"`로 생성합니다. 배포 키를 재사용하지 않습니다.
 - CI 빌드 프로세스와 JDBC 연결 시간대는 UTC입니다. 회원가입 테스트에서 JDBC로 저장한 증표 만료 시각을 JPA가 같은 기준으로 조회해야 합니다. UTC JVM과 `serverTimezone=Asia/Seoul` 조합에서는 첫 가입 요청부터 증표가 거절되는 현상을 확인했습니다.
 - Flyway가 `backend/src/main/resources/db/migration`의 정식 스키마를 적용합니다. 빌드가 끝나면 V1~V3 성공과 실패 이력 유무를 확인합니다. `backend/db/pending`의 SQL은 자동 실행하지 않습니다.
 - Testcontainers를 사용하는 테스트는 자체 컨테이너에서 참조 테이블을 준비합니다. 공통 워크플로는 Docker 사용 가능 여부를 확인합니다. 실제 문자 발송기나 외부 API 대신 테스트 대역을 사용하세요.
@@ -26,7 +28,7 @@
 
 `SignupServiceTest.rejectsProofExpiredDuringSignupLockWait()`는 첫 트랜잭션이 증표를 잠근 동안 두 번째 가입 요청이 대기하도록 합니다. 만료 후 첫 트랜잭션이 롤백되면 두 번째 요청은 400 INVALID_PROOF로 거절돼야 합니다. CI는 다른 가입 테스트로 최소 건수를 채워도 이 메서드가 빠지거나 통과하지 못하면 실패합니다. 메서드명이나 표시 이름을 바꿀 때는 검사 스크립트와 회귀 테스트도 갱신하세요.
 
-요약에서 `Signup lock wait`를 확인하세요. `isBefore(expiry)`에서 실패하면 두 번째 요청이 잠금 쿼리에 도달하기 전에 준비 시간 5초가 지났는지 확인합니다. 이 경우 만료 후 응답 검증까지 도달하지 못합니다. 아래 전체 빌드와 동일한 DB 환경에서 `./gradlew test --tests '*SignupServiceTest.rejectsProofExpiredDuringSignupLockWait' --rerun-tasks`로 개별 재현할 수 있습니다.
+요약에서 `Signup lock wait`를 확인하세요. #75 적용 후에는 MySQL에서 잠금 대기를 확인한 뒤 테스트 시계를 변경합니다. 다음 5초 제한 설명은 #75 적용 전 브랜치에 해당합니다. `isBefore(expiry)`에서 실패하면 두 번째 요청이 잠금 쿼리에 도달하기 전에 준비 시간 5초가 지났는지 확인합니다. 이 경우 만료 후 응답 검증까지 도달하지 못합니다. 아래 전체 빌드와 동일한 DB 환경에서 `./gradlew test --tests '*SignupServiceTest.rejectsProofExpiredDuringSignupLockWait' --rerun-tasks`로 개별 재현할 수 있습니다.
 
 ## 로컬 재현
 
