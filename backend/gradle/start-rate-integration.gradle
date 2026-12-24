@@ -1,0 +1,41 @@
+// #64·#40·#32·#73 병합 전 HAND-02 검증에만 지정한 작업 트리를 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        project.dependencies.add('testImplementation', 'org.springframework.security:spring-security-oauth2-resource-server')
+        project.dependencies.add('testRuntimeOnly', 'org.testcontainers:testcontainers-mysql')
+        def base = 'com/lifekit/backend'
+        def chain = "${base}/global/config/HandoverSecurityConfig.java"
+        def merged = project.file("src/main/java/${chain}").isFile()
+        def security = merged ? null : project.file(project.property('securityBackend'))
+        def start = project.file(project.property('startBackend'))
+        def keys = project.file(project.property('keysBackend'))
+        def sms = project.file(project.property('smsBackend'))
+        project.sourceSets.test.java.srcDir 'src/startRateIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            // 인증 필터를 테스트에서 재구현하지 않고 #73 원본만 컴파일한다.
+            if (!merged) {
+                source project.fileTree("${security}/src/main/java") { include chain }
+            }
+            source project.fileTree("${start}/src/main/java") {
+                include "${base}/handover/start/**/*.java"
+                exclude '**/StartRateLimiter.java', '**/StartException.java'
+            }
+            source project.fileTree("${keys}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/end/**/*.java", "${base}/progress/**/*.java"
+                exclude "${base}/idempotency/web/**"
+            }
+            source project.fileTree("${sms}/src/main/java") {
+                include "${base}/sms/**/*.java", "${base}/tasklink/**/*.java",
+                        "${base}/handover/start/service/HandoverSmsQueue.java"
+            }
+        }
+        project.tasks.named('processTestResources') {
+            from("${start}/src/test/resources/start") { include 'schema.sql', 'data.sql'; into 'start-rate' }
+            from("${keys}/db/pending/create_idempotency_keys.sql") { into 'start-rate' }
+            from("${sms}/db/pending") {
+                include 'create_task_access_tokens.sql', 'create_sms_messages.sql'
+                into 'start-rate'
+            }
+        }
+    }
+}

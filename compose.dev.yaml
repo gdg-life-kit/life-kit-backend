@@ -1,0 +1,96 @@
+name: life-kit-dev
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    logging: *logging
+    command: ["--default-time-zone=+00:00"]
+    environment:
+      TZ: UTC
+      MYSQL_DATABASE: life_kit_dev
+      MYSQL_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [database]
+    healthcheck:
+      # 임시 초기화 서버가 종료되고 앱 계정으로 실제 쿼리가 가능할 때까지 기다린다.
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h127.0.0.1 -u "$${MYSQL_USER}" -D "$${MYSQL_DATABASE}" -e "SELECT 1" >/dev/null']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  app:
+    image: life-kit-backend-dev:${IMAGE_TAG:-local}
+    build: ./backend
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [proxy, database]
+    # 외부 요청은 proxy 네트워크의 Caddy를 통해서만 받는다.
+    configs:
+      - source: dev-profile
+        target: /app/config/application-dev.yaml
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/config/application-dev.yaml
+      TZ: UTC
+      JAVA_TOOL_OPTIONS: -Duser.timezone=UTC
+      DB_URL: jdbc:mysql://mysql:3306/life_kit_dev?serverTimezone=UTC&sslMode=REQUIRED
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      AUTH_OTP_SECRET: ${AUTH_OTP_SECRET:?AUTH_OTP_SECRET is required}
+      LIFE_KIT_JWT_SECRET: ${LIFE_KIT_JWT_SECRET:?LIFE_KIT_JWT_SECRET is required}
+      LIFE_KIT_DATA_KEY: ${LIFE_KIT_DATA_KEY:?Set LIFE_KIT_DATA_KEY (Base64 of exactly 32 random bytes)}
+      AUTH_LOCAL_TEST_ENABLED: "false"
+      LIFE_KIT_TERMS_VERSION: ${LIFE_KIT_TERMS_VERSION:?LIFE_KIT_TERMS_VERSION is required}
+      LIFE_KIT_PRIVACY_VERSION: ${LIFE_KIT_PRIVACY_VERSION:?LIFE_KIT_PRIVACY_VERSION is required}
+      # #69와 #32 통합을 위한 기본값. 실제 문자 발송은 차단한다.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://life-kit-front.vercel.app,http://localhost:5173}
+      CORS_MAX_AGE: "${CORS_MAX_AGE:-600}"
+      LIFEKIT_SMS_FRONTEND_ORIGIN: ${LIFEKIT_SMS_FRONTEND_ORIGIN:-https://life-kit-front.vercel.app}
+      LIFEKIT_SMS_ENABLED: "false"
+      LIFEKIT_SMS_CONFIRMATION_ENABLED: "false"
+    healthcheck:
+      # Spring Security까지 통과한 HTTP 200만 정상으로 간주한다.
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r protocol status reason <&3
+          test "$$status" = 200
+      interval: 10s
+      timeout: 3s
+      retries: 9
+      start_period: 30s
+
+configs:
+  dev-profile:
+    file: ./deploy/dev/application-dev.yaml
+
+networks:
+  proxy:
+    # Caddy의 .2를 동적 할당 범위 밖에 둔다. 앱을 먼저 만들어도 이 주소는 배정되지 않는다.
+    ipam:
+      config:
+        - subnet: "${CADDY_IPV4_PREFIX:-172.30.71}.0/28"
+          ip_range: "${CADDY_IPV4_PREFIX:-172.30.71}.8/29"
+  database:
+    internal: true
+
+volumes:
+  mysql-data: {}

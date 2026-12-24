@@ -1,0 +1,12 @@
+// #32 병합 전 -I gradle/expiry-integration.gradle 실행 시에만 실제 발송·토큰 코드를 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def sms = project.file(project.property('smsBackend'))
+        project.sourceSets.test.java.srcDir 'src/expiryIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${sms}/src/main/java") {
+                include 'com/lifekit/backend/sms/**/*.java', 'com/lifekit/backend/tasklink/**/*.java'
+            }
+        }
+    }
+}

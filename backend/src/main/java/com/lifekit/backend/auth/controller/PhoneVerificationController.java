@@ -14,15 +14,26 @@ import org.springframework.web.bind.annotation.*;
 public class PhoneVerificationController {
 
     private final PhoneVerificationService service;
+    private final com.lifekit.backend.delegation.service.DelegationService delegations;
 
     public PhoneVerificationController(
-            PhoneVerificationService service) {
+            PhoneVerificationService service,
+            com.lifekit.backend.delegation.service.DelegationService delegations) {
+        this.delegations = delegations;
         this.service = service;
     }
 
     @PostMapping("/challenges")
     public ResponseEntity<ChallengeResponse> sendCode(
-            @Valid @RequestBody ChallengeRequest request) {
+            @Valid @RequestBody ChallengeRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal
+            org.springframework.security.oauth2.jwt.Jwt jwt) {
+        if (request.purpose() == com.lifekit.backend.auth.entity.VerificationPurpose.DELEGATION_CONFIRM) {
+            if (jwt == null) throw new com.lifekit.backend.auth.service.AuthException(
+                    401, "AUTH_REQUIRED", "로그인이 필요합니다.");
+            return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                    .body(delegations.challenge(jwt.getSubject(), request));
+        }
 
         return ResponseEntity.accepted()
                 .cacheControl(CacheControl.noStore())

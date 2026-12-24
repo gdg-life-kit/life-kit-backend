@@ -1,0 +1,51 @@
+// 선행 PR 병합 전 LINK-04 응답과 LINK-03 재조회 결과를 비교하는 테스트에만 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def base = 'com/lifekit/backend'
+        def backend = { name -> project.file(project.property(name + 'Backend')) }
+        // 실제 인증 인터셉터가 단독 HTTP 테스트의 인증 대역과 섞이지 않도록 분리한다.
+        def suite = project.sourceSets.create('progressWorkIntegrationTest')
+        suite.compileClasspath = project.sourceSets.main.output + project.sourceSets.test.compileClasspath
+        suite.runtimeClasspath = suite.output + project.sourceSets.main.output + project.configurations.testRuntimeClasspath
+        project.tasks.named(suite.compileJavaTaskName) {
+            options.annotationProcessorPath = project.configurations.testAnnotationProcessor
+            // HAND-02에서 생성한 사본을 LINK-03과 LINK-04가 같은 문맥으로 읽는지 검증한다.
+            source project.fileTree("${backend('start')}/src/main/java") {
+                include "${base}/snapshot/LifeSnapshotCipher.java",
+                        "${base}/handover/start/service/SnapshotCipher.java",
+                        "${base}/handover/start/repository/StartSourceRepository.java"
+            }
+            source project.fileTree("${backend('decision')}/src/main/java") { include "${base}/decision/**/*.java" }
+            source project.fileTree("${backend('work')}/src/main/java") {
+                include "${base}/work/**/*.java"
+                exclude '**/WorkResponse.java', '**/TaskWorkRepository.java', '**/SnapshotDecryptor.java'
+            }
+            source project.fileTree("${backend('access')}/src/main/java") { include "${base}/accesslog/**/*.java" }
+            source project.fileTree("${backend('link')}/src/main/java") {
+                include "${base}/tasklink/**/*.java", '**/EndLinkRevoker.java',
+                        '**/PreviewAuthorizer.java'
+            }
+            source project.fileTree("${backend('keys')}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/**/*.java"
+                exclude "${base}/idempotency/web/**"
+            }
+            source project.fileTree("${backend('rate')}/src/main/java") {
+                include "${base}/ratelimit/*.java", '**/PreviewRateLimiter.java'
+                exclude '**/HandoverStartRateLimiter.java'
+            }
+        }
+        project.tasks.named(suite.processResourcesTaskName) {
+            from("${backend('access')}/db/pending/create_access_logs.sql") { into 'progress-work' }
+            from("${backend('link')}/db/pending/create_task_access_tokens.sql") { into 'progress-work' }
+            from("${backend('keys')}/db/pending/create_idempotency_keys.sql") { into 'progress-work' }
+            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'progress-work' }
+        }
+        def integration = project.tasks.register('progressWorkIntegrationTest', org.gradle.api.tasks.testing.Test) {
+            useJUnitPlatform()
+            testClassesDirs = suite.output.classesDirs
+            classpath = suite.runtimeClasspath
+            shouldRunAfter project.tasks.named('test')
+        }
+        project.tasks.named('check') { dependsOn integration }
+    }
+}

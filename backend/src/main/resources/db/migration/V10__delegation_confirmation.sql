@@ -1,0 +1,5 @@
+ALTER TABLE delegations DROP CHECK chk_delegations_status,
+ MODIFY COLUMN active_owner_id BIGINT GENERATED ALWAYS AS
+ (CASE WHEN status IN ('PENDING','PENDING_VERIFICATION','ACTIVE') THEN owner_id ELSE NULL END) STORED,
+ ADD CONSTRAINT chk_delegations_status_v10 CHECK (status IN ('PENDING','PENDING_VERIFICATION','ACTIVE','REJECTED','REVOKED'));
+ALTER TABLE phone_verifications ADD COLUMN bound_user_id BIGINT NULL, ADD COLUMN bound_delegation_id BIGINT NULL;

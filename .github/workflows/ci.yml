@@ -20,7 +20,7 @@ jobs:
   build:
     name: Backend build and test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -97,7 +97,13 @@ jobs:
           # #11의 전체 Spring 컨텍스트에서 필요한 테스트 전용 키를 이 단계에서만 사용한다.
           LIFE_KIT_JWT_SECRET="$(openssl rand -base64 32)"
           echo "::add-mask::$LIFE_KIT_JWT_SECRET"
-          export LIFE_KIT_JWT_SECRET
+          # 격리된 MySQL과 모의 발송기를 사용하는 A·B 통합 시나리오 전용 설정
+          LIFE_KIT_DATA_KEY="$(openssl rand -base64 32)"
+          AUTH_OTP_SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$LIFE_KIT_DATA_KEY"
+          echo "::add-mask::$AUTH_OTP_SECRET"
+          export LIFE_KIT_JWT_SECRET LIFE_KIT_DATA_KEY AUTH_OTP_SECRET
+          export AB_ISOLATED=true LIFEKIT_SMS_ENABLED=false LIFEKIT_SMS_CONFIRMATION_ENABLED=false LIFEKIT_SMS_OTP_ENABLED=false
           ./gradlew build --no-daemon --max-workers=2 --console=plain
 
       - name: Verify Flyway migrations

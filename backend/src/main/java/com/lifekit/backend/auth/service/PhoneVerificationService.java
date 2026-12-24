@@ -65,6 +65,14 @@ public class PhoneVerificationService {
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
 
+        return sendBoundCode(request, null, null);
+    }
+
+    @Transactional
+    public ChallengeResponse sendBoundCode(ChallengeRequest request, Long userId, Long delegationId) {
+        if ((request.purpose() == VerificationPurpose.DELEGATION_CONFIRM) != (userId != null && delegationId != null)) {
+            throw new AuthException(400, "INVALID_INPUT", "연결 요청을 지정해 주세요.");
+        }
         requireLocalProfile();
 
         LocalDateTime now = LocalDateTime.now(clock);
@@ -112,6 +120,8 @@ public class PhoneVerificationService {
             verification.resend(challengeId, codeHash, now, expiresAt);
         }
 
+        // 재전송 시 이전 연결의 증표와 귀속 정보를 함께 교체한다.
+        verification.bind(userId, delegationId);
         repository.saveAndFlush(verification);
 
         TransactionSynchronizationManager.registerSynchronization(
@@ -203,6 +213,20 @@ public class PhoneVerificationService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumeSignupProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.SIGNUP);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeDelegateProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeConfirmation(String token) {
+        return consumeProof(token, VerificationPurpose.DELEGATION_CONFIRM);
+    }
+
+    private PhoneVerification consumeProof(String proofToken, VerificationPurpose purpose) {
 
         PhoneVerification verification = repository
                 .findByProofTokenHash(hash("proof:" + proofToken))
@@ -217,7 +241,7 @@ public class PhoneVerificationService {
                 || verification.getConsumedAt() != null
                 || verification.getProofExpiresAt() == null
                 || !now.isBefore(verification.getProofExpiresAt())
-                || verification.getPurpose() != VerificationPurpose.SIGNUP) {
+                || verification.getPurpose() != purpose) {
 
             throw new AuthException(
                     400,
@@ -231,7 +255,7 @@ public class PhoneVerificationService {
     }
 
     private void requireLocalProfile() {
-        if (!environment.matchesProfiles("local")) {
+        if (!environment.matchesProfiles("local") && !(smsSender instanceof VerificationSmsSender.Live)) {
             throw new AuthException(
                     500,
                     "INTERNAL_ERROR",

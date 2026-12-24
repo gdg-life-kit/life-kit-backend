@@ -1,0 +1,28 @@
+// #60·#40·#32 병합 전 HAND-05 종료 트랜잭션 검증에만 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def base = 'com/lifekit/backend'
+        def end = project.file(project.property('endBackend'))
+        def keys = project.file(project.property('keysBackend'))
+        def sms = project.file(project.property('smsBackend'))
+        project.sourceSets.test.java.srcDir 'src/endLinkIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${end}/src/main/java") {
+                include "${base}/handover/end/**/*.java"
+                exclude '**/EndLinkRevoker.java', "${base}/handover/end/web/**"
+            }
+            source project.fileTree("${keys}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/start/**/*.java", "${base}/progress/**/*.java"
+                exclude "${base}/idempotency/web/**"
+            }
+            source project.fileTree("${sms}/src/main/java") {
+                include "${base}/sms/**/*.java", "${base}/handover/end/service/HandoverSmsStopper.java"
+            }
+        }
+        project.tasks.named('processTestResources') {
+            from("${end}/src/test/resources/handover-end") { into 'end-link' }
+            from("${keys}/db/pending/create_idempotency_keys.sql") { into 'end-link' }
+            from("${sms}/db/pending/create_sms_messages.sql") { into 'end-link' }
+        }
+    }
+}

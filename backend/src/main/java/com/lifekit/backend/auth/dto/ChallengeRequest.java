@@ -16,6 +16,10 @@ public record ChallengeRequest(
         String phone,
 
         @NotNull
-        VerificationPurpose purpose
+        VerificationPurpose purpose,
+        @jakarta.validation.constraints.Size(max = 64) String delegationId
 ) {
+    public ChallengeRequest(String phone, VerificationPurpose purpose) {
+        this(phone, purpose, null);
+    }
 }
