@@ -44,6 +44,10 @@ tasks.named('test') {
 
 // #33 병합 전에는 검증할 마이그레이션 디렉터리를 명시한 경우에만 테스트에 추가한다.
 def taskSchema = providers.gradleProperty('handoverMigrations')
+def backendBPending = providers.gradleProperty('backendBPending')
+if (backendBPending.isPresent() && !taskSchema.isPresent()) {
+	throw new GradleException('backendBPending에는 #33의 handoverMigrations 경로가 필요합니다.')
+}
 if (taskSchema.isPresent()) {
 	def migrations = file(taskSchema.get())
 	def missingScripts = []
@@ -60,19 +64,39 @@ if (taskSchema.isPresent()) {
 		}
 	}
 
+	// 테스트 전용 번호다. 외래 키가 참조하는 인계와 토큰을 먼저 생성한다.
+	def scripts = [handover_tables: file('db/pending/create_handover_tables.sql')]
+	if (backendBPending.isPresent()) {
+		def pending = file(backendBPending.get())
+		['task_access_tokens', 'sms_messages', 'idempotency_keys',
+		 'notification_settings', 'notifications', 'access_logs'].each { name ->
+			scripts[name] = new File(pending, "create_${name}.sql")
+		}
+		sourceSets.test.java.srcDir 'src/schemaTest/java'
+		sourceSets.test.resources.srcDir 'src/schemaTest/resources'
+	}
+	scripts.values().each { sql ->
+		if (!sql.isFile()) {
+			throw new GradleException("검증할 SQL이 없습니다: ${sql.name}")
+		}
+	}
+
 	def prepareSchema = tasks.register('prepareHandoverSchema', Sync) {
 		into layout.buildDirectory.dir('handover-schema')
-		into('db/migration') {
+		into(backendBPending.isPresent() ? 'db/backend-b' : 'db/migration') {
 			from(missingScripts)
-			from('db/pending/create_handover_tables.sql') {
-				// 테스트 전용 버전. 운영 마이그레이션 번호는 선행 PR 병합 후 결정한다.
-				rename { 'V1000__test_handover.sql' }
+			scripts.eachWithIndex { name, sql, index ->
+				def target = "V${1000 + index}__test_${name}.sql"
+				from(sql) { rename { target } }
 			}
 		}
 	}
 	tasks.named('test') {
 		// 전체 빌드에서도 개발 DB로 테스트 전용 마이그레이션이 전달되지 않게 한다.
 		def url = System.getenv('TEST_DB_URL')
+		if (backendBPending.isPresent() && !url) {
+			throw new GradleException('전체 검증에는 일회용 MySQL의 TEST_DB_URL이 필요합니다.')
+		}
 		if (url && !(url ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/)) {
 			throw new GradleException('일회용 로컬 MySQL의 life_kit_test URL을 지정하세요.')
 		}
@@ -81,5 +105,6 @@ if (taskSchema.isPresent()) {
 		environment 'DB_PASSWORD', System.getenv('TEST_DB_PASSWORD') ?: 'test'
 		classpath += files(prepareSchema)
 		systemProperty 'handover.realSchema', 'true'
+		systemProperty 'handover.fullSchema', backendBPending.isPresent().toString()
 	}
 }

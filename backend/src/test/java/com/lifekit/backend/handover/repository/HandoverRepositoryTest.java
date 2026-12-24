@@ -45,7 +45,11 @@ class HandoverRepositoryTest {
     @BeforeAll
     static void prepareReferences(@Autowired JdbcTemplate jdbc) {
         if (REAL_SCHEMA) {
-            assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "1000"), jdbc.queryForList(
+            var expected = new java.util.ArrayList<>(List.of("1", "2", "3", "4", "5", "6", "7", "8", "1000"));
+            if (Boolean.getBoolean("handover.fullSchema")) {
+                expected.addAll(List.of("1001", "1002", "1003", "1004", "1005", "1006"));
+            }
+            assertEquals(expected, jdbc.queryForList(
                     "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank", String.class));
             return;
         }
