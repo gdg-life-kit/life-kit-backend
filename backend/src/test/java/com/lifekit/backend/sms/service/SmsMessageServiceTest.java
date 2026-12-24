@@ -163,6 +163,32 @@ class SmsMessageServiceTest {
     }
 
     @Test
+    void lateTemporaryFailureAtDeadlineDoesNotQueueRetry() {
+        long id = service.enqueue(1, "dummy-a");
+        service.dispatch(id, (attempt, task, phone, token) -> {
+            // 만료 배치가 아직 실행되지 않아도 기한에 도달한 업무는 재예약하지 않는다.
+            when(clock.instant()).thenReturn(START.plusSeconds(86400));
+            return new SmsSender.Rejected(TEMPORARY);
+        });
+        assertExpiredWithoutRetry(id);
+    }
+
+    @Test
+    void lateReceiptAfterDeadlineDoesNotQueueRetry() {
+        var attempt = loseResponse(1);
+        when(clock.instant()).thenReturn(START.plusSeconds(86401));
+        assertThat(service.confirm(attempt, key -> new SmsSender.Rejected(TEMPORARY))).isTrue();
+        assertExpiredWithoutRetry(attempt.messageId());
+    }
+
+    private void assertExpiredWithoutRetry(long id) {
+        var message = repository.findById(id).orElseThrow();
+        assertThat(message.getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);
+        assertThat(message.getNextRetryAt()).isNull();
+        assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    @Test
     void endPreservesUnknownAttemptsButStopsRetryOnLateConfirmation() {
         var first = loseResponse(1);
         var second = loseResponse(2);

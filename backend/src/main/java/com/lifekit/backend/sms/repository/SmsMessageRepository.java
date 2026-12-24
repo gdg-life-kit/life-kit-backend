@@ -61,6 +61,14 @@ public interface SmsMessageRepository extends Repository<SmsMessage, Long> {
             """, nativeQuery = true)
     Optional<String> lockHandoverStatus(long messageId);
 
+    // 인계를 잠근 뒤 해당 업무의 최신 기한을 읽는다. 결과 저장 중에는 만료 처리가 끼어들지 않는다.
+    @Query(value = """
+            SELECT t.share_until FROM handover_tasks t
+            JOIN sms_messages m ON m.handover_task_id = t.id
+            WHERE m.id = :messageId FOR UPDATE OF t
+            """, nativeQuery = true)
+    Optional<LocalDateTime> lockShareUntil(long messageId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from SmsMessage m where m.id = :id")
     Optional<SmsMessage> lockById(long id);

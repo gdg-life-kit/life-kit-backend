@@ -2,6 +2,7 @@ package com.lifekit.backend.sms.service;
 
 import com.lifekit.backend.sms.entity.SmsDeliveryStatus;
 import com.lifekit.backend.sms.entity.SmsMessage;
+import com.lifekit.backend.sms.entity.SmsMessage.StopReason;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.sms.sender.SmsReceiptLookup;
 import com.lifekit.backend.sms.sender.SmsSender;
@@ -116,10 +117,10 @@ public class SmsMessageService {
 
         SmsSender.Result result = send(claimed, attempt, sender, token);
         transaction.executeWithoutResult(status -> {
-            boolean ended = lockEnded(id);
+            var stop = lockStopReason(id);
             SmsMessage message = repository.lockById(id).orElseThrow();
             if (message.awaitingResult(attempt.number())) {
-                applyResult(message, result, ended);
+                applyResult(message, result, stop);
             }
         });
         return true;
@@ -130,16 +131,21 @@ public class SmsMessageService {
     private void release(Reservation reservation, SmsSender.Attempt attempt,
                          LocalDateTime resumeAt) {
         transaction.executeWithoutResult(status -> {
-            boolean ended = lockEnded(attempt.messageId());
+            var stop = lockStopReason(attempt.messageId());
             repository.lockById(attempt.messageId())
                     .filter(message -> message.awaitingResult(attempt.number()))
                     .ifPresent(message -> message.releaseBeforeSend(reservation.previousAttemptAt(),
-                            ended ? SmsMessage.StopReason.HANDOVER_ENDED : null, ended ? null : resumeAt));
+                            stop, stop == null ? resumeAt : null));
         });
     }
 
-    private boolean lockEnded(long messageId) {
-        return "ENDED".equals(repository.lockHandoverStatus(messageId).orElseThrow());
+    // 종료·만료 처리와 동일하게 인계 → 업무 → 문자 순으로 잠근다.
+    private StopReason lockStopReason(long messageId) {
+        if ("ENDED".equals(repository.lockHandoverStatus(messageId).orElseThrow())) {
+            return StopReason.HANDOVER_ENDED;
+        }
+        var deadline = repository.lockShareUntil(messageId).orElseThrow();
+        return now().isBefore(deadline) ? null : StopReason.SHARE_EXPIRED;
     }
 
     // 시간 경과만으로는 발송 실패를 확정할 수 없다. 선점 후 중단 건도 접수 조회만 허용한다.
@@ -175,10 +181,10 @@ public class SmsMessageService {
             return false;
         }
         return Boolean.TRUE.equals(transaction.execute(status -> {
-            boolean ended = lockEnded(attempt.messageId());
+            var stop = lockStopReason(attempt.messageId());
             var message = repository.lockById(attempt.messageId()).orElseThrow();
             // 조회 중 새 작업자가 선점했거나 원래 발송 결과가 도착했다면 이전 조회 결과를 버린다.
-            return reservedUntil.equals(message.getNextConfirmationAt()) && reconcile(message, attempt, result, ended);
+            return reservedUntil.equals(message.getNextConfirmationAt()) && reconcile(message, attempt, result, stop);
         }));
     }
 
@@ -193,21 +199,21 @@ public class SmsMessageService {
         if (isUnknown(result)) {
             return false;
         }
-        boolean ended = lockEnded(attempt.messageId());
-        return reconcile(repository.lockById(attempt.messageId()).orElseThrow(), attempt, result, ended);
+        var stop = lockStopReason(attempt.messageId());
+        return reconcile(repository.lockById(attempt.messageId()).orElseThrow(), attempt, result, stop);
     }
 
-    private boolean reconcile(SmsMessage message, SmsSender.Attempt attempt, SmsSender.Result result, boolean ended) {
+    private boolean reconcile(SmsMessage message, SmsSender.Attempt attempt, SmsSender.Result result, StopReason stop) {
         boolean interrupted = message.awaitingResult(attempt.number())
                 && !message.getLastAttemptAt().isAfter(now().minus(confirmationTimeout));
         if (!interrupted && !message.reopenUnknown(attempt.number())) {
             return false;
         }
-        applyResult(message, result, ended);
+        applyResult(message, result, stop);
         return true;
     }
 
-    private void applyResult(SmsMessage message, SmsSender.Result result, boolean ended) {
+    private void applyResult(SmsMessage message, SmsSender.Result result, StopReason stop) {
         switch (result) {
             case SmsSender.Accepted accepted -> message.sent(accepted.providerMessageId(), now());
             case SmsSender.Rejected rejected -> {
@@ -217,9 +223,9 @@ public class SmsMessageService {
                     links.revoke(message, time);
                 }
                 message.failed(rejected.reason(), time, delays);
-                if (ended && message.getNextRetryAt() != null) {
-                    // 종료 후 늦게 도착한 미접수 결과로 재시도 대기열이 되살아나지 않게 한다.
-                    message.stopForEndedHandover();
+                if (stop != null && message.getNextRetryAt() != null) {
+                    // 종료·만료 후 늦게 도착한 미접수 결과로 재시도 대기열이 되살아나지 않게 한다.
+                    message.stopPending(stop);
                 } else if (message.getStatus() == SmsDeliveryStatus.FAILED) {
                     // 최종 실패 전이와 같은 트랜잭션에서 #27 알림 처리를 연결한다.
                     events.publishEvent(new SmsDeliveryFailed(message.getId(), message.getHandoverTaskId()));
