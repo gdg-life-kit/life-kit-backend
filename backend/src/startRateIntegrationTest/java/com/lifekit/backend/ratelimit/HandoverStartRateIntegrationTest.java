@@ -2,43 +2,58 @@ package com.lifekit.backend.ratelimit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.handover.start.service.SnapshotCipher;
 import com.lifekit.backend.idempotency.service.RequestIdempotency;
+import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.Collections;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///start_rate",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@ImportAutoConfiguration(StartTestDecoder.class)
 @Import(HandoverStartRateIntegrationTest.Window.class)
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start-rate/schema.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
@@ -75,29 +90,56 @@ class HandoverStartRateIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @MockitoBean SnapshotCipher cipher;
     @MockitoSpyBean RequestIdempotency keys;
-    private MockMvc mvc;
+    @MockitoSpyBean HandoverStartRateLimiter limits;
+    @Autowired TaskAccessTokenService tokens;
+    @Autowired MockMvc mvc;
+    @Autowired PasswordEncoder passwords;
+    // 로그인 자체의 번호별 제한과 HAND-02 회원별 제한을 독립적으로 검증한다.
+    private static final AtomicInteger PHONE_SEQUENCE = new AtomicInteger();
+    private final String phone = "01000004%03d".formatted(PHONE_SEQUENCE.incrementAndGet());
+    private String delegate;
+    private final String password = UUID.randomUUID() + "Aa1!";
+
+    @DynamicPropertySource
+    static void signingKey(DynamicPropertyRegistry properties) {
+        String secret = Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
+        properties.add("LIFE_KIT_JWT_SECRET", () -> secret);
+    }
+
     private final String key = UUID.randomUUID().toString();
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void prepare() throws Exception {
         window.advance(60);
         jdbc.update("UPDATE task_share_settings SET share_until = UTC_TIMESTAMP(6) + INTERVAL 1 DAY");
         jdbc.update("DELETE FROM users");
         jdbc.update("""
                 INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) VALUES
                 (1, 'user_a', 'owner', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                (2, 'user_b', 'delegate', 'dummy-b', 'GENERAL', NOW(), NOW()),
-                (3, 'user_c', 'member', 'dummy-c', 'GENERAL', NOW(), NOW())
+                (2, 'user_b', 'delegate', '01000000462', 'GENERAL', NOW(), NOW()),
+                (3, 'user_c', 'member', '01000000463', 'GENERAL', NOW(), NOW())
                 """);
+        jdbc.update("UPDATE users SET password_hash = ? WHERE id IN (2,3)", passwords.encode(password));
+        jdbc.update("UPDATE users SET phone_number = ? WHERE id = 2", phone);
+        delegate = login(phone);
         when(cipher.reencrypt(anyLong(), any(), anyString())).thenReturn(new SnapshotCipher.Encrypted("label", "value"));
     }
 
-    private MockHttpServletRequestBuilder start(String member, String delegation, String uuid) {
-        var jwt = Jwt.withTokenValue(UUID.randomUUID().toString()).header("typ", "JWT")
-                .subject(member).audience(List.of("life-kit-member")).build();
+    private String login(String phone) throws Exception {
+        String json = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                        .content("""
+                                {"phone":"%s","password":"%s"}
+                                """.formatted(phone, password)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return "Bearer " + JsonPath.<String>read(json, "$.accessToken");
+    }
+
+    private MockHttpServletRequestBuilder start(String bearer, String delegation, String uuid) {
+        return requestBody(delegation, uuid).header("Authorization", bearer);
+    }
+
+    private MockHttpServletRequestBuilder requestBody(String delegation, String uuid) {
         return post("/api/v1/delegations/{delegationId}/handovers", delegation)
-                .principal(UsernamePasswordAuthenticationToken.authenticated(jwt, null, List.of()))
                 .header("Idempotency-Key", uuid).contentType("application/json")
                 .content("""
                         {"settingsVersion":3,"taskIds":["tk_31","tk_32"]}
@@ -105,7 +147,7 @@ class HandoverStartRateIntegrationTest {
     }
 
     private void blocked(String delegation, String uuid) throws Exception {
-        mvc.perform(start("user_b", delegation, uuid))
+        mvc.perform(start(delegate, delegation, uuid))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
@@ -121,9 +163,47 @@ class HandoverStartRateIntegrationTest {
     }
 
     @Test
+    void authenticationPrecedesMemberQuotaAndReissuedJwtSharesIt() throws Exception {
+        // 정상 로그인한 회원도 헤더가 누락되거나 중복되면 집계 전에 차단한다.
+        String opaque = Base64.getUrlEncoder().withoutPadding().encodeToString(new SecureRandom().generateSeed(32));
+        mvc.perform(requestBody("dl_A", key)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        mvc.perform(start(delegate, "dl_A", key).header("Authorization", delegate))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(start("Bearer " + opaque, "dl_A", key)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(limits, keys);
+        expectRows(0);
+
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
+        }
+        verify(limits, times(5)).check(2L);
+        clearInvocations(keys, limits);
+
+        // 한도가 소진되어도 문자 링크는 회원 요청으로 집계하지 않고 인증 단계에서 거부한다.
+        long task = jdbc.queryForObject("SELECT MIN(id) FROM handover_tasks", Long.class);
+        var deadline = jdbc.queryForObject("SELECT share_until FROM handover_tasks WHERE id = ?",
+                LocalDateTime.class, task);
+        var link = tokens.issue(task, deadline);
+        mvc.perform(start("Bearer " + link.forDelivery(), "dl_A", key))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        verifyNoInteractions(limits, keys);
+
+        // 사용자별 집계이므로 다른 세션의 새 JWT로도 잔여 횟수를 초기화할 수 없다.
+        String previous = delegate;
+        delegate = login(phone);
+        assertThat(delegate.equals(previous)).isFalse();
+        blocked("dl_A", key);
+        verify(limits).check(2L);
+        mvc.perform(requestBody("dl_A", key)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(keys);
+        expectRows(1);
+    }
+
+    @Test
     void replayAndNewKeysAreBlockedBeforeIdempotencyUntilWindowExpires() throws Exception {
         for (int i = 0; i < 5; i++) {
-            mvc.perform(start("user_b", "dl_A", key)).andExpect(status().isCreated());
+            mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
         }
         clearInvocations(keys);
         window.advance(59);
@@ -132,21 +212,21 @@ class HandoverStartRateIntegrationTest {
         verifyNoInteractions(keys);
         expectRows(1);
         window.advance(1);
-        mvc.perform(start("user_b", "dl_A", key)).andExpect(status().isCreated());
+        mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
         expectRows(1);
     }
 
     @Test
     void rolledBackAttemptsCountOnlyForTheActingMember() throws Exception {
         for (int i = 0; i < 5; i++) {
-            mvc.perform(start("user_b", "dl_B", key)).andExpect(status().isForbidden());
+            mvc.perform(start(delegate, "dl_B", key)).andExpect(status().isForbidden());
         }
         clearInvocations(keys);
         blocked("dl_A", key);
         verifyNoInteractions(keys);
         expectRows(0);
         jdbc.update("UPDATE delegations SET delegate_id = 3 WHERE id = 10");
-        mvc.perform(start("user_c", "dl_A", key)).andExpect(status().isCreated());
+        mvc.perform(start(login("01000000463"), "dl_A", key)).andExpect(status().isCreated());
         expectRows(1);
     }
 
@@ -156,7 +236,7 @@ class HandoverStartRateIntegrationTest {
         try (var pool = Executors.newFixedThreadPool(6)) {
             Callable<Integer> request = () -> {
                 gate.await(10, TimeUnit.SECONDS);
-                return mvc.perform(start("user_b", "dl_A", key)).andReturn().getResponse().getStatus();
+                return mvc.perform(start(delegate, "dl_A", key)).andReturn().getResponse().getStatus();
             };
             var results = pool.invokeAll(Collections.nCopies(6, request), 30, TimeUnit.SECONDS);
             var statuses = new java.util.ArrayList<Integer>();
@@ -166,5 +246,18 @@ class HandoverStartRateIntegrationTest {
             assertThat(statuses).containsExactlyInAnyOrder(201, 201, 201, 201, 201, 429);
         }
         expectRows(1);
+    }
+}
+
+// #15의 세션 검증기가 없는 작업 공간에서만 로그인과 동일한 임시 키로 서명을 검증한다.
+@TestConfiguration(proxyBeanMethods = false)
+class StartTestDecoder {
+    @Bean
+    @ConditionalOnMissingBean(name = "jwtDecoder")
+    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
+        var decoder = NimbusJwtDecoder.withSecretKey(
+                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("life-kit"));
+        return decoder;
     }
 }

@@ -1,3 +1,4 @@
+
 package com.lifekit.backend.global.config;
 
 import org.springframework.context.annotation.Bean;
@@ -17,7 +18,9 @@ public class SecurityConfig {
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
-                        "/api/v1/auth/verifications"
+                        "/api/v1/auth/verifications",
+                        "/api/v1/auth/signup",
+                        "/api/v1/auth/login"
                 ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
@@ -27,7 +30,9 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/challenges",
-                                "/api/v1/auth/verifications"
+                                "/api/v1/auth/verifications",
+                                "/api/v1/auth/signup",
+                                "/api/v1/auth/login"
                         ).permitAll()
                         .anyRequest().denyAll()
                 )
