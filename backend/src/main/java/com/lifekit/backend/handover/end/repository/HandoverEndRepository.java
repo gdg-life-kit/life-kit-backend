@@ -20,6 +20,22 @@ public class HandoverEndRepository {
     public record Target(long id, long ownerId, long initiatedBy, Long delegationId,
                          String status, Long endedBy, LocalDateTime endedAt) {}
 
+    // DEL-04는 연결을 먼저 잠근다. HAND-05도 같은 순서로 접근해 대리인 종료와 해제의 교착을 막는다.
+    public void lockConnection(String publicId) {
+        jdbc.queryForList("""
+                SELECT id FROM delegations
+                WHERE id = (SELECT delegation_id FROM handovers WHERE public_id = ?) FOR SHARE
+                """, Long.class, publicId);
+    }
+
+    public Optional<String> lockActiveForDelegation(long owner, long delegate, long delegation) {
+        // 일반 조회의 이전 스냅샷을 피하고 현재 활성 인계를 소유자 고유 인덱스로 한정한다.
+        return jdbc.queryForList("""
+                SELECT public_id FROM handovers
+                WHERE active_owner_id = ? AND initiated_by = ? AND delegation_id = ? FOR UPDATE
+                """, String.class, owner, delegate, delegation).stream().findFirst();
+    }
+
     public Optional<Target> lock(String publicId) {
         return jdbc.query("""
                 SELECT id, owner_id, initiated_by, delegation_id, status, ended_by, ended_at

@@ -49,6 +49,7 @@ public class HandoverEndService {
     }
 
     private EndIdempotency.Result first(long actor, String publicId) {
+        repository.lockConnection(publicId);
         Target target = repository.lock(publicId).orElseThrow(() -> new HandoverEndException(NOT_FOUND));
         if (actor != target.ownerId() && !repository.hasActiveConnection(target, actor)) {
             throw new HandoverEndException(FORBIDDEN);
@@ -56,6 +57,19 @@ public class HandoverEndService {
         if ("ENDED".equals(target.status())) {
             throw new HandoverEndException(HANDOVER_ENDED);
         }
+        return finish(actor, publicId, target);
+    }
+
+    // 해제는 HAND-05 요청 키를 만들지 않는다. 이미 종료된 인계나 다른 연결은 건드리지 않는다.
+    void endOnRevocation(long actor, long owner, long delegate, long delegation) {
+        if (actor != owner && actor != delegate) {
+            throw new HandoverEndException(FORBIDDEN);
+        }
+        repository.lockActiveForDelegation(owner, delegate, delegation).ifPresent(publicId ->
+                finish(actor, publicId, repository.lock(publicId).orElseThrow()));
+    }
+
+    private EndIdempotency.Result finish(long actor, String publicId, Target target) {
         repository.lockTasks(target.id());
         // 잠금 대기가 끝난 시점에 한 번만 읽고 DB의 DATETIME(6) 정밀도로 재시도 응답까지 맞춘다.
         var now = LocalDateTime.ofInstant(clocks.getIfAvailable(Clock::systemUTC).instant(), ZoneOffset.UTC)
