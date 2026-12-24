@@ -7,6 +7,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.delegation.service.DelegationService;
 import com.lifekit.backend.expiry.repository.ShareExpiryRepository;
 import com.lifekit.backend.expiry.scheduler.ShareExpiryProcessor;
 import com.lifekit.backend.expiry.service.ShareExpiryService;
@@ -36,6 +37,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.mysql.MySQLContainer;
 
@@ -66,6 +68,8 @@ class AccessConcurrencyIntegrationTest {
     }
 
     @Autowired JdbcTemplate db;
+    @Autowired DelegationService delegations;
+    @Autowired TransactionTemplate transactions;
     @Autowired TaskAccessTokenService tokens;
     @Autowired LifeEncryptionService encryption;
     @Autowired HandoverEndService end;
@@ -83,7 +87,7 @@ class AccessConcurrencyIntegrationTest {
     @ParameterizedTest
     @CsvSource({"1,false", "2,true"})
     void closureFirstDeniesWaitingRead(long id, boolean expire) throws Exception {
-        String token = acceptedTask(id);
+        String token = acceptedTask(id, false);
         read(token, true);
         long before = deadlocks();
         // 두 처리기가 인계 배타 잠금을 얻은 직후, 업무를 변경하기 직전에만 멈춘다.
@@ -123,7 +127,70 @@ class AccessConcurrencyIntegrationTest {
     @ParameterizedTest
     @CsvSource({"3,false", "4,true"})
     void readFirstCommitsBeforeClosureAndNextReadIsDenied(long id, boolean expire) throws Exception {
-        String token = acceptedTask(id);
+        String token = acceptedTask(id, false);
+        readBeforeChange(id, token, () -> close(id, expire), expire ? "handover_tasks" : "handovers");
+        assertHistory(id);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5,owner", "6,delegate"})
+    void revokeFirstDeniesWaitingRead(long id, String actor) throws Exception {
+        String token = acceptedTask(id, true);
+        read(token, true);
+        long before = deadlocks();
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            // 실제 DEL-04가 잡은 연결 잠금을 커밋 직전까지 유지한다. 다른 세션에는 아직 ACTIVE로 보인다.
+            var revoking = pool.submit(() -> transactions.executeWithoutResult(status -> {
+                revoke(id, actor);
+                locked.countDown();
+                try {
+                    assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            try {
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                var reading = pool.submit(() -> { read(token, false); return null; });
+                awaitLock("delegations");
+                release.countDown();
+                revoking.get(15, TimeUnit.SECONDS);
+                reading.get(15, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+        }
+        assertDisconnected(id, before);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"7,owner", "8,delegate"})
+    void readFirstBlocksRevokeThenDeniesNextRead(long id, String actor) throws Exception {
+        String token = acceptedTask(id, true);
+        long before = deadlocks();
+        readBeforeChange(id, token, () -> revoke(id, actor), "delegations");
+        assertDisconnected(id, before);
+    }
+
+    private void revoke(long id, String actor) {
+        delegations.revoke("user_" + ("owner".equals(actor) ? id : id + 100), "dg_" + id);
+    }
+
+    private void assertDisconnected(long id, long before) {
+        assertThat(deadlocks()).isEqualTo(before);
+        assertThat(db.queryForObject("SELECT status FROM delegations WHERE id=?", String.class, id))
+                .isEqualTo("REVOKED");
+        // 연결 해제만으로도 접근을 거부해야 한다. 종료·만료의 토큰 회수를 전제로 하지 않는다.
+        assertThat(db.queryForList("""
+                SELECT success FROM access_logs WHERE handover_task_id=?
+                  AND action='READ_SHARED_INFO' ORDER BY id
+                """, Boolean.class, id)).containsExactly(true, false);
+    }
+
+    private void readBeforeChange(long id, String token, Runnable change, String waitingOn) throws Exception {
         // 사본 행을 잠가 열람이 인계·업무 잠금을 유지한 채 조회 단계에서 대기하게 만든다.
         try (var pool = Executors.newFixedThreadPool(2);
              var gate = db.getDataSource().getConnection()) {
@@ -135,9 +202,9 @@ class AccessConcurrencyIntegrationTest {
             }
             var reading = pool.submit(() -> { read(token, true); return null; });
             awaitLock("handover_task_fields");
-            var closing = pool.submit(() -> close(id, expire));
+            var closing = pool.submit(change);
             try {
-                awaitLock(expire ? "handover_tasks" : "handovers");
+                awaitLock(waitingOn);
             } finally {
                 gate.rollback();
             }
@@ -145,7 +212,6 @@ class AccessConcurrencyIntegrationTest {
             closing.get(15, TimeUnit.SECONDS);
         }
         read(token, false);
-        assertHistory(id);
     }
 
     private long deadlocks() {
@@ -196,7 +262,23 @@ class AccessConcurrencyIntegrationTest {
                 """, Boolean.class, id, id)).containsExactly(true, false);
     }
 
-    private String acceptedTask(long id) {
+    private void connectDelegate(long id) {
+        long delegate = id + 100;
+        db.update("""
+                INSERT INTO users(id, public_id, name, phone_number, account_type, created_at, updated_at)
+                VALUES (?, ?, 'delegate', ?, 'DELEGATE_ONLY', NOW(), NOW())
+                """, delegate, "user_" + delegate, "dummy-" + delegate);
+        db.update("""
+                INSERT INTO delegations(id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'delegate', 'ACTIVE', NOW(), NOW())
+                """, id, "dg_" + id, id, delegate);
+        db.update("""
+                UPDATE handovers SET delegation_id=?, initiated_by=?, handover_type='DELEGATE', situation='EMERGENCY'
+                WHERE id=?
+                """, id, delegate, id);
+    }
+
+    private String acceptedTask(long id, boolean delegated) {
         db.update("""
                 INSERT INTO users(id, public_id, name, phone_number, account_type, created_at, updated_at)
                 VALUES (?, ?, 'owner', ?, 'GENERAL', NOW(), NOW())
@@ -225,6 +307,9 @@ class AccessConcurrencyIntegrationTest {
                 VALUES (?, ?, ?, ?)
                 """, id, context.uid(), encryption.encrypt("test-label", context.label()),
                 encryption.encrypt("test-value", context.value()));
+        if (delegated) {
+            connectDelegate(id);
+        }
         String token = tokens.issue(id, deadline).forDelivery();
         db.update("UPDATE handover_tasks SET status='ACCEPTED', accepted_at=UTC_TIMESTAMP(6) WHERE id=?", id);
         return token;
