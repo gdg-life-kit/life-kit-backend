@@ -24,10 +24,23 @@ public interface AccessLogRepository extends Repository<AccessLog, Long> {
         LocalDateTime getAccessRevokedAt();
     }
 
-    // 종료·만료와 동일하게 인계를 먼저 잠근다. 토큰부터 잠그면 업무를 회수하는 트랜잭션과 교착될 수 있다.
+    // DEL-04는 연결을 잠근 채 인계를 종료한다. 같은 순서로 잠가 인계와 연결 간 교착을 막는다.
     default Optional<Target> lockTarget(long tokenId) {
+        lockDelegation(tokenId);
         return lockHandover(tokenId).flatMap(id -> lockTargetInHandover(tokenId, id));
     }
+
+    // 본인 인계에는 연결이 없다. 잠금 후 권한 판단은 lockTargetInHandover에서 수행한다.
+    @Query(value = """
+            SELECT id FROM delegations WHERE id = (
+                SELECT h.delegation_id FROM task_access_tokens k
+                JOIN handover_tasks t ON t.id = k.handover_task_id
+                JOIN handover_recipients r ON r.id = t.handover_recipient_id
+                JOIN handovers h ON h.id = r.handover_id
+                WHERE k.id = :tokenId
+            ) FOR SHARE
+            """, nativeQuery = true)
+    Optional<Long> lockDelegation(long tokenId);
 
     // 하위 쿼리는 인계 ID만 찾는다. 종료된 인계도 거부 이력을 남기기 위해 조회한다.
     @Query(value = """

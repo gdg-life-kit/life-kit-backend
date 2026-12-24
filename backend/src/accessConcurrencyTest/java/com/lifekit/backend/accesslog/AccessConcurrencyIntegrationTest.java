@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.auth.service.JwtTokenService;
-import com.lifekit.backend.delegation.service.DelegationService;
 import com.lifekit.backend.expiry.repository.ShareExpiryRepository;
 import com.lifekit.backend.expiry.scheduler.ShareExpiryProcessor;
 import com.lifekit.backend.expiry.service.ShareExpiryService;
@@ -71,7 +70,6 @@ class AccessConcurrencyIntegrationTest {
     }
 
     @Autowired JdbcTemplate db;
-    @Autowired DelegationService delegations;
     @Autowired JwtTokenService jwt;
     @Autowired TransactionTemplate transactions;
     @Autowired TaskAccessTokenService tokens;
@@ -226,7 +224,14 @@ class AccessConcurrencyIntegrationTest {
     }
 
     private void revoke(long id, String actor) {
-        delegations.revoke(participant(id, actor), "dg_" + id);
+        // DEL-04의 인증 주체를 종료 이벤트까지 전달하기 위해 실제 필터 체인으로 요청한다.
+        try {
+            mvc.perform(delete("/api/v1/delegations/{id}", "dg_" + id)
+                            .header("Authorization", "Bearer " + jwt.issue(participant(id, actor)).getTokenValue()))
+                    .andExpect(status().isNoContent());
+        } catch (Exception e) {
+            throw new IllegalStateException("연결 해제 요청 실패", e);
+        }
     }
 
     private void assertDisconnected(long id, long before) {
