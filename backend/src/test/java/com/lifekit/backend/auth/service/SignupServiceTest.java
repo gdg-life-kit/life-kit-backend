@@ -2,13 +2,13 @@ package com.lifekit.backend.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -18,18 +18,16 @@ import com.lifekit.backend.auth.dto.ChallengeResponse;
 import com.lifekit.backend.auth.dto.SignupRequest;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.entity.VerificationPurpose;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
-import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,8 +53,6 @@ import org.springframework.transaction.support.TransactionTemplate;
         "spring.datasource.password=${TEST_DB_PASSWORD}",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=true",
-        "spring.jpa.properties.hibernate.session_factory.statement_inspector="
-                + "com.lifekit.backend.auth.service.SignupServiceTest$ProofLockInspector",
         "AUTH_OTP_SECRET=test-only-secret-for-phone-verification",
         "LIFE_KIT_TERMS_VERSION=test-terms-1",
         "LIFE_KIT_PRIVACY_VERSION=test-privacy-1"
@@ -80,8 +76,20 @@ class SignupServiceTest {
     @Autowired
     private SignupService signupService;
 
-    @Autowired
+    @MockitoSpyBean
     private PhoneVerificationService verificationService;
+
+    @MockitoBean(name = "verificationClock")
+    private Clock clock;
+
+    private final AtomicReference<Instant> time =
+            new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+
+    @BeforeEach
+    void setUpClock() {
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.instant()).thenAnswer(invocation -> time.get());
+    }
 
     @MockitoSpyBean
     private JdbcTemplate jdbcTemplate;
@@ -218,13 +226,13 @@ class SignupServiceTest {
         String proof = issueProof(ROLLBACK_PHONE);
         Long initialConsents = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM user_consents", Long.class);
-        LocalDateTime expiry = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(5);
-        assertThat(jdbcTemplate.update("""
-                UPDATE phone_verifications SET proof_expires_at = ?
-                WHERE phone_number = ? AND purpose = 'SIGNUP' AND consumed_at IS NULL
-                """, expiry, ROLLBACK_PHONE)).isOne();
+        // Use the expiry issued by the service. Setup time cannot consume the proof lifetime.
+        LocalDateTime expiry = jdbcTemplate.queryForObject("""
+                SELECT proof_expires_at FROM phone_verifications
+                WHERE phone_number = ? AND purpose = 'SIGNUP'
+                """, LocalDateTime.class, ROLLBACK_PHONE);
+        assertThat(expiry).isAfter(LocalDateTime.now(clock));
 
-        CountDownLatch selecting = new CountDownLatch(1);
         TransactionTemplate first = new TransactionTemplate(transactionManager);
         try (var pool = Executors.newSingleThreadExecutor()) {
             Future<ResultActions> waiting = first.execute(tx -> {
@@ -236,28 +244,17 @@ class SignupServiceTest {
                         WHERE u.phone_number = ?
                         """, Integer.class, ROLLBACK_PHONE)).isEqualTo(2);
 
-                Future<ResultActions> request = pool.submit(() -> {
-                    ProofLockInspector.signal.set(selecting);
-                    try {
-                        return postSignup(proof);
-                    } finally {
-                        ProofLockInspector.signal.remove();
-                    }
-                });
+                // Capture B's connection inside the real signup transaction.
+                AtomicReference<Long> waiter = new AtomicReference<>();
+                doAnswer(invocation -> {
+                    waiter.set(jdbcTemplate.queryForObject("SELECT PS_CURRENT_THREAD_ID()", Long.class));
+                    return invocation.callRealMethod();
+                }).when(verificationService).consumeSignupProof(proof);
 
-                try {
-                    assertThat(selecting.await(8, TimeUnit.SECONDS))
-                            .as("B reached the proof locking query").isTrue();
-                    LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-                    assertThat(now).isBefore(expiry);
-                    long remaining = Duration.between(now, expiry).toMillis();
-                    assertThrows(TimeoutException.class,
-                            () -> request.get(remaining + 100, TimeUnit.MILLISECONDS));
-                    assertThat(LocalDateTime.now(ZoneOffset.UTC)).isAfter(expiry);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException(e);
-                }
+                Future<ResultActions> request = pool.submit(() -> postSignup(proof));
+                awaitProofLock(waiter, request);
+                assertThat(LocalDateTime.now(clock)).isBefore(expiry);
+                time.set(expiry.plusSeconds(1).toInstant(ZoneOffset.UTC));
                 return request;
             });
 
@@ -279,21 +276,35 @@ class SignupServiceTest {
                 """, Integer.class, ROLLBACK_PHONE)).isOne();
     }
 
-    public static class ProofLockInspector implements StatementInspector {
-        private static final ThreadLocal<CountDownLatch> signal = new ThreadLocal<>();
-
-        @Override
-        public String inspect(String sql) {
-            CountDownLatch latch = signal.get();
-            if (latch != null) {
-                String query = sql.toLowerCase(Locale.ROOT);
-                if (query.contains("phone_verifications") && query.contains("proof_token_hash")
-                        && query.contains("for update")) {
-                    latch.countDown();
-                }
+    // The timeout bounds a broken test only. It never determines when a proof expires.
+    private void awaitProofLock(AtomicReference<Long> waiter, Future<ResultActions> request) {
+        long start = System.nanoTime();
+        while (System.nanoTime() - start < Duration.ofSeconds(30).toNanos()) {
+            assertThat(request.isDone()).as("B finished before waiting on A").isFalse();
+            Long thread = waiter.get();
+            if (thread != null && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM performance_schema.data_lock_waits w
+                        JOIN performance_schema.data_locks l
+                          ON l.ENGINE = w.ENGINE
+                         AND l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                        WHERE w.BLOCKING_THREAD_ID = PS_CURRENT_THREAD_ID()
+                          AND w.REQUESTING_THREAD_ID = ?
+                          AND l.OBJECT_SCHEMA = DATABASE()
+                          AND l.OBJECT_NAME = 'phone_verifications'
+                          AND l.LOCK_STATUS = 'WAITING'
+                    )
+                    """, Boolean.class, thread))) {
+                return;
             }
-            return sql;
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
         }
+        throw new AssertionError("MySQL did not report B waiting on A's proof lock");
     }
 
     private ResultActions postSignup(String proof) throws Exception {

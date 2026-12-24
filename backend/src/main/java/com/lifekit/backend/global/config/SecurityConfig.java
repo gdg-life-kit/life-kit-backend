@@ -19,7 +19,8 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
                         "/api/v1/auth/verifications",
-                        "/api/v1/auth/signup"
+                        "/api/v1/auth/signup",
+                        "/api/v1/auth/login"
                 ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
@@ -31,7 +32,8 @@ public class SecurityConfig {
                                 HttpMethod.POST,
                                 "/api/v1/auth/challenges",
                                 "/api/v1/auth/verifications",
-                                "/api/v1/auth/signup"
+                                "/api/v1/auth/signup",
+                                "/api/v1/auth/login"
                         ).permitAll()
                         .anyRequest().denyAll()
                 )

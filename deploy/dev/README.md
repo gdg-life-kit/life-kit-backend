@@ -60,6 +60,19 @@ docker compose --env-file .env.dev -f compose.dev.yaml -f compose.https.yaml ps
 
 스크립트는 .env.dev의 IMAGE_TAG보다 현재 커밋 SHA를 우선한다. 앱과 Caddy를 재생성하므로 짧은 중단이 발생한다. Caddy 내부에서 인증서와 HTTPS 상태 응답을 확인하며 실패하면 0이 아닌 종료 코드로 끝난다. 공개 DNS, 보안 그룹, 외부 HTTP 리다이렉트 및 HTTPS 응답은 배포 후 외부에서도 확인한다.
 
+### 로그인 API 포함 배포 검증
+
+- `check`는 Compose 필수값과 Caddy 설정을 검사한다. `deploy`와 `rollback`은 앱 교체 전에 대상 이미지의 임시 컨테이너에서 JWT 키를 추가 검사한다. 잘못된 Base64 또는 디코딩 후 32바이트 미만이면 기존 앱을 교체하지 않는다. 이 검사는 키의 무작위성이나 이전 키와의 일치 여부를 보장하지 않는다.
+- 배포와 롤백이 끝나면 `verify-https.sh`가 실행된다. 아래 명령으로 컨테이너를 교체하지 않고 재검사할 수 있다. 현재 실행 중인 Caddy에 적용된 도메인을 사용한다.
+
+```sh
+bash deploy/dev/deploy.sh verify
+```
+
+1. Caddy 내부에서 인증서를 검증하고 `GET /health`의 200 및 `{"status":"UP"}` 응답을 확인한다. 인증서 준비를 기다리는 동안 이 GET만 재시도한다.
+2. `POST /api/v1/auth/login`에 빈 JSON 객체를 한 번 보내 400과 `INVALID_INPUT`을 확인한다. #11의 입력 검증은 로그인 횟수 집계 전에 실행된다. 계정 정보, 인증번호, JWT를 입력하지 않는다.
+3. 이 검사는 프록시에서 로그인 컨트롤러의 입력 검증까지 확인한다. 실제 로그인 성공과 JWT 발급은 별도 테스트 계정이 필요하다. #11 이전 이미지에서는 로그인 검사가 실패할 수 있으므로 롤백 대상 커밋의 스크립트를 사용한다.
+
 ## 4. 중지와 복구
 
 ```sh

@@ -1,6 +1,6 @@
 # 시드니 개발 서버 운영 가이드
 
-2026-12-24 KST 기준으로 `chore/#71-aws-dev`의 `f7749f6`을 배포했다. 이 문서만 갱신하는 커밋은 서버에 재배포할 필요가 없다.
+2026-12-24 KST 기준으로 `chore/#71-aws-dev`의 `f7749f6`을 배포했다. 아래 최초 배포 기록과 별개로 로그인 검증 명령은 #11이 포함된 이미지와 갱신된 스크립트가 필요하다.
 
 | 항목 | 적용 내용 |
 |---|---|
@@ -93,6 +93,13 @@ sudo bash deploy/dev/deploy.sh check &&
 sudo bash deploy/dev/deploy.sh deploy
 ```
 
+#11 포함 버전에서는 배포 전 JWT 키 검사에 실패하면 앱 교체를 중단한다. 기존 서버의 `.env.dev`에 독립된 표준 Base64 키가 있는지 확인한다. 키 원문과 전체 Compose 설정을 출력하지 않는다. 앱 기동 후에는 상태 API와 빈 로그인 요청의 입력 검증까지 자동 확인한다.
+
+```bash
+# 실행 중인 Caddy를 통해 내부 HTTPS 경로만 다시 검사한다.
+sudo bash deploy/dev/deploy.sh verify
+```
+
 배포 시 앱과 Caddy 재생성으로 잠시 연결이 끊길 수 있다. 실패하면 `lifekit_https ps -a`로 상태를 확인한다. 필요 시 `lifekit_https logs --tail=50 app caddy`를 서버에서 확인하고 민감한 값이 포함된 원문은 공유하지 않는다.
 
 DB 호환성과 이전 SHA의 로컬 이미지가 확인된 경우에만 이전 정상 커밋을 체크아웃하고 `sudo bash deploy/dev/deploy.sh rollback`을 실행한다. DB는 자동 복원되지 않는다. 스키마가 호환되지 않으면 앱 롤백을 중단하고 복구 계획을 검토한다.
@@ -105,6 +112,12 @@ EC2 외부의 Windows PowerShell에서 인증서 검증을 켠 채 실행한다.
 curl.exe -i http://life-kit-api.duckdns.org/health
 curl.exe -i https://life-kit-api.duckdns.org/health
 curl.exe -i https://life-kit-api.duckdns.org/api/v1/me
+```
+
+#11 포함 버전을 배포한 뒤에는 다음 명령으로 외부에서도 로그인 경로를 확인한다. 400과 `INVALID_INPUT`이 정상이며, 403·404가 오면 배포 SHA와 보안 설정, 프록시 경로를 확인한다. 회원 로그인 성공이나 브라우저 CORS를 검증하는 요청은 아니다.
+
+```powershell
+curl.exe -i -H "Content-Type: application/json" --data "{}" https://life-kit-api.duckdns.org/api/v1/auth/login
 ```
 
 | 첫 배포에서 확인한 항목 | 결과 |
