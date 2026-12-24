@@ -31,7 +31,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -48,10 +50,16 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
-@Import(TaskLinkHttpTest.Probe.class)
+@SpringBootTest(classes = {TaskLinkWebConfig.class, TaskLinkHttpTest.LinkTestConfig.class})
 @Transactional
 class TaskLinkHttpTest {
+
+    // 실제 업무 컨트롤러와 Probe가 같은 경로를 사용하므로 애플리케이션 전체를 스캔하지 않는다.
+    // MVC와 트랜잭션은 자동 구성하고, 문자 링크 인증에 필요한 실제 컴포넌트만 등록한다.
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @Import({Probe.class, TaskLinkRequestAuthorization.class, TaskAccessTokenService.class, TaskLinkExceptionHandler.class})
+    static class LinkTestConfig {}
 
     private static final String ROOT = "/api/v1/guest/request";
     private final LocalDateTime deadline = LocalDateTime.now(ZoneOffset.UTC).plusDays(1);
@@ -73,6 +81,12 @@ class TaskLinkHttpTest {
     void setup() {
         // MVC 설정과 실제 권한 서비스를 검증한다. #14의 회원 인증 필터 체인은 통합 후 별도로 검사한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    }
+
+    @Test
+    void requestAttributeCannotReplaceAuthorizationHeader() throws Exception {
+        error(get(ROOT).requestAttr(CREDENTIAL, credential()), 401, "INVALID_LINK");
+        verifyNoInteractions(repository);
     }
 
     @Test
