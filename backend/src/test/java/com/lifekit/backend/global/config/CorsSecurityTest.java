@@ -5,6 +5,7 @@ import static org.springframework.http.HttpHeaders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.auth.controller.PhoneAuthExceptionHandler;
 import com.lifekit.backend.auth.controller.SignupController;
 import com.lifekit.backend.auth.service.SignupService;
 import org.junit.jupiter.api.Test;
@@ -12,8 +13,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -23,7 +24,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
         "CORS_MAX_AGE=3600"
 })
 @ActiveProfiles("local")
-@Import(SecurityConfig.class)
+// #46 문자 링크용 응답 처리기와 분리하고 실제 보안 설정과 회원가입 오류 응답을 검증한다.
+@ContextConfiguration(classes = {SecurityConfig.class, SignupController.class, PhoneAuthExceptionHandler.class})
 class CorsSecurityTest {
 
     private static final String FRONT = "https://life-kit-front.vercel.app";
@@ -104,8 +106,12 @@ class CorsSecurityTest {
     void signupValidationStillRunsWithAndWithoutOrigin() throws Exception {
         // 잘못된 본문은 기존 회원가입 검증에서 거부되고 실제 회원은 생성되지 않는다.
         mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}").header(ORIGIN, FRONT))
-                .andExpect(status().isBadRequest()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
         mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}"))
-                .andExpect(status().isBadRequest()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 }

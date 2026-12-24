@@ -4,6 +4,7 @@ import static org.springframework.http.HttpHeaders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.lifekit.backend.auth.controller.PhoneAuthExceptionHandler;
 import com.lifekit.backend.auth.controller.SignupController;
 import com.lifekit.backend.auth.service.SignupService;
 import org.junit.jupiter.api.Test;
@@ -11,8 +12,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -21,7 +22,8 @@ import org.springframework.test.web.servlet.MockMvc;
         "CORS_MAX_AGE=600"
 })
 @ActiveProfiles("dev")
-@Import(SecurityConfig.class)
+// #46 문자 링크용 응답 처리기와 분리하고 실제 보안 설정과 회원가입 오류 응답을 검증한다.
+@ContextConfiguration(classes = {SecurityConfig.class, SignupController.class, PhoneAuthExceptionHandler.class})
 class DevCorsSecurityTest {
 
     private static final String LOCAL = "http://localhost:5173";
@@ -43,6 +45,7 @@ class DevCorsSecurityTest {
 
         mvc.perform(post(SIGNUP).header(ORIGIN, origin).contentType("application/json").content("{}"))
                 .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
     }
 
