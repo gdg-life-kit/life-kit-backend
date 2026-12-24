@@ -63,6 +63,8 @@ class SmsMessageServiceTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
+        // 회원 테스트 DB와 분리된 이 컨테이너는 아래 @Sql로 문자 테이블을 만든다.
+        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///sms");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
