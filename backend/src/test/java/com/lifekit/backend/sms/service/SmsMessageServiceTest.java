@@ -25,6 +25,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,8 +38,11 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -76,10 +81,27 @@ class SmsMessageServiceTest {
 
     private static final Instant START = Instant.parse("2026-12-20T00:00:00Z");
 
+    private static final FileSystemResource SETTINGS = new FileSystemResource("db/pending/create_notification_settings.sql");
+    private static final FileSystemResource NOTIFICATIONS = new FileSystemResource("db/pending/create_notifications.sql");
+    private static final boolean WITH_NOTIFICATIONS = SETTINGS.exists() || NOTIFICATIONS.exists();
+
+    @BeforeAll
+    static void prepareNotifications(@Autowired DataSource dataSource) {
+        // #32 단독 실행에는 #27이 없다. 통합 시에는 두 DDL을 모두 적용해 누락도 검출한다.
+        if (WITH_NOTIFICATIONS) {
+            new ResourceDatabasePopulator(new ClassPathResource("sms/notification-references.sql"),
+                    SETTINGS, NOTIFICATIONS).execute(dataSource);
+        }
+    }
+
     @BeforeEach
     void resetFixtures() {
         when(clock.instant()).thenReturn(START);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        if (WITH_NOTIFICATIONS) {
+            jdbc.update("DELETE FROM notifications");
+            jdbc.update("DELETE FROM notification_settings");
+        }
         jdbc.update("DELETE FROM sms_messages");
         jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("UPDATE handovers SET status = 'ACTIVE'");
@@ -392,6 +414,19 @@ class SmsMessageServiceTest {
         assertThat(sent.getStatus()).isEqualTo(SENT);
         assertThat(sent.getProviderMessageId()).isEqualTo("local-" + second + "-1");
         assertThat(service.dueIds(20)).doesNotContain(first, second);
+        if (WITH_NOTIFICATIONS) {
+            // 같은 수신자의 성공 업무와 구분해 실패한 업무의 소유자에게만 한 건을 저장한다.
+            assertThat(jdbc.queryForList("""
+                    SELECT user_id, handover_id, task_template_id, notification_type, event_key
+                    FROM notifications
+                    """)).singleElement().satisfies(row -> {
+                assertThat(row.get("user_id")).isEqualTo(11L);
+                assertThat(row.get("handover_id")).isEqualTo(1L);
+                assertThat(row.get("task_template_id")).isEqualTo(101L);
+                assertThat(row.get("notification_type")).isEqualTo("DELIVERY_FAILED");
+                assertThat(row.get("event_key")).isEqualTo("sms:" + first);
+            });
+        }
     }
 
     @Test
