@@ -3,9 +3,14 @@ rootProject { project ->
     project.plugins.withId('java') {
         def base = 'com/lifekit/backend'
         def backend = { name -> project.file(project.property(name + 'Backend')) }
-        project.dependencies.add('testImplementation', 'org.springframework.security:spring-security-oauth2-jose')
+        project.dependencies.add('testImplementation', 'org.springframework.security:spring-security-oauth2-resource-server')
         project.sourceSets.test.java.srcDir 'src/handoverIdempotencyIntegrationTest/java'
         project.tasks.named('compileTestJava') {
+            // #73의 실제 필터 체인을 테스트 범위에만 연결한다.
+            def chain = "${base}/global/config/HandoverSecurityConfig.java"
+            if (!project.file("src/main/java/${chain}").isFile()) {
+                source project.fileTree("${backend('security')}/src/main/java") { include chain }
+            }
             source project.fileTree("${backend('start')}/src/main/java") {
                 include "${base}/handover/start/**/*.java"
                 exclude '**/dto/**', '**/StartException.java', '**/StartIdempotency.java'
