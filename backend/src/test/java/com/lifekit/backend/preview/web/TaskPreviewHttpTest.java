@@ -12,8 +12,10 @@ import com.lifekit.backend.preview.service.PreviewRateLimiter;
 import com.lifekit.backend.preview.service.PreviewRequestService;
 import com.lifekit.backend.preview.service.TaskPreviewService;
 import jakarta.servlet.http.HttpServletRequest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,8 +42,10 @@ class TaskPreviewHttpTest {
 
     private static final String PATH = "/api/v1/guest/request";
     private static final String CREDENTIAL = "taskLinkCredential";
-    private static final Object LINK_A = new Object();
-    private static final Object LINK_B = new Object();
+    private static final String AUTHORIZATION = "Authorization";
+    private final String linkA = randomBearer();
+    private final String linkB = randomBearer();
+
 
     @Autowired WebApplicationContext context;
     @Autowired HttpServletRequest request;
@@ -56,12 +60,12 @@ class TaskPreviewHttpTest {
     void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-24T14:00:00Z"));
-        // #29 인터셉터 이후의 서버 속성만 대체한다. 실제 헤더나 문자 토큰은 사용하지 않는다.
+        // 권한 대역은 두 가상 헤더만 구분하고 #29 인터셉터의 요청 속성은 건드리지 않는다.
         when(authorizer.authorizePreview()).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
-            Object credential = request.getAttribute(CREDENTIAL);
-            if (credential == LINK_A) return 31L;
-            if (credential == LINK_B) return 32L;
+            String header = request.getHeader(AUTHORIZATION);
+            if (linkA.equals(header)) return 31L;
+            if (linkB.equals(header)) return 32L;
             throw new PreviewException(INVALID_LINK);
         });
         jdbc.update("UPDATE handovers SET status='ACTIVE'");
@@ -94,14 +98,22 @@ class TaskPreviewHttpTest {
         }
         verify(authorizer, times(2)).authorizePreview();
         verify(limiter, times(2)).checkTaskLink(31);
-        mvc.perform(get(PATH).requestAttr(CREDENTIAL, LINK_B)).andExpect(jsonPath("$.requestId").value("rq_b"));
+        mvc.perform(get(PATH).header(AUTHORIZATION, linkB)).andExpect(jsonPath("$.requestId").value("rq_b"));
         assertThat(jdbc.queryForList("SELECT * FROM handover_tasks ORDER BY id")).isEqualTo(before);
     }
 
     @Test
-    void memberOrExternalIdsCannotReplaceTaskLink() throws Exception {
+    void missingHeaderCannotBeReplacedByMemberOrRequestParameters() throws Exception {
         error(get(PATH), 401, "INVALID_LINK");
         error(get(PATH).principal(() -> "member").param("tokenId", "31").param(CREDENTIAL, "31"),
+                401, "INVALID_LINK");
+    }
+
+    @Test
+    void memberOrExternalIdsCannotReplaceTaskLink() throws Exception {
+        error(get(PATH).header(AUTHORIZATION, randomBearer()), 401, "INVALID_LINK");
+        error(get(PATH).header(AUTHORIZATION, randomBearer())
+                .principal(() -> "member").param("tokenId", "31").param(CREDENTIAL, "31"),
                 401, "INVALID_LINK");
         verify(limiter, times(2)).checkInvalidLink();
         verifyNoMoreInteractions(limiter);
@@ -139,7 +151,7 @@ class TaskPreviewHttpTest {
         doThrow(new PreviewException(TOO_MANY_REQUESTS)).when(limiter).checkTaskLink(31);
         doThrow(new PreviewException(TOO_MANY_REQUESTS)).when(limiter).checkInvalidLink();
         error(link(), 429, "TOO_MANY_REQUESTS");
-        error(get(PATH), 429, "TOO_MANY_REQUESTS");
+        error(get(PATH).header(AUTHORIZATION, randomBearer()), 429, "TOO_MANY_REQUESTS");
     }
 
     @Test
@@ -167,7 +179,7 @@ class TaskPreviewHttpTest {
     }
 
     private MockHttpServletRequestBuilder link() {
-        return get(PATH).requestAttr(CREDENTIAL, LINK_A);
+        return get(PATH).header(AUTHORIZATION, linkA);
     }
 
     private void error(MockHttpServletRequestBuilder call, int statusCode, String code) throws Exception {
@@ -177,5 +189,12 @@ class TaskPreviewHttpTest {
                 .andExpect(jsonPath("$.message").isNotEmpty())
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain("private-marker", "rq_a", "dummy-a");
+    }
+
+    // #29의 헤더 검사를 통과할 수 있는 일회용 값만 만들고 실제 토큰은 저장하지 않는다.
+    private static String randomBearer() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return "Bearer " + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }
