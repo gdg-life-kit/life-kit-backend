@@ -42,16 +42,21 @@ tasks.named('test') {
 	useJUnitPlatform()
 }
 
-// #33 병합 전에는 검증할 마이그레이션 디렉터리를 명시한 경우에만 테스트에 추가한다.
+// 기존 CI의 build 명령은 외부 작업 트리가 없다. 명시한 경로가 있으면 기존 검증 방식을 유지한다.
 def taskSchema = providers.gradleProperty('handoverMigrations')
 def backendBPending = providers.gradleProperty('backendBPending')
+def ciSchema = !taskSchema.isPresent() && (System.getenv('GITHUB_ACTIONS') == 'true' ||
+		providers.gradleProperty('backendBCi').orNull == 'true')
+def fullSchema = ciSchema || backendBPending.isPresent()
 if (backendBPending.isPresent() && !taskSchema.isPresent()) {
 	throw new GradleException('backendBPending에는 #33의 handoverMigrations 경로가 필요합니다.')
 }
-if (taskSchema.isPresent()) {
-	def migrations = file(taskSchema.get())
+if (ciSchema || taskSchema.isPresent()) {
+	def migrations = file(taskSchema.getOrElse('src/schemaTest/sql/migration'))
 	def missingScripts = []
-	(1..8).each { version ->
+	// V1·V2는 #21에 이미 정식 등록되어 있다.
+	def versions = ciSchema ? (3..8) : (1..8)
+	versions.each { version ->
 		def pattern = "V${version}__*.sql"
 		def sql = fileTree(migrations).matching { include pattern }.singleFile
 		// main에 먼저 반영된 버전은 중복 등록하지 않고 동일한 원본인지 확인한다.
@@ -66,11 +71,12 @@ if (taskSchema.isPresent()) {
 
 	// 테스트 전용 번호다. 외래 키가 참조하는 인계와 토큰을 먼저 생성한다.
 	def scripts = [handover_tables: file('db/pending/create_handover_tables.sql')]
-	if (backendBPending.isPresent()) {
-		def pending = file(backendBPending.get())
+	if (fullSchema) {
+		def pending = file(backendBPending.getOrElse('src/schemaTest/sql/pending'))
 		['task_access_tokens', 'sms_messages', 'idempotency_keys',
 		 'notification_settings', 'notifications', 'access_logs'].each { name ->
-			scripts[name] = new File(pending, "create_${name}.sql")
+			def local = file("db/pending/create_${name}.sql")
+			scripts[name] = ciSchema && local.isFile() ? local : new File(pending, local.name)
 		}
 		sourceSets.test.java.srcDir 'src/schemaTest/java'
 		sourceSets.test.resources.srcDir 'src/schemaTest/resources'
@@ -83,7 +89,7 @@ if (taskSchema.isPresent()) {
 
 	def prepareSchema = tasks.register('prepareHandoverSchema', Sync) {
 		into layout.buildDirectory.dir('handover-schema')
-		into(backendBPending.isPresent() ? 'db/backend-b' : 'db/migration') {
+		into(fullSchema ? 'db/backend-b' : 'db/migration') {
 			from(missingScripts)
 			scripts.eachWithIndex { name, sql, index ->
 				def target = "V${1000 + index}__test_${name}.sql"
@@ -94,17 +100,22 @@ if (taskSchema.isPresent()) {
 	tasks.named('test') {
 		// 전체 빌드에서도 개발 DB로 테스트 전용 마이그레이션이 전달되지 않게 한다.
 		def url = System.getenv('TEST_DB_URL')
-		if (backendBPending.isPresent() && !url) {
+		if (fullSchema && !url) {
 			throw new GradleException('전체 검증에는 일회용 MySQL의 TEST_DB_URL이 필요합니다.')
 		}
 		if (url && !(url ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/)) {
 			throw new GradleException('일회용 로컬 MySQL의 life_kit_test URL을 지정하세요.')
+		}
+		if (ciSchema && (url != System.getenv('DB_URL') || !System.getenv('TEST_DB_USERNAME') ||
+				!System.getenv('TEST_DB_PASSWORD') || System.getenv('SPRING_DATASOURCE_URL') ||
+				System.getenv('SPRING_FLYWAY_URL'))) {
+			throw new GradleException('CI 전용 DB_URL과 TEST_DB_URL을 일치시키고 별도 Spring DB 설정을 제거하세요.')
 		}
 		environment 'DB_URL', url ?: 'jdbc:tc:mysql:8.4:///handover'
 		environment 'DB_USERNAME', System.getenv('TEST_DB_USERNAME') ?: 'test'
 		environment 'DB_PASSWORD', System.getenv('TEST_DB_PASSWORD') ?: 'test'
 		classpath += files(prepareSchema)
 		systemProperty 'handover.realSchema', 'true'
-		systemProperty 'handover.fullSchema', backendBPending.isPresent().toString()
+		systemProperty 'handover.fullSchema', fullSchema.toString()
 	}
 }
