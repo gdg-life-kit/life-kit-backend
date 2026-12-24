@@ -219,6 +219,11 @@ paths:
         일반 회원용. 자격 정보 불일치는 401로 통일한다.
 
         성공 시 회원 토큰을 적용하고 홈을 엽니다. 대리 요청을 받은 일반 회원도 이 경로로 로그인합니다.
+
+        **Swagger UI에서 확인하기**
+        Try it out에서 예시를 테스트 계정 정보로 바꾸고 Execute를 누릅니다. 예시는 등록된 계정이 아닙니다.
+        응답의 `accessToken` 값만 Authorize → Member에 입력합니다. Bearer 접두어는 자동으로 붙습니다.
+        TaskLink는 담당자 문자 링크 전용입니다. 회원 API는 서버에 JWT 검증 기능이 배포된 뒤 사용할 수 있습니다.
       security: []
       requestBody:
         required: true
