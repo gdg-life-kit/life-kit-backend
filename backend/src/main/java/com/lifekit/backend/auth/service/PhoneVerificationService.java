@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,6 +26,7 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
@@ -42,6 +44,7 @@ public class PhoneVerificationService {
     private final PhoneVerificationRepository repository;
     private final Environment environment;
     private final VerificationSmsSender smsSender;
+    private final Clock clock;
     private final String otpSecret;
     private final SecureRandom random = new SecureRandom();
 
@@ -49,12 +52,14 @@ public class PhoneVerificationService {
             PhoneVerificationRepository repository,
             Environment environment,
             VerificationSmsSender smsSender,
-            @Value("${AUTH_OTP_SECRET:}") String otpSecret) {
+            @Value("${AUTH_OTP_SECRET:}") String otpSecret,
+            @Qualifier("verificationClock") Clock clock) {
 
         this.repository = repository;
         this.environment = environment;
         this.smsSender = smsSender;
         this.otpSecret = otpSecret;
+        this.clock = clock;
     }
 
     @Transactional
@@ -62,7 +67,7 @@ public class PhoneVerificationService {
 
         requireLocalProfile();
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = now.plusMinutes(3);
 
         String challengeId = "ch_" + UUID.randomUUID();
@@ -130,7 +135,7 @@ public class PhoneVerificationService {
             validateLocalTestConfiguration();
         }
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(clock);
 
         PhoneVerification verification = repository
                 .findByChallengeId(request.challengeId())
@@ -206,7 +211,7 @@ public class PhoneVerificationService {
                         "INVALID_PROOF",
                         "유효하지 않은 인증 증표입니다."));
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(clock);
 
         if (verification.getVerifiedAt() == null
                 || verification.getConsumedAt() != null
