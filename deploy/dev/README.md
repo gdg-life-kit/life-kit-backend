@@ -18,6 +18,8 @@ Windows에서는 파일이 없을 때만 `Copy-Item .env.dev.example .env.dev`�
 
 - 앱 DB 계정은 root와 분리한다. DB_PASSWORD, MYSQL_ROOT_PASSWORD, AUTH_OTP_SECRET은 각각 별도의 난수로 채운다(각 32바이트 이상을 16진수로 인코딩). 실제 키, 개인정보, 운영 데이터는 사용하지 않는다.
 - #11·#15의 JWT 서명과 검증에 사용할 `LIFE_KIT_JWT_SECRET`은 별도의 난수 32바이트 이상을 표준 Base64로 인코딩해 한 줄로 저장한다. 기존 서버도 Compose 실행 전에 설정한다. 재배포 시 값을 바꾸면 기존 JWT가 무효화된다.
+- 기존 서버도 첫 업데이트 전에 `LIFE_KIT_DATA_KEY`를 설정한다. 생활 정보 암호화에는 OTP·JWT와 별개인 정확히 32바이트의 난수를 표준 Base64로 인코딩해 사용한다. 새 DB라면 비공개 터미널에서 `openssl rand -base64 32`로 한 번만 생성한다. 이미 암호화한 데이터가 있다면 기존 키를 사용한다.
+- 키는 DB 백업과 분리해 접근이 제한된 비밀 저장소에 보관한다. 재배포·롤백·DB 복구 시 같은 키를 유지한다. 키가 없으면 기존 암호문을 복구할 수 없다. 키 교체에는 별도 재암호화 절차가 필요하다.
 - LIFE_KIT_TERMS_VERSION과 LIFE_KIT_PRIVACY_VERSION에 팀이 확정한 문서 버전을 넣는다. 빈 필수값은 Compose가 거부한다.
 - 셸에 같은 이름의 환경변수가 있으면 파일보다 우선하므로 분리된 세션을 사용한다. 실제 환경 파일, 전체 `docker compose config` 출력, 컨테이너 환경변수를 공유하지 않는다.
 - 이미지에는 로컬 application.yaml을 포함하지 않는다. #22의 빌드 파일을 사용하고 dev 설정만 읽기 전용으로 연결한다. 앱 실행 사용자(UID 10001)가 deploy/dev/application-dev.yaml을 읽을 수 있어야 한다.
@@ -62,7 +64,7 @@ docker compose --env-file .env.dev -f compose.dev.yaml -f compose.https.yaml ps
 
 ### 로그인 API 포함 배포 검증
 
-- `check`는 Compose 필수값과 Caddy 설정을 검사한다. `deploy`와 `rollback`은 앱 교체 전에 대상 이미지의 임시 컨테이너에서 JWT 키를 추가 검사한다. 잘못된 Base64 또는 디코딩 후 32바이트 미만이면 기존 앱을 교체하지 않는다. 이 검사는 키의 무작위성이나 이전 키와의 일치 여부를 보장하지 않는다.
+- `check`는 Compose 필수값과 Caddy 설정을 검사한다. `deploy`와 `rollback`은 앱 교체 전에 대상 이미지의 임시 컨테이너에서 JWT 키와 데이터 키를 추가 검사한다. 표준 Base64 디코딩이 실패하거나 JWT 키가 32바이트 미만이거나 데이터 키가 정확히 32바이트가 아니면 기존 앱을 교체하지 않는다. 두 키가 동일한 경우에도 중단한다. 이 검사는 키의 무작위성이나 이전 키와의 일치 여부를 보장하지 않는다.
 - 배포와 롤백이 끝나면 `verify-https.sh`가 실행된다. 아래 명령으로 컨테이너를 교체하지 않고 재검사할 수 있다. 현재 실행 중인 Caddy에 적용된 도메인을 사용한다.
 
 ```sh

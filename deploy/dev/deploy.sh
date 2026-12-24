@@ -49,19 +49,26 @@ fi
 # 유효하지 않은 설정으로 정상 실행 중인 앱을 교체하지 않도록 기동 전에 중단한다.
 if ! "${compose[@]}" run --rm --no-deps --pull never -T --entrypoint bash app -ec '
   set -o pipefail
-  [[ "$LIFE_KIT_JWT_SECRET" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || exit 1
-  # Java Base64 디코더처럼 패딩이 생략된 키도 지원한다.
-  key=$LIFE_KIT_JWT_SECRET
-  if [[ "$key" != *= ]]; then
-    case $((${#key} % 4)) in
-      2) key+="==" ;;
-      3) key+="=" ;;
-    esac
-  fi
-  bytes=$(printf "%s" "$key" | base64 --decode | wc -c)
-  [[ "$bytes" -ge 32 ]]
+  # Java 기본 디코더와 같이 표준 Base64만 허용하고 생략된 패딩을 보완한다.
+  normalize_key() {
+    local key=$1
+    [[ "$key" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
+    if [[ "$key" != *= ]]; then
+      case $((${#key} % 4)) in
+        2) key+="==" ;;
+        3) key+="=" ;;
+      esac
+    fi
+    # 바이너리를 셸 변수에 담지 않고 패딩 차이까지 정규화해 비교한다.
+    printf "%s" "$key" | base64 --decode | base64 -w 0
+  }
+  jwt=$(normalize_key "$LIFE_KIT_JWT_SECRET")
+  data=$(normalize_key "$LIFE_KIT_DATA_KEY")
+  [[ $(printf "%s" "$jwt" | base64 --decode | wc -c) -ge 32 ]]
+  [[ $(printf "%s" "$data" | base64 --decode | wc -c) -eq 32 ]]
+  [[ "$jwt" != "$data" ]]
 '; then
-  echo "JWT preflight failed. Check the app image and LIFE_KIT_JWT_SECRET (Base64, at least 32 bytes)." >&2
+  echo "Key preflight failed. Check the app image and distinct Base64 keys LIFE_KIT_JWT_SECRET (at least 32 bytes) and LIFE_KIT_DATA_KEY (exactly 32 bytes)." >&2
   exit 1
 fi
 

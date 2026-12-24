@@ -37,7 +37,7 @@ df -h /
 1. 시드니의 탄력적 IP를 인스턴스의 기본 프라이빗 IPv4에 연결한다. DuckDNS에서 `life-kit-api`의 IPv4에 **탄력적 IP**를 지정한다. 등록한 PC의 자동 감지 주소가 들어가지 않도록 주의한다.
 2. 외부에서 `nslookup life-kit-api.duckdns.org` 결과와 탄력적 IP를 비교한다. IP를 유지하는 동안 서버에 DuckDNS 토큰을 저장할 필요가 없다.
 3. 보안 그룹은 인바운드 TCP 80과 443만 공개한다. 앱 8080과 MySQL 3306은 호스트에 매핑하지 않는다.
-4. [기본 설정](README.md)의 비공개 `.env.dev`에 아래 네 값을 적용한다. 파일 권한은 600으로 유지한다. 기존 DB 암호, OTP 키와 볼륨을 보존한다. 기존 서버에도 최초 업데이트 전에 `LIFE_KIT_JWT_SECRET`을 추가한다(별도 난수 32바이트 이상, 표준 Base64).
+4. [기본 설정](README.md)의 비공개 `.env.dev`에 아래 네 값을 적용한다. 파일 권한은 600으로 유지한다. 기존 DB 암호, OTP 키와 볼륨을 보존한다. 기존 서버에도 최초 업데이트 전에 `LIFE_KIT_JWT_SECRET`을 추가한다(별도 난수 32바이트 이상, 표준 Base64). 생활 정보용 `LIFE_KIT_DATA_KEY`도 필요하다. 기존 데이터가 있으면 원래 키를 유지하고, 최초 생성 시 JWT와 별개인 정확히 32바이트의 난수를 표준 Base64로 저장한다.
 
 ```dotenv
 API_DOMAIN=life-kit-api.duckdns.org
@@ -93,7 +93,7 @@ sudo bash deploy/dev/deploy.sh check &&
 sudo bash deploy/dev/deploy.sh deploy
 ```
 
-#11 포함 버전에서는 배포 전 JWT 키 검사에 실패하면 앱 교체를 중단한다. 기존 서버의 `.env.dev`에 독립된 표준 Base64 키가 있는지 확인한다. 키 원문과 전체 Compose 설정을 출력하지 않는다. 앱 기동 후에는 상태 API와 빈 로그인 요청의 입력 검증까지 자동 확인한다.
+#11 포함 버전에서는 배포 전 JWT 키와 데이터 키 검사에 실패하면 앱 교체를 중단한다. 기존 서버의 `.env.dev`에 두 키가 각각 설정됐는지 확인한다. 데이터 키는 롤백과 DB 복구 때도 동일해야 한다. 키 원문과 전체 Compose 설정을 출력하지 않는다. 앱 기동 후에는 상태 API와 빈 로그인 요청의 입력 검증까지 자동 확인한다.
 
 ```bash
 # 실행 중인 Caddy를 통해 내부 HTTPS 경로만 다시 검사한다.
