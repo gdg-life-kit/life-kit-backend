@@ -37,7 +37,7 @@ df -h /
 1. 시드니의 탄력적 IP를 인스턴스의 기본 프라이빗 IPv4에 연결한다. DuckDNS에서 `life-kit-api`의 IPv4에 **탄력적 IP**를 지정한다. 등록한 PC의 자동 감지 주소가 들어가지 않도록 주의한다.
 2. 외부에서 `nslookup life-kit-api.duckdns.org` 결과와 탄력적 IP를 비교한다. IP를 유지하는 동안 서버에 DuckDNS 토큰을 저장할 필요가 없다.
 3. 보안 그룹은 인바운드 TCP 80과 443만 공개한다. 앱 8080과 MySQL 3306은 호스트에 매핑하지 않는다.
-4. [기본 설정](README.md)의 비공개 `.env.dev`에 아래 네 값을 적용한다. 파일 권한은 600으로 유지한다. 기존 DB 암호, OTP 키와 볼륨을 보존한다.
+4. [기본 설정](README.md)의 비공개 `.env.dev`에 아래 네 값을 적용한다. 파일 권한은 600으로 유지한다. 기존 DB 암호, OTP 키와 볼륨을 보존한다. 기존 서버에도 최초 업데이트 전에 `LIFE_KIT_JWT_SECRET`을 추가한다(별도 난수 32바이트 이상, 표준 Base64).
 
 ```dotenv
 API_DOMAIN=life-kit-api.duckdns.org
@@ -117,6 +117,6 @@ curl.exe -i https://life-kit-api.duckdns.org/api/v1/me
 
 첫 배포는 Compose로 앱과 DB를 순차 기동한 후 Caddy를 추가했다. 이 결과는 EC2에서 배포 스크립트 전체나 버전 간 롤백을 검증했다는 뜻은 아니다. 로컬에서의 스크립트 검증과 구분한다.
 
-- #70 통합 후 Vercel 프론트의 실제 API 호출과 CORS 사전 요청을 검증한다. 현재 #70의 HTTP localhost 허용 범위는 local 단독 프로필이다. 로컬 프론트에서 AWS dev를 직접 호출할 필요가 있는지 별도 합의한다.
+- #70 통합 후 Vercel 프론트의 실제 호출과 CORS 사전 요청을 검증한다. 로컬 프론트에서도 호출하려면 `dev` 단독 프로필에서만 `.env.dev`에 `CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173`을 명시하고 앱을 재생성한다. 운영 및 혼합 프로필에는 로컬 출처를 추가하지 않는다.
 - #46 통합 후 프록시를 거친 요청 IP 처리를 확인한다. 회원가입 검증 전 실제 약관 버전과 dev 인증 방식을 확정한다.
 - 인증서 자동 갱신, EC2 재부팅 후 복구, DB 백업·복원, 서로 다른 SHA 간 롤백과 비용 알림을 확인한다. 서버를 폐기할 때는 DNS 연결을 먼저 제거하고 미사용 탄력적 IP와 EBS를 정리한다.
