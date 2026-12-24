@@ -40,11 +40,16 @@ import org.springframework.web.context.WebApplicationContext;
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
         "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"})
+        "file:db/pending/create_sms_messages.sql", "file:db/pending/create_notification_settings.sql"})
+// #27 최종 실패 알림이 참조하는 원본 업무를 알림 테이블의 외래 키보다 먼저 준비한다.
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
+        "CREATE TABLE task_templates (id BIGINT PRIMARY KEY)",
+        "INSERT INTO task_templates (id) VALUES (101), (102)",
+        "ALTER TABLE handover_tasks ADD task_template_id BIGINT NOT NULL",
         "ALTER TABLE handover_recipients ADD recipient_phone_number VARCHAR(20)",
         "ALTER TABLE handover_tasks ADD access_revoked_at DATETIME(6), ADD updated_at DATETIME(6), ADD version BIGINT DEFAULT 0"
 })
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_notifications.sql")
 class HandoverDeliveryHttpTest {
 
     @Autowired SmsMessageService sms;
@@ -67,6 +72,7 @@ class HandoverDeliveryHttpTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         start = Instant.now();
         when(clock.instant()).thenReturn(start);
+        jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM sms_messages");
         jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("DELETE FROM handover_tasks");
@@ -77,9 +83,10 @@ class HandoverDeliveryHttpTest {
         jdbc.update("INSERT INTO handovers VALUES (1, 'ho_A', 1, 2, 10, 'ACTIVE', UTC_TIMESTAMP(6))");
         jdbc.update("INSERT INTO handover_recipients VALUES (1, 1, '담당A', 'dummy-phone')");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, handover_recipient_id, public_id, title, status, share_until) VALUES
-                (11, 1, 'rq_a', '업무A', 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY),
-                (12, 1, 'rq_b', '업무B', 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY)
+                INSERT INTO handover_tasks
+                    (id, handover_recipient_id, task_template_id, public_id, title, status, share_until) VALUES
+                (11, 1, 101, 'rq_a', '업무A', 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY),
+                (12, 1, 102, 'rq_b', '업무B', 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY)
                 """);
         first = sms.enqueue(11, "dummy-phone");
         second = sms.enqueue(12, "dummy-phone");
