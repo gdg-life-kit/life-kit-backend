@@ -37,8 +37,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-    networks: [edge, database]
-    # 외부 요청은 edge 네트워크의 Caddy를 통해서만 받는다.
+    networks: [proxy, database]
+    # 외부 요청은 proxy 네트워크의 Caddy를 통해서만 받는다.
     configs:
       - source: dev-profile
         target: /app/config/application-dev.yaml
@@ -83,7 +83,12 @@ configs:
     file: ./deploy/dev/application-dev.yaml
 
 networks:
-  edge: {}
+  proxy:
+    # Caddy의 .2를 동적 할당 범위 밖에 둔다. 앱을 먼저 만들어도 이 주소는 배정되지 않는다.
+    ipam:
+      config:
+        - subnet: "${CADDY_IPV4_PREFIX:-172.30.71}.0/28"
+          ip_range: "${CADDY_IPV4_PREFIX:-172.30.71}.8/29"
   database:
     internal: true
 

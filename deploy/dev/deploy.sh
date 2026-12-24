@@ -32,7 +32,7 @@ if [[ "$1" == verify ]]; then
 fi
 
 # localhost는 내부 CA를 사용한다. 공개 도메인은 DNS와 80/443 연결이 필요하다.
-"${compose[@]}" run --rm --no-deps -T --entrypoint sh caddy -ec '
+"${compose[@]}" run --rm --no-deps -T --entrypoint sh caddy-check -ec '
   printf "%s" "$API_DOMAIN" | grep -Eq "^(localhost|([A-Za-z0-9-]+[.])+[A-Za-z]{2,})$" || exit 1
   test "$(printf "%s" "$API_DOMAIN" | wc -l)" -eq 0
   caddy validate --config /etc/caddy/Caddyfile

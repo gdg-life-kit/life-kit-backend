@@ -1,3 +1,6 @@
+# 실제 소켓 주소를 보존한다. #46에서 신뢰하는 Caddy의 헤더만 한 번 해석한다.
+server.forward-headers-strategy: none
+
 # Compose가 읽기 전용으로 제공한다. 로컬 DB 설정을 상속하지 않는다.
 spring:
   application:

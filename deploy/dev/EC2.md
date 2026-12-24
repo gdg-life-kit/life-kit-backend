@@ -46,12 +46,12 @@ HTTP_PORT=80
 HTTPS_PORT=443
 ```
 
-앱과 DB가 이미 healthy인 상태에서 Caddy만 추가하거나 도메인 설정을 변경할 때 실행한다. 인증서와 키는 caddy-data 볼륨에 저장된다.
+기존 edge 네트워크에서 처음 전환하거나 Caddy 주소를 변경할 때는 아래 배포 절차로 앱과 Caddy를 모두 다시 생성한다. 기존 VPC와 Docker 네트워크가 기본 대역 172.30.71.0/28과 겹치면 먼저 [프록시 설정](README.md#proxy)을 확인한다. 아래 명령은 이미 HTTPS 구성으로 앱을 배포한 뒤 도메인만 변경할 때 사용한다. 인증서와 키는 caddy-data 볼륨에 저장된다.
 
 ```bash
 lifekit_https config --quiet &&
 lifekit_https pull caddy &&
-lifekit_https run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile &&
+lifekit_https run --rm --no-deps -T caddy-check caddy validate --config /etc/caddy/Caddyfile &&
 lifekit_https up -d --no-deps caddy
 ```
 
