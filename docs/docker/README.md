@@ -15,7 +15,8 @@ Docker Desktop을 Linux 컨테이너 모드로 실행합니다. 아래 명령은
 3. `.env`의 `DB_PASSWORD`와 `MYSQL_ROOT_PASSWORD`에 서로 다른 개발용 임의 암호를 넣습니다. 비밀번호 관리자로 생성한 영문·숫자 조합을 권장합니다. root 계정은 초기화에만 사용하며 백엔드에는 전달하지 않습니다.
 4. `AUTH_OTP_SECRET`에 32자 이상의 독립적인 무작위 문자열을 설정합니다. 기존 `.env` 사용자도 이 항목을 추가하세요. Compose는 빈 값, 인증 서비스는 32자 미만을 거부합니다. MySQL만 실행할 때도 Compose가 전체 파일을 해석하므로 값이 필요합니다.
 5. 기존 `.env`와 테스트용 파일에도 `LIFE_KIT_JWT_SECRET`을 추가합니다. OTP와 별도로 생성한 32바이트 이상의 난수를 표준 Base64로 인코딩해 한 줄로 저장합니다. 예를 들어 비공개 로컬 터미널에서 `openssl rand -base64 32`로 생성할 수 있습니다. 키를 바꾸면 이전 JWT를 검증할 수 없습니다. 개발 서버의 키를 재사용하지 마세요.
-6. JWT 키가 비어 있으면 Compose 설정 검사가 실패합니다. Base64 형식과 디코딩 후 길이는 Spring Boot 기동 시 검사합니다. `docker compose config --quiet`로 설정을 검사합니다. 셸에 같은 이름의 환경변수가 있으면 파일보다 우선합니다. 실제 값이 들어 있는 `.env`와 설정 전체 출력은 공유하지 않습니다.
+6. 기존 파일을 포함해 로컬 환경마다 `LIFE_KIT_DATA_KEY`를 설정합니다. 생활 정보 암호화용으로 `openssl rand -base64 32`를 별도로 한 번 실행해 정확히 32바이트의 난수를 표준 Base64 한 줄로 저장합니다. OTP·JWT 키와 분리하고 같은 DB를 사용하는 Docker와 IntelliJ는 같은 데이터 키를 사용합니다. 기존 암호문이 있다면 최초 암호화에 사용한 키를 복원하세요. 키를 잃으면 DB 백업만으로는 복호화할 수 없습니다.
+7. JWT 키 또는 데이터 키가 비어 있으면 Compose 설정 검사가 실패합니다. Compose는 형식과 길이를 검사하지 않습니다. JWT는 앱 기동 시, 데이터 키는 #19의 LifeEncryptionService가 포함된 앱에서 초기화할 때 검사합니다. `docker compose config --quiet`로 설정을 검사합니다. 셸에 같은 이름의 환경변수가 있으면 파일보다 우선합니다. 실제 값이 들어 있는 `.env`와 설정 전체 출력은 공유하지 않습니다.
 
 | 변수 | 기본값 | 용도 |
 |---|---|---|
@@ -58,6 +59,7 @@ IntelliJ의 BackendApplication 실행 구성에 아래 환경변수를 지정합
 | SPRING_DATASOURCE_PASSWORD | DB_PASSWORD 값 |
 | SPRING_JPA_HIBERNATE_DDL_AUTO | `none` |
 | LIFE_KIT_JWT_SECRET | 로컬 `.env`의 JWT 키 |
+| LIFE_KIT_DATA_KEY | 로컬 `.env`의 생활 정보 암호화 키 |
 
 DB_PORT 또는 DB_NAME을 변경했다면 JDBC URL에도 반영합니다. 전체 실행으로 돌아갈 때는 같은 포트의 IntelliJ 서버를 먼저 중지합니다.
 
@@ -69,7 +71,7 @@ DB_PORT 또는 DB_NAME을 변경했다면 JDBC URL에도 반영합니다. 전체
 
 Compose의 `!reset`을 지원하는 버전(2.24.4 이상 권장)을 사용합니다. 테스트 구성은 백엔드의 호스트 포트를 제거하고 서버를 컨테이너의 127.0.0.1에 바인딩합니다. Python 3.13 테스트 컨테이너가 백엔드와 네트워크를 공유해 이 주소에 접근합니다. 실제 문자는 발송되지 않습니다.
 
-새 PowerShell에서 루트의 `.env.example`을 별도의 `.env.auth`로 복사한 뒤 테스트 전용 암호 두 개와 OTP 비밀값, JWT 키를 채웁니다. `DB_PORT`는 사용하지 않는 포트로 바꾸고 `AUTH_LOCAL_TEST_PHONE`에는 010으로 시작하는 11자리 가상 번호, `AUTH_LOCAL_TEST_CODE`에는 6자리 숫자를 지정합니다. 실제 연락처는 사용하지 않습니다.
+새 PowerShell에서 루트의 `.env.example`을 별도의 `.env.auth`로 복사한 뒤 테스트 전용 암호 두 개와 OTP 비밀값, JWT 키와 데이터 키를 각각 채웁니다. `DB_PORT`는 사용하지 않는 포트로 바꾸고 `AUTH_LOCAL_TEST_PHONE`에는 010으로 시작하는 11자리 가상 번호, `AUTH_LOCAL_TEST_CODE`에는 6자리 숫자를 지정합니다. 실제 연락처는 사용하지 않습니다.
 
 ```powershell
 $project = 'lk-auth-' + [guid]::NewGuid().ToString('N')
@@ -96,7 +98,7 @@ try {
 
 ## 테스트 및 종료
 
-루트의 `.env.example`을 `.env.test`로 복사해 DB_NAME은 life_kit_test, DB_PORT는 3308, DB_USERNAME은 lifekit_test로 지정합니다. 두 암호와 AUTH_OTP_SECRET, LIFE_KIT_JWT_SECRET은 테스트 전용 값을 채웁니다. 아래 예시는 영문·숫자 암호를 사용합니다.
+루트의 `.env.example`을 `.env.test`로 복사해 DB_NAME은 life_kit_test, DB_PORT는 3308, DB_USERNAME은 lifekit_test로 지정합니다. 두 암호와 AUTH_OTP_SECRET, LIFE_KIT_JWT_SECRET, LIFE_KIT_DATA_KEY는 테스트 전용 값을 채웁니다. 아래 예시는 영문·숫자 암호를 사용합니다.
 
 #75의 회원가입 동시성 검증에는 MySQL 잠금 대기 정보가 필요합니다. 아래 명령은 다른 DB 설정이나 SPRING_DATASOURCE 환경변수가 없는 새 PowerShell에서 일회용 프로젝트를 만들고 테스트 계정에 두 테이블의 조회 권한만 추가합니다. 기존 개발 DB에는 적용하지 않습니다.
 
@@ -122,6 +124,7 @@ if ($LASTEXITCODE) { throw '잠금 조회 권한 설정 실패' }
     $env:DB_USERNAME = $config.DB_USERNAME
     $env:DB_PASSWORD = $config.DB_PASSWORD
     $env:LIFE_KIT_JWT_SECRET = $config.LIFE_KIT_JWT_SECRET
+    $env:LIFE_KIT_DATA_KEY = $config.LIFE_KIT_DATA_KEY
     $env:JAVA_TOOL_OPTIONS = '-Duser.timezone=UTC'
     Push-Location backend
     try {

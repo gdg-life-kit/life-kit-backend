@@ -36,6 +36,7 @@ services:
       AUTH_OTP_SECRET: ${AUTH_OTP_SECRET:?Set AUTH_OTP_SECRET (at least 32 characters)}
       # OTP 키와 분리한 회원 JWT 서명 키를 백엔드에만 전달한다.
       LIFE_KIT_JWT_SECRET: ${LIFE_KIT_JWT_SECRET:?Set LIFE_KIT_JWT_SECRET (Base64 of at least 32 random bytes)}
+      LIFE_KIT_DATA_KEY: ${LIFE_KIT_DATA_KEY:?Set LIFE_KIT_DATA_KEY (Base64 of exactly 32 random bytes)}
       LIFE_KIT_TERMS_VERSION: ${LIFE_KIT_TERMS_VERSION:-local-terms-v1}
       LIFE_KIT_PRIVACY_VERSION: ${LIFE_KIT_PRIVACY_VERSION:-local-privacy-v1}
       SPRING_CONFIG_IMPORT: optional:classpath:application-common.yaml
