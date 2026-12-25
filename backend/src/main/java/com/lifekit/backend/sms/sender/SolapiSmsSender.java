@@ -21,12 +21,17 @@ final class SolapiSmsSender implements SmsSender {
         this.messages = messages;
         this.composer = composer;
         this.from = from;
+        this.recipients = allowedRecipients(from, allowlist);
+    }
+
+    static Set<String> allowedRecipients(String from, String allowlist) {
         // 시연용 기본값은 본인 수신만 허용한다. 빈 항목이나 와일드카드는 허용하지 않는다.
-        recipients = allowlist.isBlank() ? Set.of(from) : Arrays.stream(allowlist.split(",", -1))
+        var recipients = allowlist.isBlank() ? Set.of(from) : Arrays.stream(allowlist.split(",", -1))
                 .map(String::strip).collect(Collectors.toUnmodifiableSet());
         if (!from.matches("010[0-9]{8}") || recipients.stream().anyMatch(n -> !n.matches("010[0-9]{8}"))) {
             throw new IllegalArgumentException("SOLAPI 발신번호와 허용 목록에는 국내 휴대전화 번호를 숫자로 지정하세요.");
         }
+        return recipients;
     }
 
     @Override

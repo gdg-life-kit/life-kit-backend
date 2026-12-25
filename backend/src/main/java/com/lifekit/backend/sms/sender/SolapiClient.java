@@ -55,6 +55,15 @@ final class SolapiClient implements AutoCloseable {
         // 한 그룹에 업무 한 건만 접수한다. 문자 링크를 자르거나 단문으로 변환하지 않는다.
         var item = Map.of("from", from, "to", message.getRecipientPhoneNumber(), "type", "LMS",
                 "subject", "Life Kit", "text", text, "customFields", Map.of(FIELD, reference(attempt, message)));
+        return submit(item);
+    }
+
+    boolean sendVerification(String from, String phone, String code) {
+        return submit(Map.of("from", from, "to", phone, "type", "SMS",
+                "text", "[Life Kit] 인증번호 " + code + " (3분 이내 입력)")) instanceof Accepted;
+    }
+
+    private Result submit(Map<String, ?> item) {
         try {
             var request = request("send-many/detail").header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(Map.of("messages", List.of(item)))))

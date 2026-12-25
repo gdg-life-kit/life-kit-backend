@@ -4,6 +4,7 @@ import static com.lifekit.backend.sms.entity.SmsMessage.Failure.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.sms.entity.SmsMessage;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService.IssuedToken;
@@ -56,6 +57,28 @@ class SolapiClientTest {
     private volatile byte[] body;
 
     private record Reply(int status, String json) {}
+
+    @Test
+    void verificationUsesOneSmsAndRequiresAcceptance() {
+        replies.add(new Reply(200, OK));
+        var sender = new SolapiConfiguration().verificationSender(client, PHONE, "");
+        String otp = String.format(java.util.Locale.ROOT, "%06d",
+                java.util.concurrent.ThreadLocalRandom.current().nextInt(1000000));
+        sender.sendCode(PHONE, otp);
+        var messages = JsonMapper.builder().build().readTree(body).path("messages");
+        assertThat(messages.size()).isEqualTo(1);
+        assertThat(messages.get(0).path("type").asString()).isEqualTo("SMS");
+        assertThat(messages.get(0).path("text").asString().contains(otp)).isTrue();
+        assertThatThrownBy(() -> sender.sendCode("01000000001", otp)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> sender.sendCode(PHONE, "invalid")).isInstanceOf(AuthException.class);
+        assertThat(calls.get()).isEqualTo(1);
+        replies.add(new Reply(403, "{}"));
+        assertThatThrownBy(() -> sender.sendCode(PHONE, otp)).isInstanceOfSatisfying(AuthException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(503);
+            assertThat(ex.getCode()).isEqualTo("SMS_UNAVAILABLE");
+        });
+        assertThat(calls.get()).isEqualTo(2);
+    }
 
     @BeforeEach
     void setUp() throws IOException {
