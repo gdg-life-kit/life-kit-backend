@@ -11,6 +11,7 @@ import com.lifekit.backend.notification.service.NotificationService;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -18,35 +19,22 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
-import org.springframework.context.annotation.Bean;
-import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
-import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 @SpringBootTest(properties = {
         "spring.flyway.locations=classpath:db/migration",
@@ -58,8 +46,10 @@ import org.springframework.web.bind.annotation.RestController;
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
         scripts = {"file:db/pending/create_notification_settings.sql", "/notification/references.sql", "file:db/pending/create_notifications.sql"})
-@ImportAutoConfiguration(NotificationTestSecurity.class)
 class NotificationJwtTest {
+    private static final String DISABLE_ALERTS = """
+            {"handoverEnabled":false,"expiryEnabled":false}
+            """;
     private static final String ROOT = "/api/v1/me/notifications";
     private static final String READ = ROOT + "/{id}/read";
 
@@ -68,6 +58,7 @@ class NotificationJwtTest {
     @Autowired PasswordEncoder encoder;
     @Autowired NotificationService notifications;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entityManager;
 
     @DynamicPropertySource
     static void signingKey(DynamicPropertyRegistry properties) {
@@ -172,6 +163,55 @@ class NotificationJwtTest {
                 Integer.class, member.id())).isZero();
     }
 
+    @Test
+    void logoutBlocksOnlyThatSessionAndPreservesInboxAndSettings() throws Exception {
+        String phone = "01000000274";
+        String password = UUID.randomUUID() + "Aa1!";
+        var owner = register(phone, password);
+        var first = login(owner, password);
+        var second = login(owner, password);
+        String id = notifyOwner(first.id());
+
+        mvc.perform(delete("/api/v1/auth/session").header(AUTHORIZATION, first.bearer()))
+                .andExpect(status().isNoContent());
+        assertBlockedWithoutChanges(first, id);
+
+        mvc.perform(get(ROOT).header(AUTHORIZATION, second.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].read").value(false));
+        mvc.perform(put(READ, id).header(AUTHORIZATION, second.bearer()))
+                .andExpect(status().isNoContent());
+        mvc.perform(put(ROOT + "/settings").header(AUTHORIZATION, second.bearer())
+                        .contentType(MediaType.APPLICATION_JSON).content(DISABLE_ALERTS))
+                .andExpect(status().isOk());
+        mvc.perform(get(ROOT + "/settings").header(AUTHORIZATION, second.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.handoverEnabled").value(false))
+                .andExpect(jsonPath("$.expiryEnabled").value(false));
+    }
+
+    @Test
+    void withdrawalBlocksAnAlreadyIssuedTokenWithoutChangingData() throws Exception {
+        var owner = login("01000000275");
+        String id = notifyOwner(owner.id());
+        jdbc.update("UPDATE users SET status = 'WITHDRAWN' WHERE id = ?", owner.id());
+        // JDBC로 변경한 상태를 다음 요청에서 DB로부터 다시 읽는다.
+        entityManager.clear();
+        assertBlockedWithoutChanges(owner, id);
+    }
+
+    private void assertBlockedWithoutChanges(Member member, String id) throws Exception {
+        for (var request : List.of(get(ROOT), put(READ, id), get(ROOT + "/settings"),
+                put(ROOT + "/settings").contentType(MediaType.APPLICATION_JSON).content(DISABLE_ALERTS))) {
+            mvc.perform(request.header(AUTHORIZATION, member.bearer()))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string(WWW_AUTHENTICATE, "Bearer"))
+                    .andExpect(header().string(CACHE_CONTROL, "no-store"))
+                    .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        }
+        assertThat(notifications.inbox(member.id()).items().getFirst().read()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_settings WHERE user_id = ?",
+                Integer.class, member.id())).isZero();
+    }
+
     private String notifyOwner(long userId) {
         jdbc.update("INSERT INTO handovers (id, public_id, owner_id) VALUES (4, 'ho_test', ?)", userId);
         return notifications.create("reject", userId, NotificationType.TASK_REJECTED,
@@ -180,12 +220,19 @@ class NotificationJwtTest {
 
     private Member login(String phone) throws Exception {
         String password = UUID.randomUUID() + "Aa1!";
-        var user = users.saveAndFlush(new User("알림 테스트", phone, encoder.encode(password),
+        return login(register(phone, password), password);
+    }
+
+    private User register(String phone, String password) {
+        return users.saveAndFlush(new User("알림 테스트", phone, encoder.encode(password),
                 AccountType.GENERAL, LocalDateTime.now(ZoneOffset.UTC)));
+    }
+
+    private Member login(User user, String password) throws Exception {
         String response = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"phone":"%s","password":"%s"}
-                                """.formatted(phone, password)))
+                                """.formatted(user.getPhoneNumber(), password)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.member.userId").value(user.getPublicId()))
                 .andReturn().getResponse().getContentAsString();
         return new Member(user.getId(), user.getPublicId(), "Bearer " + JsonPath.<String>read(response, "$.accessToken"));
@@ -193,34 +240,5 @@ class NotificationJwtTest {
 
     private record Member(Long id, String publicId, String bearer) {
         @Override public String toString() { return "Member[redacted]"; }
-    }
-}
-
-// #73과 #15가 등록되면 실제 체인과 검증기를 우선한다. 이 설정은 알림 HTTP 테스트에서만 사용한다.
-@TestConfiguration(proxyBeanMethods = false)
-class NotificationTestSecurity {
-    @Bean
-    @Order(2)
-    @ConditionalOnMissingBean(name = "handoverMemberChain")
-    SecurityFilterChain notificationTestChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
-        return http.securityMatcher("/api/v1/me/notifications", "/api/v1/me/notifications/*/read",
-                        "/api/v1/me/notifications/settings")
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/me/notifications/*/read",
-                        "/api/v1/me/notifications/settings"))
-                .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.decoder(decoder)))
-                .authorizeHttpRequests(auth -> auth.anyRequest().authenticated()).build();
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer("life-kit"),
-                new JwtClaimValidator<List<String>>("aud",
-                        audience -> audience != null && audience.contains("life-kit-member"))));
-        return decoder;
     }
 }

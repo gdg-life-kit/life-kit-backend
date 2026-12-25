@@ -1,9 +1,15 @@
-
 package com.lifekit.backend.global.config;
 
+import static org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.withDefaults;
+
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -12,30 +18,97 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http)
+            throws Exception {
+
+        // 알림 쓰기는 회원 Bearer 인증을 사용한다. CSRF 예외도 동일한 두 PUT 요청으로 한정한다.
+        var readNotification = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/notifications/{notificationId}/read");
+        var updateSettings = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/notifications/settings");
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
                         "/api/v1/auth/verifications",
                         "/api/v1/auth/signup",
-                        "/api/v1/auth/login"
-                ))
-                .sessionManagement(session -> session
-                        .sessionCreationPolicy(
-                                SessionCreationPolicy.STATELESS
-                        ))
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/delegate-sessions",
+                        "/api/v1/auth/session")
+                        .ignoringRequestMatchers(readNotification, updateSettings))
+                .sessionManagement(session -> session.sessionCreationPolicy(
+                        SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/challenges",
                                 "/api/v1/auth/verifications",
                                 "/api/v1/auth/signup",
-                                "/api/v1/auth/login"
-                        ).permitAll()
-                        .anyRequest().denyAll()
-                )
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/delegate-sessions")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/me")
+                        .authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/session")
+                        .authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/me/notifications", "/api/v1/me/notifications/settings")
+                        .authenticated()
+                        .requestMatchers(readNotification, updateSettings)
+                        .authenticated()
+                        .anyRequest()
+                        .denyAll())
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint((request, response, error) ->
+                                writeUnauthorized(response))
+                        .accessDeniedHandler((request, response, error) ->
+                                writeForbidden(response)))
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(Customizer.withDefaults())
+                        .authenticationEntryPoint((request, response, error) ->
+                                writeUnauthorized(response))
+                        .accessDeniedHandler((request, response, error) ->
+                                writeForbidden(response)))
                 .build();
+    }
+
+    private void writeUnauthorized(HttpServletResponse response)
+            throws IOException {
+
+        response.setHeader("WWW-Authenticate", "Bearer");
+
+        writeError(
+                response,
+                401,
+                "AUTH_REQUIRED",
+                "로그인 정보가 유효하지 않습니다.");
+    }
+
+    private void writeForbidden(HttpServletResponse response)
+            throws IOException {
+
+        writeError(
+                response,
+                403,
+                "FORBIDDEN",
+                "허용되지 않은 작업입니다.");
+    }
+
+    private void writeError(
+            HttpServletResponse response,
+            int status,
+            String code,
+            String message) throws IOException {
+
+        response.setStatus(status);
+        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader("Cache-Control", "no-store");
+
+        response.getWriter().write(
+                """
+                {
+                  "code": "%s",
+                  "message": "%s",
+                  "traceId": "tr_%s"
+                }
+                """.formatted(code, message, UUID.randomUUID()));
     }
 }
