@@ -48,6 +48,9 @@ public class CorsConfig {
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/v1/auth/kakao/start", kakao);
         source.registerCorsConfiguration("/api/v1/auth/kakao/exchange", kakao);
+        var challenges = new CorsConfiguration(api);
+        challenges.setExposedHeaders(List.of("Retry-After"));
+        source.registerCorsConfiguration("/api/v1/auth/challenges", challenges);
         source.registerCorsConfiguration("/api/v1/**", api);
         return source;
     }

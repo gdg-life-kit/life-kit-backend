@@ -14,6 +14,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -40,6 +41,8 @@ public class PhoneVerificationService {
 
     private static final int MAX_ATTEMPTS = 5;
     private static final int MAX_SEND_COUNT = 5;
+    private static final Duration CODE_LIFETIME = Duration.ofMinutes(3);
+    private static final Duration RESEND_INTERVAL = Duration.ofSeconds(60);
 
     private final PhoneVerificationRepository repository;
     private final Environment environment;
@@ -76,7 +79,7 @@ public class PhoneVerificationService {
         requireVerificationSender();
 
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime expiresAt = now.plusMinutes(3);
+        LocalDateTime expiresAt = now.plus(CODE_LIFETIME);
 
         String challengeId = "ch_" + UUID.randomUUID();
 
@@ -97,24 +100,11 @@ public class PhoneVerificationService {
                     now,
                     expiresAt);
         } else {
-            LocalDateTime lastSentAt =
-                    verification.getExpiresAt().minusMinutes(3);
-
-            if (now.isBefore(lastSentAt.plusSeconds(60))) {
-                throw new AuthException(
-                        429,
-                        "TOO_MANY_REQUESTS",
-                        "60초 후 다시 요청해 주세요.");
-            }
-
-            boolean withinHour = now.isBefore(
-                    verification.getSendWindowStartedAt().plusHours(1));
-
-            if (withinHour && verification.getSendCount() >= MAX_SEND_COUNT) {
-                throw new AuthException(
-                        429,
-                        "TOO_MANY_REQUESTS",
-                        "인증번호 요청 횟수를 초과했습니다.");
+            LocalDateTime retryAt = nextAllowedAt(verification);
+            if (now.isBefore(retryAt)) {
+                long seconds = remainingSeconds(now, retryAt);
+                throw new AuthException(429, "TOO_MANY_REQUESTS",
+                        seconds + "초 후 다시 요청해 주세요.", seconds);
             }
 
             verification.resend(challengeId, codeHash, now, expiresAt);
@@ -124,11 +114,21 @@ public class PhoneVerificationService {
         verification.bind(userId, delegationId);
         repository.saveAndFlush(verification);
 
+        // 커밋 이후 발송이 실패해도 요청 횟수와 재전송 제한은 이미 저장됐다.
+        LocalDateTime nextRequest = nextAllowedAt(verification);
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        smsSender.sendCode(request.phone(), code);
+                        try {
+                            smsSender.sendCode(request.phone(), code);
+                        } catch (AuthException e) {
+                            if (e.getStatus() != 503 || !"SMS_UNAVAILABLE".equals(e.getCode())) {
+                                throw e;
+                            }
+                            throw new AuthException(e.getStatus(), e.getCode(), e.getMessage(),
+                                    remainingSeconds(LocalDateTime.now(clock), nextRequest));
+                        }
                     }
                 });
 
@@ -252,6 +252,19 @@ public class PhoneVerificationService {
         verification.consume(now);
 
         return verification;
+    }
+
+    private static LocalDateTime nextAllowedAt(PhoneVerification verification) {
+        // 마지막 요청 후 60초와 시간당 한도가 겹치면 더 늦은 시각을 적용한다.
+        LocalDateTime cooldown = verification.getExpiresAt().minus(CODE_LIFETIME).plus(RESEND_INTERVAL);
+        LocalDateTime windowEnd = verification.getSendWindowStartedAt().plusHours(1);
+        return verification.getSendCount() >= MAX_SEND_COUNT && windowEnd.isAfter(cooldown)
+                ? windowEnd : cooldown;
+    }
+
+    private static long remainingSeconds(LocalDateTime now, LocalDateTime retryAt) {
+        Duration remaining = Duration.between(now, retryAt);
+        return Math.max(0, remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1));
     }
 
     private void requireVerificationSender() {

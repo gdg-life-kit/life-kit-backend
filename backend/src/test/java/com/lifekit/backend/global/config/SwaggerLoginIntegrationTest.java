@@ -44,6 +44,18 @@ class SwaggerLoginIntegrationTest {
     private final JsonMapper json = new JsonMapper();
 
     @Test
+    void challengeErrorsDocumentRetryAfter() throws Exception {
+        var spec = contract();
+        var responses = spec.at("/paths/~1auth~1challenges/post/responses");
+        for (String status : new String[]{"429", "503"}) {
+            assertThat(responses.at("/" + status + "/headers/Retry-After/schema/type").asString())
+                    .isEqualTo("integer");
+        }
+        var codes = spec.at("/components/schemas/ApiError/properties/code/enum");
+        assertThat(codes.valueStream().map(code -> code.asString()).toList()).contains("SMS_UNAVAILABLE");
+    }
+
+    @Test
     void signsUpAndLogsInWithThePublishedContract() throws Exception {
         var spec = contract();
         String base = spec.at("/servers/0/url").asString();

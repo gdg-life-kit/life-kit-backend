@@ -1,6 +1,7 @@
 package com.lifekit.backend.sms.sender;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -9,7 +10,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +33,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,6 +55,9 @@ class SolapiOtpIntegrationTest {
     private static final String PHONE = "01000000832";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    @MockitoBean(name = "verificationClock") Clock clock;
+    private static final Instant START = Instant.parse("2026-12-25T00:00:00Z");
+
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired Gateway gateway;
@@ -57,6 +65,8 @@ class SolapiOtpIntegrationTest {
     @BeforeEach
     @AfterEach
     void reset() {
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.instant()).thenReturn(START);
         jdbc.update("DELETE FROM phone_verifications WHERE phone_number = ?", PHONE);
         jdbc.update("DELETE c FROM user_consents c JOIN users u ON u.id=c.user_id WHERE u.phone_number=?", PHONE);
         jdbc.update("DELETE FROM users WHERE phone_number=?", PHONE);
@@ -104,8 +114,48 @@ class SolapiOtpIntegrationTest {
         var response = requestCode();
         assertEquals(503, response.getStatus());
         assertTrue(response.getContentAsString().contains("SMS_UNAVAILABLE"));
+        assertEquals("60", response.getHeader("Retry-After"));
+        assertEquals("Retry-After", response.getHeader("Access-Control-Expose-Headers"));
         assertEquals(429, requestCode().getStatus());
         assertEquals(1, gateway.calls.get());
+    }
+
+    @Test
+    void retryDelayUsesBothLimitsAndRoundsUp() throws Exception {
+        var accepted = requestCode();
+        assertEquals(202, accepted.getStatus());
+        assertNull(accepted.getHeader("Retry-After"));
+        when(clock.instant()).thenReturn(START.plusMillis(59_500));
+        assertWait(1);
+        for (int minute = 1; minute < 5; minute++) {
+            when(clock.instant()).thenReturn(START.plusSeconds(60L * minute));
+            assertEquals(202, requestCode().getStatus());
+        }
+        assertWait(3360);
+        when(clock.instant()).thenReturn(START.plusSeconds(3599));
+        assertWait(1);
+        assertEquals(5, gateway.calls.get());
+        when(clock.instant()).thenReturn(START.plusSeconds(3600));
+        assertEquals(202, requestCode().getStatus());
+        assertEquals(6, gateway.calls.get());
+    }
+
+    @Test
+    void lastCooldownCanOutlastTheHourlyLimit() throws Exception {
+        for (int second : new int[]{0, 60, 120, 180, 3590}) {
+            when(clock.instant()).thenReturn(START.plusSeconds(second));
+            assertEquals(202, requestCode().getStatus());
+        }
+        when(clock.instant()).thenReturn(START.plusSeconds(3600));
+        assertWait(50);
+        assertEquals(5, gateway.calls.get());
+    }
+
+    private void assertWait(int seconds) throws Exception {
+        var response = requestCode();
+        assertEquals(429, response.getStatus());
+        assertEquals(Integer.toString(seconds), response.getHeader("Retry-After"));
+        assertEquals("Retry-After", response.getHeader("Access-Control-Expose-Headers"));
     }
 
     private org.springframework.mock.web.MockHttpServletResponse postJson(String path, byte[] body) throws Exception {
@@ -114,7 +164,8 @@ class SolapiOtpIntegrationTest {
     }
 
     private org.springframework.mock.web.MockHttpServletResponse requestCode() throws Exception {
-        return mvc.perform(post("/api/v1/auth/challenges").contentType("application/json")
+        return mvc.perform(post("/api/v1/auth/challenges")
+                .header("Origin", "https://life-kit-front.vercel.app").contentType("application/json")
                 .content(JSON.writeValueAsBytes(Map.of("purpose", "SIGNUP", "phone", PHONE))))
                 .andReturn().getResponse();
     }
