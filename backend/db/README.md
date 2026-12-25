@@ -1,74 +1,41 @@
-# 비상 인계와 백엔드 B 스키마 검증
+# 비상 인계 및 백엔드 B Flyway 마이그레이션
 
-JDK 25와 Docker를 준비하고 `backend`에서 Gradle Wrapper를 실행한다.
-통합 검증 SQL은 테스트 클래스 경로에만 추가한다. 배포용 Flyway 버전은 선행 PR 병합 후 정한다.
+배포와 테스트는 모두 `src/main/resources/db/migration`을 사용한다.
+통합 PR #78의 e8032f3과 파일명 및 SQL 내용이 같다. V1~V10이 없는 상태에서
+V11만 먼저 적용하면 참조 대상이 없으므로 전체 순서를 유지한다.
 
-## GitHub Actions와 빈 DB 검증
+| 버전 | 대상 | 원본 |
+| --- | --- | --- |
+| V1~V4 | 회원, 전화 인증, 동의, 세션 회수 | main |
+| V5 | 생활 정보 | #19 |
+| V6~V7 | 대리인 연결 및 권한 | #26 |
+| V8 | 연락처, 업무, 공유 설정 | #33 |
+| V9 | 카카오 인증 | #39 |
+| V10 | 대리인 확인 및 인증번호 바인딩 | #26 |
+| V11 | 비상 인계, 담당자, 업무, 공유 항목 사본, 진행 기록 | #21 |
+| V12~V14 | 문자 링크 토큰, 문자 발송, 멱등성 | #29, #32, #40 |
+| V15~V17 | 알림 설정, 알림, 열람 기록 | #27, #44 |
 
-main의 Backend CI는 매 실행마다 MySQL 8.4에 빈 `life_kit_test`를 만들고 `gradlew build`를 실행한다.
-`GITHUB_ACTIONS=true`이고 외부 SQL 경로를 지정하지 않은 경우 같은 명령으로 전체 검증을 활성화한다.
-다른 PR의 코드나 DB 자격 증명을 가져오지 않는다. JUnit 결과에서 `BackendBSharedSchemaTest`와
-`HandoverRepositoryTest`를 확인한다. 각각 회원 테스트용 DB와 인계 전용 컨테이너를 검증한다.
+선행 PR 갱신 시 같은 버전의 파일명과 내용을 비교한다. 동일한 SQL을 다른 번호로 중복 등록하지 않는다.
+이미 적용된 SQL을 수정하지 않고 후속 변경은 팀과 새 버전을 합의한다.
+각 기능 브랜치를 합칠 때는 기존 대기 SQL과 테스트용 DDL이 같은 테이블을 다시 만들지 않는지 확인한다.
 
-로컬에서는 아래 전체 검증 절차의 일회용 MySQL을 준비하고 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`를
-각각 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`와 동일하게 설정한다. 별도
-`SPRING_DATASOURCE_URL`, `SPRING_FLYWAY_URL`은 허용하지 않는다. 회원가입 테스트가 있는 버전은
-테스트 계정에 `performance_schema.data_locks`, `performance_schema.data_lock_waits` 조회 권한과
-별도의 테스트 JWT 키가 필요하다.
+## 검증 방법
 
-```powershell
-.\gradlew.bat clean build '-PbackendBCi=true' --max-workers=2 --console=plain
-```
-
-공용 DB에서 V1~V8과 V1000~V1006의 성공 이력 및 B 테이블 11개를 확인한다.
-별도 기능 테스트의 Testcontainers에는 정식 마이그레이션과 각 테스트의 SQL만 적용한다.
-일회용 DB를 재사용하거나 테스트 전용 버전을 배포 DB에 등록하지 않는다.
-
-### 선행 SQL 갱신
-
-`src/schemaTest/sql`에는 미병합 PR에서 가져온 SQL 원본만 둔다.
-
-- `migration`은 PR #33(`4d6a282`)의 V3~V8이다. V1·V2는 현재 브랜치에 있다.
-  정식 버전이 추가되면 같은 번호의 이름과 내용을 비교하고 다르면 빌드를 중단한다.
-- `pending`은 PR #30(`888e168`), #34(`36b0c40`), #41(`7a35a6f`),
-  #28(`0e21638`), #45(`d315a2f`)의 아래 V1001~V1006 원본이다.
-  현재 작업 트리의 `db/pending`에 같은 이름이 있으면 해당 파일을 먼저 쓴다.
-- 선행 변경 시 원본 SQL과 커밋 기록을 함께 갱신한다. 정식 B 마이그레이션 전환 시
-  임시 번호, 복사본 및 이력 검사를 함께 정리한다.
-
-## 입력
-
-- `handoverMigrations`는 PR #33의 `backend/src/main/resources/db/migration` 디렉터리다. V1~V8이 각각 하나씩 있어야 한다. 현재 브랜치에 이미 있는 버전은 이름과 내용을 비교한다.
-- `backendBPending`은 통합 사본의 `backend/db/pending` 디렉터리다. #21의 인계 SQL은 현재 소스에서 읽는다. 나머지 SQL은 아래 순서로 읽는다.
-
-| 테스트 버전 | SQL 파일 | 이슈 |
-|---|---|---|
-| V1000 | create_handover_tables.sql | #21 |
-| V1001 | create_task_access_tokens.sql | #29 |
-| V1002 | create_sms_messages.sql | #32 |
-| V1003 | create_idempotency_keys.sql | #40 |
-| V1004 | create_notification_settings.sql | #27 |
-| V1005 | create_notifications.sql | #27 |
-| V1006 | create_access_logs.sql | #44 |
-
-## 전체 검증
-
-백엔드 B 소스와 테스트를 함께 구성한 사본에서 실행한다. 옵션은 SQL만 가져오므로 #21 브랜치에서 실행하면 그 브랜치에 있는 테스트만 실행된다.
-
-1. 새 MySQL 8.4 컨테이너에 빈 `life_kit_test` DB를 만든다. 포트는 루프백에만 연결한다. 개발 서버나 기존 DB를 사용하지 않는다.
-2. 현재 프로세스의 `TEST_DB_URL`을 `jdbc:mysql://127.0.0.1:<포트>/life_kit_test?serverTimezone=UTC` 형식으로 지정하고 전용 계정의 `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`를 설정한다. 별도의 Spring 데이터소스나 Flyway 접속 설정이 없는 셸에서 실행한다.
-3. 아래 예시의 `../pr33`을 실제 PR 사본의 상대 경로로 바꾼다. PowerShell에서는 각 Gradle 옵션 전체를 따옴표로 감싼다.
+JDK 25와 Docker를 준비하고 `backend`에서 실행한다. 공용 테스트에는 비어 있는 일회용
+MySQL 8.4의 `life_kit_test`를 사용한다. `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`와
+각각의 `TEST_DB_*`에 같은 테스트 접속 정보를 설정한다. 개발 서버 DB를 사용하지 않는다.
+main의 회원가입 동시성 테스트에는 CI와 같은 잠금 조회 권한과 테스트 JWT 키도 필요하다.
 
 ```powershell
-.\gradlew.bat clean build '-PhandoverMigrations=../pr33/backend/src/main/resources/db/migration' '-PbackendBPending=db/pending' --max-workers=2
+.\gradlew.bat test --tests '*BackendBSharedSchemaTest' --tests '*HandoverRepositoryTest'
+.\gradlew.bat build
 ```
 
-공용 테스트 DB와 인계 저장소 전용 컨테이너에만 전체 SQL을 적용한다.
-기능별 MySQL 컨테이너는 기존 테스트의 참조 테이블과 SQL을 유지한다.
-인계 저장소 테스트는 Flyway 성공 이력 15건과 Hibernate 매핑을 검증한다.
-실행 후 `build/reports/tests/test/index.html`에서 실패와 건너뜀을 확인하고 일회용 컨테이너를 정리한다.
+- 공용 DB에서 정식 버전 순서와 B 테이블 11개를 확인한다.
+- 별도 일회용 MySQL에서 V10까지 적용하고 회원을 저장한다. 최신 버전으로 올린 뒤 회원 보존, Flyway 검증 및 재실행 시 추가 적용 0건을 확인한다.
+- 인계 저장소 테스트는 독립 MySQL에서 실제 외래 키와 Hibernate 매핑을 검증한다.
 
-## 인계만 검증
-
-#21 단독 검증에는 `backendBPending`을 생략한다. 이때 인계 테이블까지 Flyway 이력 9건을 확인한다.
-로컬에서 모든 옵션을 생략하면 기존 최소 참조 테이블 방식으로 인계 저장소 테스트를 실행한다.
+이전 테스트 전용 V1000~V1006 이력이 있는 DB는 업그레이드 대상이 아니다.
+일회용 테스트 DB를 새로 준비한다. 공유 DB에 임시 이력이나 체크섬 차이가 있으면
+자동 복구나 이력 삭제를 하지 않고 먼저 팀과 데이터 보존 방안을 정한다.
