@@ -170,7 +170,8 @@ public class HomeService {
             return true;
         }
 
-        if (environment.matchesProfiles("local")) {
+        String[] profiles = environment.getActiveProfiles();
+        if (profiles.length == 1 && "local".equals(profiles[0])) {
             return false;
         }
 
