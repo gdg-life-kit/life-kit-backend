@@ -44,6 +44,37 @@ class SwaggerLoginIntegrationTest {
     private final JsonMapper json = new JsonMapper();
 
     @Test
+    void challengeErrorsDocumentRetryAfter() throws Exception {
+        var spec = contract();
+        var responses = spec.at("/paths/~1auth~1challenges/post/responses");
+        for (String status : new String[]{"429", "503"}) {
+            var delay = responses.at("/" + status + "/headers/Retry-After/schema");
+            assertThat(delay.path("type").asString()).isEqualTo("integer");
+            assertThat(delay.path("minimum").asInt(-1)).isEqualTo("429".equals(status) ? 1 : 0);
+        }
+        assertThat(responses.at("/202/headers/Retry-After").isMissingNode()).isTrue();
+        var codes = spec.at("/components/schemas/ApiError/properties/code/enum");
+        assertThat(codes.valueStream().map(code -> code.asString()).toList()).contains("SMS_UNAVAILABLE");
+    }
+
+    @Test
+    void onlyRateLimitedHandoverAndLinkOperationsUseTheNewDelayContract() throws Exception {
+        var spec = contract();
+        var ref = "#/components/responses/E429_RATE_LIMITED";
+        for (String operation : new String[]{
+                "~1delegations~1{delegationId}~1handovers/post",
+                "~1guest~1request/get", "~1guest~1request~1decision/post", "~1guest~1request~1records/post"}) {
+            assertThat(spec.at("/paths/" + operation + "/responses/429/$ref").asString()).isEqualTo(ref);
+        }
+        var delay = spec.at("/components/responses/E429_RATE_LIMITED/headers/Retry-After/schema");
+        assertThat(delay.path("type").asString()).isEqualTo("integer");
+        assertThat(delay.path("minimum").asInt()).isEqualTo(1);
+        assertThat(spec.at("/paths/~1guest~1request~1work/get/responses/429").isMissingNode()).isTrue();
+        assertThat(spec.at("/components/responses/E429_TOO_MANY_REQUESTS/headers/Retry-After")
+                .isMissingNode()).isTrue();
+    }
+
+    @Test
     void signsUpAndLogsInWithThePublishedContract() throws Exception {
         var spec = contract();
         String base = spec.at("/servers/0/url").asString();

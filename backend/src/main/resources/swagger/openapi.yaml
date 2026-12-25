@@ -49,6 +49,8 @@ paths:
 
 
         성공 시 challengeId를 보관하고 expiresAt까지 입력 시간을 표시합니다.
+        번호·목적별로 60초 간격, 첫 요청부터 1시간에 최대 5회입니다.
+        429 또는 503 응답에서는 Retry-After(초) 동안 재요청 버튼을 비활성화하고 자동으로 재발송하지 않습니다.
       # OpenAPI 3.0은 요청 본문의 purpose에 따른 인증 조건을 직접 표현할 수 없습니다.
       security:
         - Member: []
@@ -97,7 +99,25 @@ paths:
         "409":
           $ref: "#/components/responses/E409_DELEGATION_DECIDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          description: TOO_MANY_REQUESTS · 인증번호 재요청 대기 중
+          headers:
+            Retry-After:
+              description: 두 제한이 모두 해제되기까지 남은 초
+              schema: { type: integer, minimum: 1, example: 60 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: SMS_UNAVAILABLE · 문자 접수 실패 또는 결과 미확정
+          headers:
+            Retry-After:
+              description: 인증번호를 다시 요청할 수 있을 때까지 남은 초
+              schema: { type: integer, minimum: 0, example: 60 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
@@ -1639,7 +1659,7 @@ paths:
         "409":
           $ref: "#/components/responses/E409_SETTINGS_CHANGED_HANDOVER_ACTIVE_SHARE_DATE_PASSED_IDEMPOTENCY_KEY_REUSED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
       x-priority: P0
@@ -1909,7 +1929,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
@@ -1985,7 +2005,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
@@ -2153,7 +2173,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
       x-priority: P0
@@ -2633,6 +2653,7 @@ components:
           enum:
             - INVALID_INPUT
             - TOO_MANY_REQUESTS
+            - SMS_UNAVAILABLE
             - INTERNAL_ERROR
             - INVALID_VERIFICATION_CODE
             - INVALID_PROOF
@@ -4243,6 +4264,16 @@ components:
                 code: INVALID_INPUT
                 message: 입력값을 확인해 주세요.
                 traceId: tr_01
+    E429_RATE_LIMITED:
+      description: TOO_MANY_REQUESTS · 남은 시간 동안 재시도를 제한하고 쓰기 요청은 자동 재전송하지 않습니다.
+      headers:
+        Retry-After:
+          description: 현재 요청 제한이 풀릴 때까지 남은 초(소수점 올림). HTTP 날짜가 아닌 정수입니다.
+          schema: { type: integer, minimum: 1, example: 60 }
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
     E429_TOO_MANY_REQUESTS:
       description: TOO_MANY_REQUESTS · 잠시 후 다시 시도해 주세요. 연속 호출을 중지하고 잠시 후 재시도합니다.
       content:
