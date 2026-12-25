@@ -118,6 +118,12 @@ class CorsSecurityTest {
     @ParameterizedTest
     @ValueSource(strings = {"start", "exchange"})
     void allowsCredentialsForKakaoFlow(String action) throws Exception {
+        // 인증 시도와 교환 모두 미허용 출처의 실제 요청을 컨트롤러 진입 전에 거부한다.
+        mvc.perform(post("/api/v1/auth/kakao/" + action).header(ORIGIN, "https://other.example"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS))
+                .andExpect(header().doesNotExist("Set-Cookie"));
         mvc.perform(preflight("/api/v1/auth/kakao/" + action, FRONT, "POST"))
                 .andExpect(status().isOk()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT))
                 .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER))
