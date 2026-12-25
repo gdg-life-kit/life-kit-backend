@@ -2,6 +2,7 @@ package com.lifekit.backend.global.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -18,6 +19,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -110,6 +112,44 @@ class SwaggerLoginIntegrationTest {
         assertThat(session.at("/member/phoneMasked").asString()).isEqualTo("010-****-0760");
         assertThat(session.get("accessToken").asString().split("\\.").length).isEqualTo(3);
         assertThat(OffsetDateTime.parse(session.get("expiresAt").asString())).isAfter(OffsetDateTime.now());
+
+        var me = spec.at("/paths/~1me/get/responses");
+        var logout = spec.at("/paths/~1auth~1session/delete/responses");
+        assertThat(me.at("/200/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/Profile");
+        assertThat(logout.has("204")).isTrue();
+        String first = "Bearer " + session.get("accessToken").asString();
+        String second = "Bearer " + send(base + "/auth/login", credentials, 200).get("accessToken").asString();
+        assertUnauthorized(get(base + "/me"), me);
+        assertProfile(base, first, profile);
+        mvc.perform(delete(base + "/auth/session").header("Authorization", first))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(content().string(""));
+
+        // 같은 회원의 다른 세션과 공개 문서에는 로그아웃의 영향이 없어야 한다.
+        assertUnauthorized(get(base + "/me").header("Authorization", first), me);
+        assertUnauthorized(delete(base + "/auth/session").header("Authorization", first), logout);
+        assertProfile(base, second, profile);
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+    }
+
+    private void assertProfile(String base, String bearer, JsonNode profile) throws Exception {
+        var result = mvc.perform(get(base + "/me").header("Authorization", bearer))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andReturn().getResponse();
+        assertThat(json.readTree(result.getContentAsByteArray())).isEqualTo(profile);
+    }
+
+    private void assertUnauthorized(MockHttpServletRequestBuilder request, JsonNode responses) throws Exception {
+        var result = mvc.perform(request)
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andReturn().getResponse();
+        assertError(responses, 401, json.readTree(result.getContentAsByteArray()));
     }
 
     @Test

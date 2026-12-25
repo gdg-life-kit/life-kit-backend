@@ -9,20 +9,19 @@ import java.util.HashSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 @WebMvcTest
-@ContextConfiguration(classes = {SwaggerTestSecurity.class, SwaggerConfig.class})
+@MockitoBean(types = JwtDecoder.class)
+@ContextConfiguration(classes = {SecurityConfig.class, SwaggerConfig.class})
 @ActiveProfiles("dev")
 class SwaggerConfigTest {
 
@@ -38,10 +37,10 @@ class SwaggerConfigTest {
         for (String asset : List.of("init.js", "swagger-ui.css", "swagger-ui-bundle.js")) {
             mvc.perform(get("/swagger-ui/" + asset)).andExpect(status().isOk());
         }
-        mvc.perform(get("/swagger-ui/unknown")).andExpect(status().isForbidden());
-        mvc.perform(get("/v3/api-docs/internal")).andExpect(status().isForbidden());
+        mvc.perform(get("/swagger-ui/unknown")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v3/api-docs/internal")).andExpect(status().isUnauthorized());
         mvc.perform(post("/v3/api-docs")).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/handovers")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/handovers")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -123,7 +122,8 @@ class SwaggerConfigTest {
 }
 
 @WebMvcTest
-@ContextConfiguration(classes = {SwaggerTestSecurity.class, SwaggerConfig.class})
+@MockitoBean(types = JwtDecoder.class)
+@ContextConfiguration(classes = {SecurityConfig.class, SwaggerConfig.class})
 @ActiveProfiles("local")
 class SwaggerLocalTest {
     @Test
@@ -134,14 +134,15 @@ class SwaggerLocalTest {
 }
 
 @WebMvcTest
-@ContextConfiguration(classes = {SwaggerTestSecurity.class, SwaggerConfig.class})
+@MockitoBean(types = JwtDecoder.class)
+@ContextConfiguration(classes = {SecurityConfig.class, SwaggerConfig.class})
 class SwaggerDisabledTest {
     @Test
     void blocksAllDocumentation(@Autowired MockMvc mvc, @Autowired ApplicationContext context) throws Exception {
         assertThat(context.getBeansOfType(SwaggerConfig.class)).isEmpty();
         for (String path : List.of("/swagger-ui.html", "/swagger-ui/index.html", "/swagger-ui/init.js",
                 "/swagger-ui/swagger-ui.css", "/swagger-ui/swagger-ui-bundle.js", "/v3/api-docs", "/v3/api-docs.yaml")) {
-            mvc.perform(get(path)).andExpect(status().isForbidden());
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
         }
     }
 }
@@ -151,12 +152,3 @@ class SwaggerProductionTest extends SwaggerDisabledTest {}
 
 @ActiveProfiles({"dev", "prod"})
 class SwaggerMixedProfilesTest extends SwaggerDisabledTest {}
-
-// MVC 범위에서는 #14의 JWT 인프라와 분리한다. 문서 체인 외의 요청은 모두 거부한다.
-@TestConfiguration(proxyBeanMethods = false)
-class SwaggerTestSecurity {
-    @Bean
-    SecurityFilterChain denyOtherRoutes(HttpSecurity http) throws Exception {
-        return http.authorizeHttpRequests(auth -> auth.anyRequest().denyAll()).build();
-    }
-}
