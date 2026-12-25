@@ -38,6 +38,8 @@ class SessionBoundaryIntegrationTest {
     private static final String LINK = API + "/guest/request";
     private static final String LIST = API + "/handovers";
     private static final String NOTIFICATIONS = API + "/me/notifications";
+    private static final String SETTINGS = NOTIFICATIONS + "/settings";
+    private static final String HISTORY = API + "/me/access-logs";
     private static final AtomicLong IDS = new AtomicLong();
 
     @Autowired JdbcTemplate db;
@@ -152,6 +154,34 @@ class SessionBoundaryIntegrationTest {
         mvc.perform(get(NOTIFICATIONS).header(AUTHORIZATION, jwt)).andExpect(status().isOk());
     }
 
+    private MockHttpServletRequestBuilder changeSettings() {
+        return put(SETTINGS).contentType("application/json").content("""
+                {"handoverEnabled":false,"expiryEnabled":true}
+                """);
+    }
+
+    @Test
+    void onlyActiveMemberSessionCanChangeSettingsAndReadHistory() throws Exception {
+        String other = login();
+        mvc.perform(delete(API + "/auth/session").header(AUTHORIZATION, member))
+                .andExpect(status().isNoContent());
+        for (String rejected : List.of(member, link)) {
+            mvc.perform(changeSettings().header(AUTHORIZATION, rejected))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(get(HISTORY).header(AUTHORIZATION, rejected))
+                    .andExpect(status().isUnauthorized());
+        }
+        // 거절된 요청은 설정을 변경할 수 없고 다른 정상 세션은 그대로 사용할 수 있다.
+        mvc.perform(get(SETTINGS).header(AUTHORIZATION, other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.handoverEnabled").value(true));
+        mvc.perform(changeSettings().header(AUTHORIZATION, other))
+                .andExpect(status().isOk());
+        mvc.perform(get(SETTINGS).header(AUTHORIZATION, other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.handoverEnabled").value(false));
+        mvc.perform(get(HISTORY).header(AUTHORIZATION, other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
     private void assertPreview(String bearer, long task) throws Exception {
         mvc.perform(get(LINK).header(AUTHORIZATION, bearer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.requestId").value("rq_" + task));
@@ -164,7 +194,8 @@ class SessionBoundaryIntegrationTest {
     private void denyMemberRoutes(Object... headers) throws Exception {
         for (var request : List.of(get(API + "/delegations/dl_A/tasks"), post(API + "/delegations/dl_A/handovers"),
                 get(LIST), get(LIST + "/ho_" + id), post(LIST + "/ho_" + id + "/end"),
-                get(NOTIFICATIONS), put(NOTIFICATIONS + "/nt_A/read"))) {
+                get(NOTIFICATIONS), put(NOTIFICATIONS + "/nt_A/read"),
+                get(SETTINGS), changeSettings(), get(HISTORY))) {
             mvc.perform(request.header(AUTHORIZATION, headers))
                     .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
                     .andExpect(header().string("Cache-Control", "no-store"));

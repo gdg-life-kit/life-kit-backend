@@ -76,7 +76,8 @@ class LoginJwtSecurityTest {
     @TestComponent
     @RestController
     static class MemberProbe {
-        @RequestMapping(value = {"/api/v1/handovers", "/api/v1/me/notifications/nt_test/read"},
+        @RequestMapping(value = {"/api/v1/handovers", "/api/v1/me/notifications/nt_test/read",
+                "/api/v1/me/notifications/settings", "/api/v1/me/access-logs"},
                 params = "securityProbe")
         String subject(Principal principal) {
             return principal.getName();
@@ -125,6 +126,12 @@ class LoginJwtSecurityTest {
         mvc.perform(put("/api/v1/me/notifications/nt_test/read").param("securityProbe", "")
                         .header(AUTHORIZATION, bearer))
                 .andExpect(status().isOk()).andExpect(content().string(user.getPublicId()));
+
+        for (var request : List.of(get("/api/v1/me/notifications/settings"),
+                put("/api/v1/me/notifications/settings"), get("/api/v1/me/access-logs"))) {
+            mvc.perform(request.param("securityProbe", "").header(AUTHORIZATION, bearer))
+                    .andExpect(status().isOk()).andExpect(content().string(user.getPublicId()));
+        }
 
         // #29 연동 전에는 체인에서 차단하고, 연동 후에는 문자 링크 인증에서 거절한다.
         mvc.perform(get("/api/v1/guest/request").header(AUTHORIZATION, bearer))

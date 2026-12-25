@@ -70,7 +70,10 @@ class HandoverSecurityTest {
             "GET,/api/v1/handovers",
             "GET,/api/v1/handovers/ho_a",
             "POST,/api/v1/handovers/ho_a/end",
+            "GET,/api/v1/me/access-logs",
             "GET,/api/v1/me/notifications",
+            "GET,/api/v1/me/notifications/settings",
+            "PUT,/api/v1/me/notifications/settings",
             "PUT,/api/v1/me/notifications/nt_a/read"
     })
     void requiresMemberBearerForEachRoute(String method, String path) throws Exception {
@@ -115,7 +118,9 @@ class HandoverSecurityTest {
 
     @ParameterizedTest
     @CsvSource({"GET,/api/v1/guest/request/decision", "POST,/api/v1/guest/request",
-            "GET,/api/v1/guest/request/unknown", "DELETE,/api/v1/handovers/ho_a"})
+            "GET,/api/v1/guest/request/unknown", "DELETE,/api/v1/handovers/ho_a",
+            "POST,/api/v1/me/notifications/settings", "PUT,/api/v1/me/access-logs",
+            "GET,/api/v1/me/notifications/settings/unknown", "GET,/api/v1/me/access-logs/unknown"})
     void doesNotOpenOtherPathsOrMethods(String method, String path) throws Exception {
         mvc.perform(request(HttpMethod.valueOf(method), path)).andExpect(status().isForbidden());
         verifyNoInteractions(decoder);
