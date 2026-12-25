@@ -73,7 +73,7 @@ public class PhoneVerificationService {
         if ((request.purpose() == VerificationPurpose.DELEGATION_CONFIRM) != (userId != null && delegationId != null)) {
             throw new AuthException(400, "INVALID_INPUT", "연결 요청을 지정해 주세요.");
         }
-        requireLocalProfile();
+        requireVerificationSender();
 
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = now.plusMinutes(3);
@@ -139,7 +139,7 @@ public class PhoneVerificationService {
     @Transactional(noRollbackFor = AuthException.class)
     public ProofResponse verifyCode(VerifyRequest request) {
 
-        requireLocalProfile();
+        requireVerificationSender();
 
         if (isLocalTestEnabled()) {
             validateLocalTestConfiguration();
@@ -254,7 +254,7 @@ public class PhoneVerificationService {
         return verification;
     }
 
-    private void requireLocalProfile() {
+    private void requireVerificationSender() {
         if (!environment.matchesProfiles("local") && !(smsSender instanceof VerificationSmsSender.Live)) {
             throw new AuthException(
                     500,

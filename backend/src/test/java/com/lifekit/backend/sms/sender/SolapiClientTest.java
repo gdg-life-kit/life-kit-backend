@@ -4,6 +4,7 @@ import static com.lifekit.backend.sms.entity.SmsMessage.Failure.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.sms.entity.SmsMessage;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService.IssuedToken;
@@ -68,12 +69,15 @@ class SolapiClientTest {
         assertThat(messages.size()).isEqualTo(1);
         assertThat(messages.get(0).path("type").asString()).isEqualTo("SMS");
         assertThat(messages.get(0).path("text").asString().contains(otp)).isTrue();
-        org.junit.jupiter.api.Assertions.assertThrows(com.lifekit.backend.auth.service.AuthException.class,
-                () -> sender.sendCode("01000000001", otp));
+        assertThatThrownBy(() -> sender.sendCode("01000000001", otp)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> sender.sendCode(PHONE, "invalid")).isInstanceOf(AuthException.class);
         assertThat(calls.get()).isEqualTo(1);
         replies.add(new Reply(403, "{}"));
-        org.junit.jupiter.api.Assertions.assertThrows(com.lifekit.backend.auth.service.AuthException.class,
-                () -> sender.sendCode(PHONE, otp));
+        assertThatThrownBy(() -> sender.sendCode(PHONE, otp)).isInstanceOfSatisfying(AuthException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(503);
+            assertThat(ex.getCode()).isEqualTo("SMS_UNAVAILABLE");
+        });
+        assertThat(calls.get()).isEqualTo(2);
     }
 
     @BeforeEach

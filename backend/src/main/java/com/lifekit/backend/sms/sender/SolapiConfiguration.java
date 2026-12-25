@@ -1,5 +1,7 @@
 package com.lifekit.backend.sms.sender;
 
+import com.lifekit.backend.auth.service.AuthException;
+import com.lifekit.backend.auth.service.VerificationSmsSender;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import java.net.URI;
 import java.time.Duration;
@@ -7,33 +9,25 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 
 @Configuration(proxyBeanMethods = false)
 @Profile("solapi & !local & !test")
 public class SolapiConfiguration {
 
-    // 업무 링크 발송과 별도로 명시적으로 허용한 시연 번호에만 인증번호를 발송한다.
+    // 업무 예약 발송과 인증번호 발송은 별도 동의로 켠다. 인증번호는 재시도 큐에 넣지 않는다.
     @Bean
-    @org.springframework.context.annotation.Primary
+    @Primary
     @ConditionalOnProperty(name = "lifekit.sms.otp-enabled", havingValue = "true")
-    com.lifekit.backend.auth.service.VerificationSmsSender verificationSender(
-            SolapiClient client, @Value("${SOLAPI_SENDER_NUMBER:}") String from,
+    VerificationSmsSender.Live verificationSender(SolapiClient client,
+            @Value("${SOLAPI_SENDER_NUMBER:}") String from,
             @Value("${SOLAPI_ALLOWED_RECIPIENTS:}") String allowed) {
-        var recipients = allowed.isBlank() ? java.util.Set.of(from)
-                : java.util.Arrays.stream(allowed.split(",", -1)).map(String::strip)
-                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        if (!from.matches("010[0-9]{8}") || recipients.stream().anyMatch(n -> !n.matches("010[0-9]{8}"))) {
-            throw new IllegalArgumentException("인증 문자 발신번호와 수신 허용 목록을 확인하세요.");
-        }
-        return new com.lifekit.backend.auth.service.VerificationSmsSender.Live() {
-
-            public void sendCode(String phone, String code) {
-                if (!recipients.contains(phone) || !code.matches("[0-9]{6}") ||
-                        !client.sendVerification(from, phone, code)) {
-                    throw new com.lifekit.backend.auth.service.AuthException(
-                            503, "SMS_UNAVAILABLE", "인증번호를 발송할 수 없습니다.");
-                }
+        var recipients = SolapiSmsSender.allowedRecipients(from, allowed);
+        return (phone, code) -> {
+            if (phone == null || !recipients.contains(phone) || code == null || !code.matches("[0-9]{6}")
+                    || !client.sendVerification(from, phone, code)) {
+                throw new AuthException(503, "SMS_UNAVAILABLE", "인증번호를 발송할 수 없습니다.");
             }
         };
     }

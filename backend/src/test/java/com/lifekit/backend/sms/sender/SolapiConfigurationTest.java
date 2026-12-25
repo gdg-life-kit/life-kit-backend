@@ -3,6 +3,7 @@ package com.lifekit.backend.sms.sender;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.lifekit.backend.auth.service.VerificationSmsSender;
 import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,23 @@ class SolapiConfigurationTest {
         context(false, false, "solapi").withPropertyValues("SOLAPI_API_SECRET=")
                 .run(ctx -> assertThat(ctx).hasNotFailed().doesNotHaveBean(SolapiClient.class)
                         .doesNotHaveBean(SmsSender.class).doesNotHaveBean(SmsReceiptLookup.class));
+    }
+
+    @Test
+    void verificationRequiresExplicitOptInAndClient() {
+        context(true, true, "solapi").run(ctx -> assertThat(ctx).doesNotHaveBean(VerificationSmsSender.class));
+        context(false, false, "solapi").withPropertyValues("lifekit.sms.otp-enabled=true")
+                .run(ctx -> assertThat(ctx).hasFailed());
+        context(false, true, "solapi").withPropertyValues("lifekit.sms.otp-enabled=true")
+                .run(ctx -> assertThat(ctx).hasSingleBean(VerificationSmsSender.Live.class)
+                        .doesNotHaveBean(SmsSender.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "test"})
+    void verificationCannotRunInIsolatedProfile(String profile) {
+        context(false, true, "solapi", profile).withPropertyValues("lifekit.sms.otp-enabled=true")
+                .run(ctx -> assertThat(ctx).doesNotHaveBean(VerificationSmsSender.class));
     }
 
     @Test
