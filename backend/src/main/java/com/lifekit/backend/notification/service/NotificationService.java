@@ -1,5 +1,6 @@
 package com.lifekit.backend.notification.service;
 
+import com.lifekit.backend.notification.dto.NotificationSettings;
 import com.lifekit.backend.notification.dto.Notifications;
 import com.lifekit.backend.notification.entity.Notification;
 import com.lifekit.backend.notification.entity.NotificationType;
@@ -39,6 +40,17 @@ public class NotificationService {
                         row.getCreatedAt().atOffset(ZoneOffset.UTC).atZoneSameInstant(SEOUL).toOffsetDateTime(),
                         row.getReadFlag(), row.getDelegationId(), row.getHandoverId(), row.getTaskId()))
                 .toList());
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationSettings settings(long userId) {
+        return repository.findSettings(userId)
+                .map(row -> new NotificationSettings(row.getHandoverEnabled() != 0, row.getExpiryEnabled() != 0))
+                .orElse(NotificationSettings.DEFAULT);
+    }
+
+    public void saveSettings(long userId, NotificationSettings settings) {
+        repository.saveSettings(userId, settings.handoverEnabled(), settings.expiryEnabled());
     }
 
     public void markRead(long userId, String notificationId) {

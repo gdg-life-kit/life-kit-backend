@@ -44,7 +44,7 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 
 ## 명세와 배포 상태
 
-`src/main/resources/swagger/openapi.yaml`이 JSON과 YAML의 공통 원본이다. API v0.4 계약에 맞춰 36개 작업을 제공하며, 컨트롤러에서 자동 생성하지 않는다. 새 API와 응답 형식 변경 시 명세와 테스트를 함께 갱신한다. #1의 기존 v0.2 문서를 별도 원본으로 병행 관리하지 않도록 병합 전 경로를 조율한다.
+`src/main/resources/swagger/openapi.yaml`이 JSON과 YAML의 공통 원본이다. API v0.4의 36개 작업과 임시 통합용 알림 설정·열람 기록 확장 3개를 제공하며, 컨트롤러에서 자동 생성하지 않는다. 새 API와 응답 형식 변경 시 명세와 테스트를 함께 갱신한다. #1의 기존 v0.2 문서를 별도 원본으로 병행 관리하지 않도록 병합 전 경로를 조율한다.
 
 미병합 기능도 표시된다. 현재 main의 휴대폰 인증은 local에서만 동작한다. 회원 로그인과 JWT 발급은 #11에 포함됐다. 보호 API의 회원 JWT 검증은 #15와 #74, 문자 링크 인증은 #30과 #74 및 각 업무 API가 필요하다. 문서 접근 허용은 API 인증·권한 정책을 변경하지 않는다. 실제 호출 가능 여부는 배포된 서버에서 별도 확인한다.
 
@@ -55,7 +55,7 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 .\gradlew.bat clean build --max-workers=2 --console=plain
 ```
 
-로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 36개 작업, 두 인증 방식과 허용된 프로필을 확인한다. 실제 JWT·문자 링크의 유효성은 선행 PR을 포함한 환경에서 확인한다.
+로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 39개 작업, 두 인증 방식과 허용된 프로필을 확인한다. 실제 JWT·문자 링크의 유효성은 선행 PR을 포함한 환경에서 확인한다.
 
 ## Swagger UI에서 보호 API 검증
 

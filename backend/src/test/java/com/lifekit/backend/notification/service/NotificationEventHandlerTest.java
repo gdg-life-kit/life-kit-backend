@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.lifekit.backend.decision.service.TaskRejectionNotifier;
 import com.lifekit.backend.expiry.service.ExpiryReminderWriter;
+import com.lifekit.backend.notification.dto.NotificationSettings;
 import com.lifekit.backend.notification.dto.Notifications;
 import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import java.time.Clock;
@@ -252,12 +253,12 @@ class NotificationEventHandlerTest {
 
     @Test
     void checksEachSubscriptionSeparately() {
-        jdbc.update("INSERT INTO notification_settings (user_id, handover_enabled) VALUES (1, FALSE)");
+        service.saveSettings(1, new NotificationSettings(false, true));
         events.publishEvent(new TaskRejected(7));
         events.publishEvent(new SmsDeliveryFailed(9, 8));
         events.publishEvent(new ExpiringSoon(5, TODAY_END));
         assertThat(service.inbox(1).items()).extracting(Notifications.Item::type).containsExactly(EXPIRING_SOON);
-        jdbc.update("UPDATE notification_settings SET handover_enabled = TRUE, expiry_enabled = FALSE");
+        service.saveSettings(1, new NotificationSettings(true, false));
         jdbc.update("UPDATE task_share_settings SET share_until = ?", TODAY_END.plusDays(1));
         events.publishEvent(new ExpiringSoon(5, TODAY_END.plusDays(1)));
         events.publishEvent(new SmsDeliveryFailed(9, 8));

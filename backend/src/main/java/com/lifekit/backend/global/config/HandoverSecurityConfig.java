@@ -32,7 +32,10 @@ public class HandoverSecurityConfig {
             withDefaults().matcher(GET, "/api/v1/handovers"),
             withDefaults().matcher(GET, "/api/v1/handovers/{handoverId}"),
             withDefaults().matcher(POST, "/api/v1/handovers/{handoverId}/end"),
+            withDefaults().matcher(GET, "/api/v1/me/access-logs"),
             withDefaults().matcher(GET, "/api/v1/me/notifications"),
+            withDefaults().matcher(GET, "/api/v1/me/notifications/settings"),
+            withDefaults().matcher(PUT, "/api/v1/me/notifications/settings"),
             withDefaults().matcher(PUT, "/api/v1/me/notifications/{notificationId}/read"));
 
     private static final RequestMatcher LINK = new OrRequestMatcher(
