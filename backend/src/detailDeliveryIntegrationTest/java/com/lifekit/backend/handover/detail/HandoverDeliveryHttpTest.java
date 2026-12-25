@@ -40,8 +40,8 @@ import org.springframework.web.context.WebApplicationContext;
         "lifekit.sms.retry-minutes=1"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql", "file:db/pending/create_notification_settings.sql"})
+        "/handover-detail/references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql", "/db/migration/V15__create_notification_settings.sql"})
 // #27 최종 실패 알림이 참조하는 원본 업무를 알림 테이블의 외래 키보다 먼저 준비한다.
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "CREATE TABLE task_templates (id BIGINT PRIMARY KEY)",
@@ -50,7 +50,7 @@ import org.springframework.web.context.WebApplicationContext;
         "ALTER TABLE handover_recipients ADD recipient_phone_number VARCHAR(20)",
         "ALTER TABLE handover_tasks ADD access_revoked_at DATETIME(6), ADD updated_at DATETIME(6), ADD version BIGINT DEFAULT 0"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_notifications.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/db/migration/V16__create_notifications.sql")
 class HandoverDeliveryHttpTest {
 
     @Autowired SmsMessageService sms;

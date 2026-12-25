@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///list_lifecycle",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/list-lifecycle/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "ALTER TABLE handovers ADD ended_at DATETIME(6), ADD ended_by BIGINT",
         "ALTER TABLE handover_tasks ADD access_revoked_at DATETIME(6), ADD version BIGINT NOT NULL DEFAULT 0",
@@ -40,11 +40,11 @@ import tools.jackson.databind.json.JsonMapper;
         "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/list-lifecycle/create_idempotency_keys.sql", "/list-lifecycle/create_task_access_tokens.sql",
-        "/list-lifecycle/create_sms_messages.sql"
+        "/db/migration/V14__create_idempotency_keys.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 })
 @Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/list-lifecycle/data.sql")
+@Sql("/start/data.sql")
 class HandoverListLifecycleIntegrationTest {
 
     private static final String ROOT = "/api/v1/handovers";

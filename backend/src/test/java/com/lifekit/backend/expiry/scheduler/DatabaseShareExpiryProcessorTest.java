@@ -26,7 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry/references.sql", "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
+        "/expiry/references.sql", "/db/migration/V12__create_task_access_tokens.sql", "/db/migration/V13__create_sms_messages.sql"})
 class DatabaseShareExpiryProcessorTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2027, 1, 24, 0, 0);

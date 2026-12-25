@@ -30,12 +30,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${start}/src/test/resources/start") { include 'schema.sql', 'data.sql'; into 'start-rate' }
-            from("${keys}/db/pending/create_idempotency_keys.sql") { into 'start-rate' }
-            from("${sms}/db/pending") {
-                include 'create_task_access_tokens.sql', 'create_sms_messages.sql'
-                into 'start-rate'
-            }
+            from("${start}/src/test/resources/start") { into 'start' }
         }
     }
 }

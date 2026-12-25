@@ -34,8 +34,8 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/progress-work/references.sql", "/progress-work/create_task_access_tokens.sql",
-        "/progress-work/create_idempotency_keys.sql", "/progress-work/create_access_logs.sql"
+        "/link-rate/references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V14__create_idempotency_keys.sql", "/db/migration/V17__create_access_logs.sql"
 }, statements = """
         CREATE TABLE handover_task_fields (id BIGINT PRIMARY KEY, handover_task_id BIGINT NOT NULL,
             life_entry_id BIGINT, snapshot_uid CHAR(36) UNIQUE, label_ciphertext VARCHAR(512), value_ciphertext TEXT);

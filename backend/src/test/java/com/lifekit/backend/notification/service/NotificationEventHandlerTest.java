@@ -33,8 +33,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/notification/references.sql", "file:db/pending/create_notification_settings.sql",
-        "file:db/pending/create_notifications.sql"
+        "/notification/references.sql", "/db/migration/V15__create_notification_settings.sql",
+        "/db/migration/V16__create_notifications.sql"
 })
 class NotificationEventHandlerTest {
 

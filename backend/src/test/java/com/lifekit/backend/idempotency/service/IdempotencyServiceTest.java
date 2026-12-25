@@ -42,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(properties = "lifekit.idempotency.batch-size=1")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/idempotency/references.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_idempotency_keys.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/db/migration/V14__create_idempotency_keys.sql")
 class IdempotencyServiceTest {
 
     // 동시 요청마다 별도 트랜잭션을 사용하므로 테스트 클래스에 @Transactional을 적용하지 않는다.

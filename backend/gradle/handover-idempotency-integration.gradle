@@ -32,9 +32,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${backend('start')}/src/test/resources/start") { into 'handover-keys' }
-            from("${backend('link')}/db/pending/create_task_access_tokens.sql") { into 'handover-keys' }
-            from("${backend('sms')}/db/pending/create_sms_messages.sql") { into 'handover-keys' }
+            from("${backend('start')}/src/test/resources/start") { into 'start' }
         }
     }
 }

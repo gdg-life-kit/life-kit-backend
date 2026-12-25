@@ -35,9 +35,9 @@ import org.springframework.web.context.WebApplicationContext;
         "lifekit.sms.retry-minutes=1"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/notification/sms-references.sql", "/notification/create_task_access_tokens.sql",
-        "/notification/create_sms_messages.sql", "file:db/pending/create_notification_settings.sql",
-        "file:db/pending/create_notifications.sql"
+        "/notification/sms-references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql", "/db/migration/V15__create_notification_settings.sql",
+        "/db/migration/V16__create_notifications.sql"
 })
 class SmsFailureNotificationTest {
 

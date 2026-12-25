@@ -12,11 +12,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${notifications}/src/test/resources/notification/references.sql") { into 'expiry-notification' }
-            from("${notifications}/db/pending") {
-                include 'create_notification_settings.sql', 'create_notifications.sql'
-                into 'expiry-notification'
-            }
+            from("${notifications}/src/test/resources/notification/references.sql") { into 'notification' }
         }
     }
 }

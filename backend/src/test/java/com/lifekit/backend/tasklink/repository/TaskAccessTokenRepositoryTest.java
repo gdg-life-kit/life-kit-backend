@@ -40,7 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
                 "CREATE TABLE handover_tasks (id BIGINT PRIMARY KEY, handover_recipient_id BIGINT NOT NULL, "
                         + "status VARCHAR(20) DEFAULT 'PENDING', share_until DATETIME(6), access_revoked_at DATETIME(6))"
         })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_task_access_tokens.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/db/migration/V12__create_task_access_tokens.sql")
 @Sql(statements = {
         "INSERT INTO delegations VALUES (5, 11, 12, 'ACTIVE')",
         "INSERT INTO handovers VALUES (1, 'ACTIVE', 11, 12, 5)",

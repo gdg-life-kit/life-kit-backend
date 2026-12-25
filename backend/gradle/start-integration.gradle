@@ -49,13 +49,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${start}/src/test/resources/start") {
-                include 'schema.sql', 'data.sql'
-                into 'start'
-            }
-            from("${keys}/db/pending/create_idempotency_keys.sql") {
-                into 'start'
-            }
+            from("${start}/src/test/resources/start") { into 'start' }
         }
     }
 }

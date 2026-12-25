@@ -21,13 +21,9 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -37,9 +33,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -49,24 +42,23 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(properties = {
-        "spring.flyway.target=3",
+        "spring.flyway.target=4",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///start_rate",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
-@ImportAutoConfiguration(StartTestDecoder.class)
 @Import(HandoverStartRateIntegrationTest.Window.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start-rate/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "ALTER TABLE handover_tasks ADD COLUMN access_revoked_at DATETIME(6)",
         "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/start-rate/create_idempotency_keys.sql", "/start-rate/create_task_access_tokens.sql",
-        "/start-rate/create_sms_messages.sql"
+        "/db/migration/V14__create_idempotency_keys.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 })
 @Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/start-rate/data.sql")
+@Sql("/start/data.sql")
 class HandoverStartRateIntegrationTest {
 
     // 요청 제한 시계만 이동한다. 인계 기한과 문자 예약은 실제 시각을 사용한다.
@@ -249,18 +241,5 @@ class HandoverStartRateIntegrationTest {
             assertThat(statuses).containsExactlyInAnyOrder(201, 201, 201, 201, 201, 429);
         }
         expectRows(1);
-    }
-}
-
-// #15의 세션 검증기가 없는 작업 공간에서만 로그인과 동일한 임시 키로 서명을 검증한다.
-@TestConfiguration(proxyBeanMethods = false)
-class StartTestDecoder {
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("life-kit"));
-        return decoder;
     }
 }

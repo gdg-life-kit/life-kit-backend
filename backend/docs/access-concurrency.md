@@ -4,10 +4,10 @@
 
 ## 실행 환경
 
-JDK 25와 Docker가 필요하다. #44 단독 빌드에는 다른 기능의 구현이 없으므로 별도 통합 사본의 backend에서 실행한다. #21의 prepareHandoverSchema, #33의 마이그레이션, 백엔드 B 대기 SQL과 #19 암호화, PR #26의 delegation 패키지(검증 커밋 `215731d`), #29 토큰, #42 만료, #44 열람 기록, #54 상세 조회, #60 종료, #73 보안 필터 및 관련 의존 기능을 포함한다. 아래 두 경로를 실제 위치로 바꾼다.
+JDK 25와 Docker가 필요하다. #44 단독 빌드에는 다른 기능의 구현이 없으므로 별도 통합 사본의 backend에서 실행한다. #21의 정식 마이그레이션과 #19 암호화, PR #26의 delegation 패키지(검증 커밋 `215731d`), #29 토큰, #42 만료, #44 열람 기록, #54 상세 조회, #60 종료, #73 보안 필터 및 관련 의존 기능을 포함한다. 아래 두 경로를 실제 위치로 바꾼다.
 
 ```powershell
-.\gradlew.bat -I '<#44 backend>/src/accessConcurrencyTest/access.gradle' '-PhandoverMigrations=<#33 backend>/src/main/resources/db/migration' '-PbackendBPending=db/pending' accessConcurrencyTest --max-workers=2
+.\gradlew.bat -I '<#44 backend>/src/accessConcurrencyTest/access.gradle' accessConcurrencyTest --max-workers=2
 ```
 
 테스트는 일회용 MySQL 8.4에서 잠금 대기와 오류 1213을 관측한다. 외부 Flyway 연결 설정은 해제한다. 단독 빌드에서 사용하는 로컬 life_kit_test는 비워 둔 전용 DB여야 한다. TEST_DB_URL과 DB_URL이 같은 로컬 테스트 주소일 때 회원 테스트용 참조 스키마와 열람 기록 SQL을 테스트 리소스로 준비한다.

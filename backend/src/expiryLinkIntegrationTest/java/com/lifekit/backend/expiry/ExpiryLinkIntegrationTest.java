@@ -22,10 +22,9 @@ import org.springframework.web.context.WebApplicationContext;
 
 // #21의 통합 스키마와 #73의 필터 체인을 사용한다. 업무·토큰·멱등성 저장소는 대체하지 않는다.
 @SpringBootTest(properties = {
-        "spring.flyway.target=3",
-        "spring.datasource.url=jdbc:tc:mysql:8.4:///expiry_link",
+"spring.datasource.url=jdbc:tc:mysql:8.4:///expiry_link",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b"
+        "spring.flyway.locations=classpath:db/migration"
 })
 class ExpiryLinkIntegrationTest {
 

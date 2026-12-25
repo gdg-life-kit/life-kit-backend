@@ -58,3 +58,28 @@ tasks.named('processResources') {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// 기능별 브랜치를 합친 후에만 필요한 교차 검증은 일반 테스트와 별도 실행한다.
+sourceSets {
+    integrationTest {
+        java.srcDirs = file('src').listFiles().findAll { it.isDirectory() && it.name.endsWith('Test') }.collect { new File(it, 'java') }
+        resources.srcDirs = java.srcDirs.collect { new File(it.parentFile, 'resources') }
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+    }
+}
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation, testRuntimeOnly
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+tasks.register('integrationTest', Test) {
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    systemProperty 'swagger.script', file('scripts/swagger-auth.cjs').absolutePath
+    systemProperty 'spring.test.context.cache.maxSize', '3'
+    environment 'LIFEKIT_SMS_ENABLED', 'false'
+    environment 'LIFEKIT_SMS_OTP_ENABLED', 'false'
+    environment 'LIFEKIT_SMS_CONFIRMATION_ENABLED', 'false'
+    shouldRunAfter test
+}

@@ -33,10 +33,10 @@ import org.springframework.web.context.WebApplicationContext;
         "lifekit.rate-limit.limits.link-01=5"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/preview-status/references.sql", "/preview-status/extend.sql",
-        "/preview-status/create_task_access_tokens.sql", "/preview-status/create_idempotency_keys.sql",
-        "/preview-status/create_access_logs.sql", "/preview-status/create_notification_settings.sql",
-        "/preview-status/create_notifications.sql"
+        "/link-rate/references.sql", "/preview-status/extend.sql",
+        "/db/migration/V12__create_task_access_tokens.sql", "/db/migration/V14__create_idempotency_keys.sql",
+        "/db/migration/V17__create_access_logs.sql", "/db/migration/V15__create_notification_settings.sql",
+        "/db/migration/V16__create_notifications.sql"
 })
 @Sql(statements = {
         "DELETE FROM notifications", "DELETE FROM access_logs", "DELETE FROM idempotency_keys",

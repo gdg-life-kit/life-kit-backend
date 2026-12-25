@@ -28,10 +28,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${backend('keys')}/db/pending/create_idempotency_keys.sql") { into 'list-lifecycle' }
-            from("${backend('start')}/src/test/resources/start") { into 'list-lifecycle' }
-            from("${backend('link')}/db/pending/create_task_access_tokens.sql") { into 'list-lifecycle' }
-            from("${backend('sms')}/db/pending/create_sms_messages.sql") { into 'list-lifecycle' }
+            from("${backend('start')}/src/test/resources/start") { into 'start' }
         }
     }
 }

@@ -37,7 +37,7 @@ import tools.jackson.databind.JsonNode;
 @Import(IdempotencyHttpTest.Probe.class)
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/idempotency/references.sql", "file:db/pending/create_idempotency_keys.sql"})
+        scripts = {"/idempotency/references.sql", "/db/migration/V14__create_idempotency_keys.sql"})
 class IdempotencyHttpTest {
 
     private static final String HEADER = "Idempotency-Key";

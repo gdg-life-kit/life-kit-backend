@@ -25,18 +25,18 @@ import org.springframework.transaction.IllegalTransactionStateException;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///end_link",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/end-link/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-end/schema.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)",
         // #60 참조 데이터의 열 목록은 유지하면서 #32 발송 직전 연락처 일치 여부를 검사한다.
         "ALTER TABLE handover_recipients ADD recipient_phone_number VARCHAR(20) DEFAULT 'dummy' INVISIBLE"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/end-link/create_idempotency_keys.sql", "file:db/pending/create_task_access_tokens.sql",
-        "/end-link/create_sms_messages.sql"
+        "/db/migration/V14__create_idempotency_keys.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 })
 @Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/end-link/data.sql")
+@Sql("/handover-end/data.sql")
 class HandoverEndLinkIntegrationTest {
 
     @Autowired HandoverEndService ends;

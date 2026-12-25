@@ -25,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
         "CREATE TABLE handovers (id BIGINT PRIMARY KEY, public_id VARCHAR(64) NOT NULL)",
         "CREATE TABLE task_templates (id BIGINT PRIMARY KEY, public_id VARCHAR(64) NOT NULL)"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_notifications.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/db/migration/V16__create_notifications.sql")
 @Sql(statements = {
         """
         INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)

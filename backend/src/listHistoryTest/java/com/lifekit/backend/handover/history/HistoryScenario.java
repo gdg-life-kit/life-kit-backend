@@ -16,10 +16,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
-        "spring.flyway.target=3",
-        "spring.datasource.url=jdbc:tc:mysql:8.4:///history",
+"spring.datasource.url=jdbc:tc:mysql:8.4:///history",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b"
+        "spring.flyway.locations=classpath:db/migration"
 })
 abstract class HistoryScenario {
 

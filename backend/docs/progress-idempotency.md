@@ -4,7 +4,7 @@ API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`�
 
 ## 실행 조건
 
-- JDK 25, Docker, 통합 사본의 Gradle Wrapper를 사용한다. #21의 `prepareHandoverSchema`와 백엔드 B 대기 SQL, #33의 V1~V8 마이그레이션이 필요하다.
+- JDK 25, Docker, 통합 사본의 Gradle Wrapper를 사용한다. #21의 정식 마이그레이션 V1~V17이 필요하다.
 - 통합 사본에 검증 대상 #40 소스와 #29·#46·#50·#54·#73 및 생활 정보 암복호화 구현을 준비한다. 실행 스크립트는 #40의 테스트만 추가하므로 변경한 서비스 코드가 통합 사본에도 반영됐는지 확인한다.
 - 별도 Flyway URL을 해제한다. 테스트는 임시 키와 Testcontainers MySQL 8.4를 사용한다. 문자 발송 없이 업무별 토큰을 발급하고 수락 상태를 준비한다.
 
@@ -12,8 +12,7 @@ API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`�
 
 ```powershell
 $idempotencyBackend = '<#40 작업 트리의 backend 경로>'
-$migrations = '<#33의 src/main/resources/db/migration 경로>'
-.\gradlew.bat -I "$idempotencyBackend/src/progressIdempotencyTest/progress.gradle" "-PhandoverMigrations=$migrations" "-PbackendBPending=db/pending" progressIdempotencyTest
+.\gradlew.bat -I "$idempotencyBackend/src/progressIdempotencyTest/progress.gradle" progressIdempotencyTest
 ```
 
 ## 확인할 결과

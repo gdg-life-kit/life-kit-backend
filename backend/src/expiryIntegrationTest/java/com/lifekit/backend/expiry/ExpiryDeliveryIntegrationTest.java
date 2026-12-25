@@ -30,7 +30,7 @@ import org.springframework.test.context.jdbc.Sql;
 })
 @RecordApplicationEvents
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry/references.sql", "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
+        "/expiry/references.sql", "/db/migration/V12__create_task_access_tokens.sql", "/db/migration/V13__create_sms_messages.sql"})
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "ALTER TABLE handovers ADD owner_id BIGINT DEFAULT 1, ADD initiated_by BIGINT DEFAULT 1, ADD delegation_id BIGINT",
         "ALTER TABLE handover_recipients ADD recipient_phone_number VARCHAR(20) DEFAULT 'dummy'",
@@ -122,11 +122,11 @@ class ExpiryDeliveryIntegrationTest {
     @Test
     void dispatchGuardBlocksLateRetryEvenBeforeNextExpirySweep() {
         long id = sms.enqueue(1, "dummy");
-        assertThat(sms.dispatch(id, (attempt, task, phone, token) -> {
-            expire(task);
-            return new SmsSender.Rejected(TEMPORARY);
-        })).isTrue();
-        // 다음 스케줄 실행 전에 재시도 시각이 도래한 경우를 재현한다.
+        assertThat(sms.dispatch(id, (attempt, task, phone, token) ->
+                new SmsSender.Rejected(TEMPORARY))).isTrue();
+        assertThat(messages.findById(id).orElseThrow().getNextRetryAt()).isNotNull();
+        // 재시도를 예약한 후 공유 기한이 지났지만 만료 스케줄러는 아직 실행되지 않은 상황이다.
+        jdbc.update("UPDATE handover_tasks SET share_until=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=1");
         jdbc.update("UPDATE sms_messages SET next_retry_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", id);
         assertThat(sms.dispatch(id, (attempt, task, phone, token) -> { throw new AssertionError(); })).isFalse();
         assertThat(messages.findById(id).orElseThrow().getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);

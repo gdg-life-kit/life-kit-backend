@@ -43,7 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.mysql.MySQLContainer;
 
-@SpringBootTest(properties = "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b")
+@SpringBootTest(properties = "spring.flyway.locations=classpath:db/migration")
 class AccessConcurrencyIntegrationTest {
 
     private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")

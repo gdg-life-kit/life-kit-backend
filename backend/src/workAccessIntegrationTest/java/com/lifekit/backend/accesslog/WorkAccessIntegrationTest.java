@@ -37,7 +37,7 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/accesslog/work.sql", "/accesslog/create_task_access_tokens.sql", "file:db/pending/create_access_logs.sql"})
+        "/accesslog/work.sql", "/db/migration/V12__create_task_access_tokens.sql", "/db/migration/V17__create_access_logs.sql"})
 class WorkAccessIntegrationTest {
 
     private static final String PATH = "/api/v1/guest/request/work";

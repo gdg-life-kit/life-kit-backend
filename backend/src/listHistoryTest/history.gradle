@@ -1,12 +1,8 @@
-// #21의 prepareHandoverSchema를 지원하는 통합 사본에서만 사용한다.
-// 예: ./gradlew -I <경로>/history.gradle -PhandoverMigrations=<마이그레이션 경로> -PbackendBPending=db/pending historyTest
+// 정식 마이그레이션을 사용하는 통합 작업 공간에서 실행한다.
 def sources = new File(gradle.startParameter.initScripts.find { it.name == 'history.gradle' }.parentFile, 'java')
 
 rootProject {
     afterEvaluate {
-        if (!providers.gradleProperty('backendBPending').isPresent()) {
-            throw new GradleException('통합 사본의 #21 전체 스키마 옵션이 필요합니다.')
-        }
         dependencies.add('testImplementation', 'org.testcontainers:testcontainers-mysql')
         sourceSets.test.java.srcDir sources
         // #58이 준비된 통합 사본에서만 동일한 해제 시나리오로 상세 조회도 검증한다.
@@ -21,7 +17,7 @@ rootProject {
         tasks.register('historyTest', Test) {
             useJUnitPlatform()
             testClassesDirs = sourceSets.test.output.classesDirs
-            classpath = sourceSets.test.runtimeClasspath + files(tasks.named('prepareHandoverSchema'))
+            classpath = sourceSets.test.runtimeClasspath
             filter { includeTestsMatching 'com.lifekit.backend.handover.history.*HistoryTest' }
 
             // 테스트 자체가 일회용 MySQL을 사용한다. 개발 DB와 외부 Flyway 연결은 받지 않는다.

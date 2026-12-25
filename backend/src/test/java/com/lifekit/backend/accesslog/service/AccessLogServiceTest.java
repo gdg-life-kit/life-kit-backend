@@ -44,7 +44,7 @@ import org.springframework.transaction.support.TransactionTemplate;
         "spring.flyway.enabled=true"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/accesslog/references.sql", "file:db/pending/create_access_logs.sql"})
+        scripts = {"/accesslog/references.sql", "/db/migration/V17__create_access_logs.sql"})
 class AccessLogServiceTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 19, 15, 0);

@@ -94,14 +94,13 @@ node .\scripts\swagger-auth.cjs
 
 ## 담당자 문자 링크 브라우저 통합 검증 (LINK-01~04)
 
-#76 단독 서버에는 업무 API가 없다. 아래 검증은 #76의 UI와 명세, 회원 로그인·세션·알림, Spring Security, 문자 토큰, 수락·요약·상세·진행·열람 기록·멱등성 및 사본 암복호화 구현이 함께 있는 **별도 통합 사본**에서 실행한다. #21의 `prepareHandoverSchema`와 #33의 V1~V8 마이그레이션, 백엔드 B의 대기 SQL이 필요하다.
+#76 단독 서버에는 업무 API가 없다. 아래 검증은 #76의 UI와 명세, 회원 로그인·세션·알림, Spring Security, 문자 토큰, 수락·요약·상세·진행·열람 기록·멱등성 및 사본 암복호화 구현이 함께 있는 **별도 통합 사본**에서 실행한다. #21의 정식 마이그레이션 V1~V17이 필요하다.
 
 위의 Node.js, Playwright Core, Chrome 설정에서 `NODE_PATH`와 `CHROME_PATH`만 준비한다. Docker를 실행하고 통합 사본의 `backend` 디렉터리에서 실제 경로로 바꿔 실행한다.
 
 ```powershell
 $swaggerBackend = '<#76 작업 트리의 backend 경로>'
-$migrations = '<#33의 src/main/resources/db/migration 경로>'
-.\gradlew.bat -I "$swaggerBackend/src/swaggerGuestTest/guest.gradle" "-PhandoverMigrations=$migrations" "-PbackendBPending=db/pending" swaggerGuestTest
+.\gradlew.bat -I "$swaggerBackend/src/swaggerGuestTest/guest.gradle" swaggerGuestTest
 ```
 
 테스트가 일회용 MySQL 8.4와 루프백 임의 포트의 dev 서버를 시작한다. 계정과 업무 3건을 생성하고 서버가 발급한 토큰을 브라우저 검증 스크립트의 표준 입력으로 전달한다. 실제 문자, 별도 로그인 정보, 배포 서버는 사용하지 않는다. 기본 CI와 구분되는 선택 실행이며 운영 코드에 테스트용 발급 API를 추가하지 않는다.

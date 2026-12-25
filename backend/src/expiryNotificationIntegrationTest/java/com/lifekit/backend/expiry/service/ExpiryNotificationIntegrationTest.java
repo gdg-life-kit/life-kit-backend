@@ -44,8 +44,8 @@ import tools.jackson.databind.json.JsonMapper;
 })
 @Import(ExpiryNotificationIntegrationTest.FixedTime.class)
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry-notification/references.sql", "/expiry-notification/create_notification_settings.sql",
-        "/expiry-notification/create_notifications.sql"
+        "/notification/references.sql", "/db/migration/V15__create_notification_settings.sql",
+        "/db/migration/V16__create_notifications.sql"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         // #42는 공유 설정 ID로 페이지를 넘긴다. 업무 ID와 구분해 공개 참조도 함께 검증한다.

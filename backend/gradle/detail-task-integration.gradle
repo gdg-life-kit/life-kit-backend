@@ -23,8 +23,5 @@ rootProject { project ->
                 exclude '**/HandoverStartRateLimiter.java'
             }
         }
-        project.tasks.named('processTestResources') {
-            from("${backend('keys')}/db/pending/create_idempotency_keys.sql") { into 'detail-task' }
-        }
     }
 }

@@ -35,10 +35,7 @@ rootProject { project ->
             }
         }
         project.tasks.named(suite.processResourcesTaskName) {
-            from("${backend('access')}/db/pending/create_access_logs.sql") { into 'progress-work' }
-            from("${backend('link')}/db/pending/create_task_access_tokens.sql") { into 'progress-work' }
-            from("${backend('keys')}/db/pending/create_idempotency_keys.sql") { into 'progress-work' }
-            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'progress-work' }
+            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'link-rate' }
         }
         def integration = project.tasks.register('progressWorkIntegrationTest', org.gradle.api.tasks.testing.Test) {
             useJUnitPlatform()

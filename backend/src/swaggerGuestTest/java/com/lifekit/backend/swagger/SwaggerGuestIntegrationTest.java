@@ -23,10 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
 @ActiveProfiles("dev")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1",
-        "spring.flyway.target=3",
-        "spring.datasource.url=jdbc:tc:mysql:8.4:///swagger_guest",
+"spring.datasource.url=jdbc:tc:mysql:8.4:///swagger_guest",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b",
+        "spring.flyway.locations=classpath:db/migration",
         "lifekit.sms.enabled=false"
 })
 class SwaggerGuestIntegrationTest {

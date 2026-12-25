@@ -12,7 +12,7 @@ DEL-04가 연결을 변경하고 발행하는 DelegationChangedEvent를 같은 �
 JDK 25와 Docker를 사용한다. #21의 통합 스키마와 #33 마이그레이션, #26 대리인 서비스와 보안 설정 및 예외 매핑, #29·#32·#40·#60·#73을 포함한 별도 통합 사본의 backend에서 실행한다. 테스트는 일회용 MySQL에만 제약 조건을 추가해 문자 갱신 실패를 재현한다. 실제 문자 발송과 외부 DB 연결은 사용하지 않는다.
 
 ```powershell
-.\gradlew.bat -I '<#60 backend>/src/revocationTest/revocation.gradle' '-PhandoverMigrations=<#33 backend>/src/main/resources/db/migration' '-PbackendBPending=db/pending' revocationTest --max-workers=2
+.\gradlew.bat -I '<#60 backend>/src/revocationTest/revocation.gradle' revocationTest --max-workers=2
 ```
 
 소유자와 대리인의 반복 해제, 수동 종료와 해제 경합, 무관한 본인 인계 보존, 문자 중단 실패 후 롤백과 재시도를 확인한다. 추가로 #44의 accessConcurrencyTest를 실행해 열람과 해제 경합을 확인한다.

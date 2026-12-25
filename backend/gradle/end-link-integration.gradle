@@ -20,9 +20,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            from("${end}/src/test/resources/handover-end") { into 'end-link' }
-            from("${keys}/db/pending/create_idempotency_keys.sql") { into 'end-link' }
-            from("${sms}/db/pending/create_sms_messages.sql") { into 'end-link' }
+            from("${end}/src/test/resources/handover-end") { into 'handover-end' }
         }
     }
 }

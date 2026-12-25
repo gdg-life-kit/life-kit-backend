@@ -17,8 +17,5 @@ rootProject { project ->
                 exclude '**/WorkAccess.java', '**/WorkException.java'
             }
         }
-        project.tasks.named('processTestResources') {
-            from("${link}/db/pending/create_task_access_tokens.sql") { into 'accesslog' }
-        }
     }
 }

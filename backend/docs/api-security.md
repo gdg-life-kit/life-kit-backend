@@ -43,15 +43,14 @@
 
 ## 회원 세션과 문자 링크 회수 통합 테스트
 
-`sessionBoundaryTest`는 #73 단독 빌드와 별도로 실행한다. 회원 로그인과 #15의 실제 JWT 검증기·세션 API, #30 문자 인증, 인계·알림·업무 API와 #21의 `prepareHandoverSchema`가 포함된 통합 사본이 필요하다. Docker를 실행하고 해당 사본의 `backend`에서 아래 경로를 바꿔 실행한다.
+`sessionBoundaryTest`는 #73 단독 빌드와 별도로 실행한다. 회원 로그인과 #15의 실제 JWT 검증기·세션 API, #30 문자 인증, 인계·알림·업무 API와 #21의 정식 마이그레이션이 포함된 통합 사본이 필요하다. Docker를 실행하고 해당 사본의 `backend`에서 아래 경로를 바꿔 실행한다.
 
 ```powershell
 $securityBackend = '<#73 작업 트리의 backend 경로>'
-$migrations = '<#33의 src/main/resources/db/migration 경로>'
-.\gradlew.bat -I "$securityBackend/src/sessionBoundaryTest/session.gradle" "-PhandoverMigrations=$migrations" "-PbackendBPending=db/pending" sessionBoundaryTest
+.\gradlew.bat -I "$securityBackend/src/sessionBoundaryTest/session.gradle" sessionBoundaryTest
 ```
 
-#33의 V1~V8과 통합 사본의 대기 SQL을 일회용 MySQL 8.4에 적용한다. 별도 Flyway URL은 사용하지 않는다. 임시 키와 가상 회원을 사용하고 실제 발송 없이 업무 토큰을 발급한다. MockMvc는 실제 Spring Security 필터와 컨트롤러를 통과하며 로그인과 로그아웃을 별도 요청으로 실행한다.
+#21의 V1~V17을 일회용 MySQL 8.4에 적용한다. 별도 Flyway URL은 사용하지 않는다. 임시 키와 가상 회원을 사용하고 실제 발송 없이 업무 토큰을 발급한다. MockMvc는 실제 Spring Security 필터와 컨트롤러를 통과하며 로그인과 로그아웃을 별도 요청으로 실행한다.
 
 | 조건 | 확인할 결과 |
 |---|---|

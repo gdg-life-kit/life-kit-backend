@@ -59,7 +59,7 @@ import org.springframework.web.bind.annotation.RestController;
 @ActiveProfiles("local")
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/db/migration/V15__create_notification_settings.sql", "/notification/references.sql", "file:db/pending/create_notifications.sql"})
+        scripts = {"/db/migration/V15__create_notification_settings.sql", "/notification/references.sql", "/db/migration/V16__create_notifications.sql"})
 @ImportAutoConfiguration(NotificationTestSecurity.class)
 class NotificationJwtTest {
     private static final String ROOT = "/api/v1/me/notifications";

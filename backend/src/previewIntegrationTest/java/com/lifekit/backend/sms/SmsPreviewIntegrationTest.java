@@ -39,8 +39,8 @@ import org.springframework.web.context.WebApplicationContext;
 @Import(SmsTokenTestConfiguration.class)
 @ActiveProfiles("test")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/sms/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
+        "/sms/references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 }, statements = {
         "ALTER TABLE handover_tasks ADD public_id VARCHAR(64), ADD title VARCHAR(50)",
         "INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) "

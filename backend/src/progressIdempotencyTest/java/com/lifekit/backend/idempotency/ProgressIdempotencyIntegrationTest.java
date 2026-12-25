@@ -30,10 +30,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(properties = {
-        "spring.flyway.target=3",
-        "spring.datasource.url=jdbc:tc:mysql:8.4:///progress_idempotency",
+"spring.datasource.url=jdbc:tc:mysql:8.4:///progress_idempotency",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b",
+        "spring.flyway.locations=classpath:db/migration",
         "lifekit.rate-limit.limits[LINK_04]=3",
         "lifekit.rate-limit.windows[LINK_04]=10m"
 })

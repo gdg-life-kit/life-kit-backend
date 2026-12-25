@@ -25,8 +25,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"})
+        "/handover-detail/references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"})
 class HandoverDetailIntegrationTest {
 
     @DynamicPropertySource

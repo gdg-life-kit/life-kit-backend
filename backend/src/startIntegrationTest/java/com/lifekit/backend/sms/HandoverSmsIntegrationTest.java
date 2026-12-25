@@ -36,8 +36,8 @@ import org.springframework.test.context.jdbc.Sql;
         "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/start/create_idempotency_keys.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
+        "/db/migration/V14__create_idempotency_keys.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 })
 @Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
 @Sql("/start/data.sql")

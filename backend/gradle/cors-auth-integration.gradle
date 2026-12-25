@@ -28,11 +28,7 @@ rootProject { project ->
             }
         }
         project.tasks.named('processTestResources') {
-            into('cors-auth') {
-                from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql")
-                from("${backend('link')}/db/pending/create_task_access_tokens.sql")
-                from("${backend('notification')}/db/pending/create_notifications.sql")
-            }
+            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'link-rate' }
         }
     }
 }

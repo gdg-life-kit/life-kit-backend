@@ -37,7 +37,7 @@ import org.springframework.web.context.WebApplicationContext;
         "lifekit.rate-limit.limits.link-04=2", "lifekit.rate-limit.limits.invalid-link=2"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/link-rate/references.sql", "/link-rate/create_task_access_tokens.sql", "/link-rate/create_idempotency_keys.sql"
+        "/link-rate/references.sql", "/db/migration/V12__create_task_access_tokens.sql", "/db/migration/V14__create_idempotency_keys.sql"
 })
 class TaskLinkRateIntegrationTest {
 

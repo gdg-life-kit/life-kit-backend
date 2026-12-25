@@ -37,8 +37,8 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
+        "/handover-detail/references.sql", "/db/migration/V12__create_task_access_tokens.sql",
+        "/db/migration/V13__create_sms_messages.sql"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         // #58 조회용 참조 테이블에 #48·#50의 실제 쓰기 열을 보완한다.
@@ -51,7 +51,7 @@ import tools.jackson.databind.json.JsonMapper;
         "INSERT INTO handovers VALUES (1, 'ho_A', 1, 2, 10, 'ACTIVE', UTC_TIMESTAMP(6))",
         "INSERT INTO handover_recipients VALUES (1, 1, '담당A')"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/detail-task/create_idempotency_keys.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/db/migration/V14__create_idempotency_keys.sql")
 @Sql(statements = {
         "DELETE FROM idempotency_keys", "DELETE FROM task_progress_logs", "DELETE FROM sms_messages",
         "DELETE FROM task_access_tokens", "DELETE FROM handover_tasks", "UPDATE delegations SET status='ACTIVE'"

@@ -37,7 +37,7 @@ import org.springframework.web.context.WebApplicationContext;
 })
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/notification/references.sql", "file:db/pending/create_notifications.sql"})
+        scripts = {"/notification/references.sql", "/db/migration/V16__create_notifications.sql"})
 @Sql(statements = {
         """
         INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)

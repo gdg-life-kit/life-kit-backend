@@ -30,14 +30,7 @@ rootProject { project ->
             }
         }
         project.tasks.named(suite.processResourcesTaskName) {
-            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'preview-status' }
-            ['link', 'keys', 'access', 'notification'].each { name ->
-                from("${backend(name)}/db/pending") {
-                    include 'create_task_access_tokens.sql', 'create_idempotency_keys.sql', 'create_access_logs.sql',
-                            'create_notification_settings.sql', 'create_notifications.sql'
-                    into 'preview-status'
-                }
-            }
+            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'link-rate' }
         }
         def integration = project.tasks.register('previewStatusIntegrationTest', org.gradle.api.tasks.testing.Test) {
             useJUnitPlatform()

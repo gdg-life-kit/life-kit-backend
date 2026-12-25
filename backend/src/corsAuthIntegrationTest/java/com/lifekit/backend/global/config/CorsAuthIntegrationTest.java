@@ -16,21 +16,13 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -40,22 +32,22 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1",
-        "spring.flyway.target=3",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///cors_auth",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173",
         "lifekit.rate-limit.limits.link-01=2"
 })
 @ActiveProfiles("dev")
-@ImportAutoConfiguration(CorsTestDecoder.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/cors-auth/references.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE delegations ADD public_id VARCHAR(64)",
-        "ALTER TABLE handovers ADD public_id VARCHAR(64)",
-        "CREATE TABLE task_templates (id BIGINT PRIMARY KEY, public_id VARCHAR(64))"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/cors-auth/create_task_access_tokens.sql", "/cors-auth/create_notifications.sql"
+        "INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) "
+                + "VALUES (11, 'user_a', 'owner', 'dummy-a', 'GENERAL', NOW(), NOW())",
+        "INSERT INTO contacts(id, user_id, name, phone_number) VALUES (1, 11, 'recipient', 'dummy')",
+        "INSERT INTO task_templates(id, public_id, user_id, contact_id, category, title) "
+                + "VALUES (1, 'tk_A', 11, 1, 'HOME', 'one'), (2, 'tk_B', 11, 1, 'HOME', 'two')",
+        "INSERT INTO handovers(id, public_id, owner_id, initiated_by, handover_type, situation) "
+                + "VALUES (1, 'ho_A', 11, 11, 'SELF', 'OTHER')",
+        "INSERT INTO handover_recipients(id, handover_id, contact_id, recipient_name, recipient_phone_number) "
+                + "VALUES (1, 1, 1, 'recipient', 'dummy')"
 })
 class CorsAuthIntegrationTest {
     private static final String INBOX = "/me/notifications";
@@ -83,9 +75,9 @@ class CorsAuthIntegrationTest {
             long task = origin.startsWith("https") ? 2 : 1;
             var deadline = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).withNano(0);
             jdbc.update("""
-                    INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                    VALUES (?, ?, 1, '테스트', 'PENDING', ?)
-                    """, task, "ht_" + task, deadline);
+                    INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                    VALUES (?, ?, 1, ?, '테스트', 'PENDING', ?)
+                    """, task, "ht_" + task, task, deadline);
             String link = tokens.issue(task, deadline).forDelivery();
 
             for (String path : List.of(INBOX, GUEST)) {
@@ -101,6 +93,11 @@ class CorsAuthIntegrationTest {
                     .isEqualTo("AUTH_REQUIRED");
             assertThat(body(client, get(origin, GUEST, jwt), origin, 401).get("code").asString())
                     .isEqualTo("INVALID_LINK");
+
+            send(client, request(origin, "/auth/session").header(AUTHORIZATION, "Bearer " + jwt)
+                    .DELETE().build(), origin, 204);
+            assertThat(body(client, get(origin, INBOX, jwt), origin, 401).get("code").asString())
+                    .isEqualTo("AUTH_REQUIRED");
 
             // 허용되지 않은 출처와 사전 요청은 유효한 링크의 두 번의 조회 기회를 소모하지 않는다.
             for (int i = 0; i < 2; i++) {
@@ -155,18 +152,5 @@ class CorsAuthIntegrationTest {
         var response = send(client, request, origin, status);
         assertThat(response.headers().firstValue(CACHE_CONTROL).orElseThrow()).contains("no-store");
         return JSON.readTree(response.body());
-    }
-}
-
-// #15의 세션 검증기가 없는 작업 공간에서만 로그인과 동일한 임시 키로 서명을 검증한다.
-@TestConfiguration(proxyBeanMethods = false)
-class CorsTestDecoder {
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("life-kit"));
-        return decoder;
     }
 }
