@@ -67,8 +67,8 @@ class MemberSessionServiceTest {
                 AccountType.GENERAL,
                 LocalDateTime.now(ZoneOffset.UTC)));
 
-        tokenA = jwtTokenService.issue(user.getPublicId());
-        tokenB = jwtTokenService.issue(user.getPublicId());
+        tokenA = jwtTokenService.issue(user);
+        tokenB = jwtTokenService.issue(user);
 
         assertThat(tokenA.getId()).isNotEqualTo(tokenB.getId());
 

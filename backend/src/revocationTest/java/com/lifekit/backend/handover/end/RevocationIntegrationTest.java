@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.user.repository.UserRepository;
 import com.lifekit.backend.handover.end.service.HandoverEndException;
 import com.lifekit.backend.handover.end.service.HandoverEndService;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
@@ -51,6 +52,12 @@ class RevocationIntegrationTest {
 
     @Autowired JdbcTemplate db;
     @Autowired JwtTokenService jwt;
+    @Autowired UserRepository users;
+
+    private String issueMember(String publicId) {
+        return jwt.issue(users.findByPublicId(publicId).orElseThrow()).getTokenValue();
+    }
+
     @Autowired TaskAccessTokenService tokens;
     @Autowired HandoverEndService end;
     private MockMvc mvc;
@@ -132,7 +139,7 @@ class RevocationIntegrationTest {
 
     private int revoke(long id, long actor) throws Exception {
         var result = mvc.perform(delete("/api/v1/delegations/{id}", "dg_" + id)
-                .header("Authorization", "Bearer " + jwt.issue("user_" + actor).getTokenValue()))
+                .header("Authorization", "Bearer " + issueMember("user_" + actor)))
                 .andReturn().getResponse();
         if (result.getStatus() == 500) {
             assertThat(result.getContentAsString()).contains("INTERNAL_ERROR").doesNotContain("fail_stop", "sms_messages");

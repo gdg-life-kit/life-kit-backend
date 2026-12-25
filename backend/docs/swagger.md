@@ -115,3 +115,27 @@ $swaggerBackend = '<#76 작업 트리의 backend 경로>'
 | 새로고침 → 다른 업무 REJECT → 만료 업무 조회 | 인증 초기화 401, 거절 후 상세 403, 만료 410 |
 
 410 응답을 받으면 프론트에서 이전 업무 정보를 지운다. 이 테스트는 Swagger UI와 서버의 동작만 확인한다.
+
+## 일반 회원 계정 관리
+
+기본 경로는 `/api/v1`이다. 비밀번호가 있는 일반 회원을 대상으로 한다. 카카오 전용 및 대리인 전용 계정의 별도 재인증은 지원하지 않는다.
+
+| 화면 | 요청 | 본문 필드 |
+| --- | --- | --- |
+| 비밀번호 찾기 | POST /auth/password-reset | proofToken, newPassword |
+| 내 이름 변경 | PUT /me | currentPassword, name |
+| 휴대전화 번호 변경 | PUT /me/phone | currentPassword, proofToken |
+| 비밀번호 변경 | PUT /me/password | currentPassword, newPassword |
+| 회원 탈퇴 | DELETE /me | currentPassword |
+
+- 비밀번호 찾기는 로그아웃 상태에서 등록 번호로 `POST /auth/challenges`를 호출한다. purpose는 `PASSWORD_RESET`이다. 가입 여부와 무관하게 202를 받을 수 있으므로 화면에는 “등록된 번호라면 인증번호가 발송됩니다”로 안내한다.
+- 번호 변경은 Member JWT로 새 번호에 `PHONE_CHANGE` 인증을 요청한다. 변경할 번호는 서버가 증표에서 읽는다. 다른 회원의 증표를 사용하거나 이미 등록된 번호로 변경할 수 없다.
+- 두 흐름 모두 `POST /auth/verifications`에 challengeId와 code를 보내고 받은 proofToken을 해당 화면에서 한 번만 사용한다. 증표와 비밀번호는 로그나 URL에 넣지 않는다.
+- 내 정보는 `GET /me`로 조회한다. /me 변경 요청에는 Member JWT가 필요하다. 새 비밀번호는 10~128자이며 현재 비밀번호와 달라야 한다. 204 성공 시 모든 세션이 만료되므로 저장된 JWT와 회원 캐시를 지우고 로그인 화면으로 이동한다. 탈퇴 성공 시에는 시작 화면으로 이동한다.
+- 400 INVALID_PROOF는 인증 다시 받기, 403 INVALID_PASSWORD는 현재 비밀번호 재입력, 409 PHONE_UNAVAILABLE은 다른 번호 입력으로 안내한다. 409 HANDOVER_ACTIVE이면 본인 소유 또는 대리인으로 시작한 진행 중 인계를 먼저 종료해야 한다.
+
+### 적용 및 보존 범위
+
+기존 회원 JWT에는 memberVersion이 없어 적용 시 재로그인이 필요하다. 회원 버전은 users.updated_at을 기준으로 하므로 다른 기능에서도 이 값을 변경하면 기존 세션이 만료된다.
+
+탈퇴하면 계정 식별용 이름과 전화번호를 대체하고 비밀번호 및 카카오 연결, 인증 정보, 알림과 설정, 생활 정보 원본과 업무 공유 설정을 제거한다. 대리인 연결과 권한을 회수하고 본인 인계의 남은 토큰과 대기 발송을 중단한다. 연락처는 비식별화하고 업무 원본은 내용을 지우고 삭제 표시한다. 회원 내부 키와 공개 ID, 동의 기록, 종료 인계 당시의 담당자 정보와 암호화된 사본, 업무 및 열람 이력은 유지한다. 보존 기간과 파기 일정은 팀에서 별도 확정해야 한다.

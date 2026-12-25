@@ -114,9 +114,13 @@ class SwaggerConfigTest {
         }
         assertThat(spec.at("/paths/~1me~1access-logs/get/description").asString())
                 .contains("LINK-03", "LINK-04");
-        assertThat(ids).hasSize(39).contains("myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
+        assertThat(spec.at("/paths/~1me/put/operationId").asString()).isEqualTo("changeMyName");
+        assertThat(spec.at("/paths/~1me/delete/operationId").asString()).isEqualTo("withdrawMember");
+        assertThat(spec.at("/paths/~1auth~1session/delete/operationId").asString()).isEqualTo("logout");
+        assertThat(ids).hasSize(44).contains("changeMyName", "withdrawMember", "changeMyPassword",
+                "changeMyPhone", "resetPassword", "myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
         assertThat(conditional).isOne();
-        assertThat(members).isEqualTo(27);
+        assertThat(members).isEqualTo(31);
         assertThat(links).isEqualTo(4);
         assertThat(keyed).containsExactlyInAnyOrder("startHandover", "endHandover", "writeProgress");
     }

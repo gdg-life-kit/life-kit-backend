@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,6 +25,12 @@ abstract class HistoryScenario {
 
     @Autowired JdbcTemplate db;
     @Autowired JwtTokenService jwt;
+    @Autowired UserRepository users;
+
+    private String issueMember(String publicId) {
+        return jwt.issue(users.findByPublicId(publicId).orElseThrow()).getTokenValue();
+    }
+
     private MockMvc mvc;
     private long id;
     String owner;
@@ -47,8 +54,8 @@ abstract class HistoryScenario {
                 VALUES (?, ?, ?, ?, ?, 'DELEGATE', 'EMERGENCY', UTC_TIMESTAMP(6))
                 """, id, "ho_" + id, id, id + 100, id);
         // 해제 전후 동일 JWT로 요청해 권한 판단이 현재 연결 상태를 따르는지 확인한다.
-        owner = jwt.issue("user_" + id).getTokenValue();
-        delegate = jwt.issue("delegate_" + id).getTokenValue();
+        owner = issueMember("user_" + id);
+        delegate = issueMember("delegate_" + id);
     }
 
     private void connect(long connection) {

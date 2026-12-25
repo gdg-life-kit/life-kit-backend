@@ -41,7 +41,9 @@ paths:
         **AUTH-01 · 회원가입 · 대리인 본인 인증 → 인증번호 받기**
 
 
-        SIGNUP과 DELEGATE_AUTH는 로그인 없이 요청합니다. DELEGATION_CONFIRM은 수락한 회원의 JWT가 필요합니다.
+        SIGNUP, DELEGATE_AUTH, PASSWORD_RESET은 로그인 없이 요청합니다.
+        PASSWORD_RESET은 비밀번호가 있는 일반 회원의 등록 번호에만 전송하며 미가입 번호도 202로 응답합니다.
+        PHONE_CHANGE는 현재 회원 JWT와 새 휴대전화 번호를 사용합니다. DELEGATION_CONFIRM은 수락한 회원의 JWT가 필요합니다.
 
 
         목적과 전화번호를 묶어 관리한다. 재전송 횟수 및 간격을 제한한다. 가입 여부를 노출하지 않는다. DELEGATION_CONFIRM은 인증 대기 요청과 수신자 등록 번호가 일치할 때만
@@ -454,6 +456,184 @@ paths:
       x-screen: 마이페이지
       x-action: 내 정보 보기
       x-on-success: 가려진 전화번호를 표시합니다. GENERAL은 일반 회원, DELEGATE_ONLY는 대리 전용 계정입니다.
+    put:
+      tags: [회원 인증]
+      operationId: changeMyName
+      summary: 내 이름 변경
+      description: 비밀번호가 있는 일반 회원 전용입니다. 성공하면 모든 세션이 만료됩니다.
+      security: [{Member: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, name]
+              properties:
+                currentPassword: {type: string, minLength: 1, maxLength: 128, writeOnly: true, format: password}
+                name: {type: string, minLength: 1, maxLength: 30}
+      responses:
+        "204":
+          description: 처리 성공. 저장한 JWT를 제거합니다.
+        "400":
+          description: 입력값 또는 증표가 유효하지 않거나 기존 비밀번호를 재사용했습니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          description: INVALID_PASSWORD 또는 PASSWORD_ACCOUNT_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+    delete:
+      tags: [회원 인증]
+      operationId: withdrawMember
+      summary: 회원 탈퇴
+      description: 비밀번호가 있는 일반 회원 전용입니다. 성공하면 모든 세션이 만료됩니다. 계정을 비식별화하고 대리인 연결과 공유 접근권을 회수합니다. 생활 정보 원본은 삭제하며 종료된 인계 이력은 보존합니다.
+      security: [{Member: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword]
+              properties:
+                currentPassword: {type: string, minLength: 1, maxLength: 128, writeOnly: true, format: password}
+      responses:
+        "204":
+          description: 처리 성공. 저장한 JWT를 제거합니다.
+        "400":
+          description: 입력값 또는 증표가 유효하지 않거나 기존 비밀번호를 재사용했습니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          description: INVALID_PASSWORD 또는 PASSWORD_ACCOUNT_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "409":
+          description: HANDOVER_ACTIVE · 본인 또는 대리인으로 시작한 인계를 먼저 종료해 주세요. 종료 이력은 보존합니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+  /me/password:
+    put:
+      tags: [회원 인증]
+      operationId: changeMyPassword
+      summary: 비밀번호 변경
+      description: 비밀번호가 있는 일반 회원 전용입니다. 성공하면 모든 세션이 만료됩니다.
+      security: [{Member: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: {type: string, minLength: 1, maxLength: 128, writeOnly: true, format: password}
+                newPassword: {type: string, minLength: 10, maxLength: 128, writeOnly: true, format: password}
+      responses:
+        "204":
+          description: 처리 성공. 저장한 JWT를 제거합니다.
+        "400":
+          description: 입력값 또는 증표가 유효하지 않거나 기존 비밀번호를 재사용했습니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          description: INVALID_PASSWORD 또는 PASSWORD_ACCOUNT_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+  /me/phone:
+    put:
+      tags: [회원 인증]
+      operationId: changeMyPhone
+      summary: 휴대전화 번호 변경
+      description: 비밀번호가 있는 일반 회원 전용입니다. 성공하면 모든 세션이 만료됩니다. PHONE_CHANGE 목적으로 AUTH-01과 AUTH-02를 거쳐 받은 일회용 증표를 사용합니다.
+      security: [{Member: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, proofToken]
+              properties:
+                currentPassword: {type: string, minLength: 1, maxLength: 128, writeOnly: true, format: password}
+                proofToken: {type: string, minLength: 1, maxLength: 512, writeOnly: true, format: password}
+      responses:
+        "204":
+          description: 처리 성공. 저장한 JWT를 제거합니다.
+        "400":
+          description: 입력값 또는 증표가 유효하지 않거나 기존 비밀번호를 재사용했습니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401":
+          $ref: "#/components/responses/E401_AUTH_REQUIRED"
+        "403":
+          description: INVALID_PASSWORD 또는 PASSWORD_ACCOUNT_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429":
+          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+        "409":
+          description: PHONE_UNAVAILABLE · 사용 중인 번호입니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
+  /auth/password-reset:
+    post:
+      tags: [회원 인증]
+      operationId: resetPassword
+      summary: 비밀번호 찾기 및 재설정
+      description: 비밀번호가 있는 일반 회원 전용입니다. 성공하면 모든 세션이 만료됩니다. PASSWORD_RESET 목적으로 AUTH-01과 AUTH-02를 거쳐 받은 일회용 증표를 사용합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proofToken, newPassword]
+              properties:
+                proofToken: {type: string, minLength: 1, maxLength: 512, writeOnly: true, format: password}
+                newPassword: {type: string, minLength: 10, maxLength: 128, writeOnly: true, format: password}
+      responses:
+        "204":
+          description: 처리 성공. 저장한 JWT를 제거합니다.
+        "400":
+          description: 입력값 또는 증표가 유효하지 않거나 기존 비밀번호를 재사용했습니다.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "500":
+          $ref: "#/components/responses/E500_INTERNAL_ERROR"
   /me/home:
     get:
       tags:
@@ -2744,8 +2924,10 @@ components:
             - SIGNUP
             - DELEGATE_AUTH
             - DELEGATION_CONFIRM
+            - PASSWORD_RESET
+            - PHONE_CHANGE
           example: SIGNUP
-          description: SIGNUP 일반 가입, DELEGATE_AUTH 대리인으로 시작, DELEGATION_CONFIRM 수락 후 인증
+          description: SIGNUP 일반 가입, DELEGATE_AUTH 대리인으로 시작, DELEGATION_CONFIRM 수락 후 인증, PASSWORD_RESET 비밀번호 재설정, PHONE_CHANGE 휴대전화 변경
         delegationId:
           type: string
           minLength: 1
@@ -2766,6 +2948,8 @@ components:
               enum:
                 - SIGNUP
                 - DELEGATE_AUTH
+                - PASSWORD_RESET
+                - PHONE_CHANGE
           not:
             required:
               - delegationId

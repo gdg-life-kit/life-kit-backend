@@ -105,8 +105,8 @@ class TaskControllerTest {
         delegate = createUser("수진", AccountType.DELEGATE_ONLY);
         outsider = createUser("지훈", AccountType.GENERAL);
 
-        ownerToken = jwtTokenService.issue(owner.getPublicId());
-        delegateToken = jwtTokenService.issue(delegate.getPublicId());
+        ownerToken = jwtTokenService.issue(owner);
+        delegateToken = jwtTokenService.issue(delegate);
         // 기존 연결 완료 시나리오는 유효한 AUTH-05 선인증을 전제로 한다.
         jdbcTemplate.update("""
                 INSERT INTO phone_verifications (challenge_id,phone_number,purpose,send_window_started_at,
@@ -114,7 +114,7 @@ class TaskControllerTest {
                 VALUES (UUID(),?,'DELEGATE_AUTH',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 3 MINUTE,
                   UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)
                 """, delegate.getPhoneNumber(), delegate.getId());
-        outsiderToken = jwtTokenService.issue(outsider.getPublicId());
+        outsiderToken = jwtTokenService.issue(outsider);
 
         entryId = createLifeEntry(ownerToken);
         outsiderEntryId = createLifeEntry(outsiderToken);

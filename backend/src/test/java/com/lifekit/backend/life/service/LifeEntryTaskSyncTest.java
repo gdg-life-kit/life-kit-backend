@@ -80,8 +80,8 @@ class LifeEntryTaskSyncTest {
         owner = createUser("민지", AccountType.GENERAL);
         delegate = createUser("수진", AccountType.DELEGATE_ONLY);
 
-        ownerToken = jwtTokenService.issue(owner.getPublicId());
-        delegateToken = jwtTokenService.issue(delegate.getPublicId());
+        ownerToken = jwtTokenService.issue(owner);
+        delegateToken = jwtTokenService.issue(delegate);
         // 기존 연결 완료 시나리오는 유효한 AUTH-05 선인증을 전제로 한다.
         jdbcTemplate.update("""
                 INSERT INTO phone_verifications (challenge_id,phone_number,purpose,send_window_started_at,

@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.user.repository.UserRepository;
 import com.lifekit.backend.expiry.repository.ShareExpiryRepository;
 import com.lifekit.backend.expiry.scheduler.ShareExpiryProcessor;
 import com.lifekit.backend.expiry.service.ShareExpiryService;
@@ -71,6 +72,12 @@ class AccessConcurrencyIntegrationTest {
 
     @Autowired JdbcTemplate db;
     @Autowired JwtTokenService jwt;
+    @Autowired UserRepository users;
+
+    private String issueMember(String publicId) {
+        return jwt.issue(users.findByPublicId(publicId).orElseThrow()).getTokenValue();
+    }
+
     @Autowired TransactionTemplate transactions;
     @Autowired TaskAccessTokenService tokens;
     @Autowired LifeEncryptionService encryption;
@@ -182,7 +189,7 @@ class AccessConcurrencyIntegrationTest {
     void memberRevokeStopsExistingLink(long id, String actor) throws Exception {
         String token = acceptedTask(id, true);
         read(token, true);
-        String member = jwt.issue(participant(id, actor)).getTokenValue();
+        String member = issueMember(participant(id, actor));
 
         mvc.perform(delete("/api/v1/delegations/{id}", "dg_" + id)
                         .header("Authorization", "Bearer " + member))
@@ -208,7 +215,7 @@ class AccessConcurrencyIntegrationTest {
         mvc.perform(delete(path).header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
         // 유효한 회원이어도 연결 당사자가 아니면 해당 연결의 존재를 노출하지 않는다.
-        mvc.perform(delete(path).header("Authorization", "Bearer " + jwt.issue("user_212").getTokenValue()))
+        mvc.perform(delete(path).header("Authorization", "Bearer " + issueMember("user_212")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
 
@@ -227,7 +234,7 @@ class AccessConcurrencyIntegrationTest {
         // DEL-04의 인증 주체를 종료 이벤트까지 전달하기 위해 실제 필터 체인으로 요청한다.
         try {
             mvc.perform(delete("/api/v1/delegations/{id}", "dg_" + id)
-                            .header("Authorization", "Bearer " + jwt.issue(participant(id, actor)).getTokenValue()))
+                            .header("Authorization", "Bearer " + issueMember(participant(id, actor))))
                     .andExpect(status().isNoContent());
         } catch (Exception e) {
             throw new IllegalStateException("연결 해제 요청 실패", e);

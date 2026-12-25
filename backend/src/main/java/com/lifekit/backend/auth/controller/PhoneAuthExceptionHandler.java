@@ -22,6 +22,7 @@ import org.springframework.web.method.HandlerMethod;
 
 @RestControllerAdvice(
         assignableTypes = {
+                AccountController.class,
                 PhoneVerificationController.class,
                 SignupController.class,
                 LoginController.class,

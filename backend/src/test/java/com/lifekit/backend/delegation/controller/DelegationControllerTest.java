@@ -78,9 +78,9 @@ class DelegationControllerTest {
         delegate = createUser("수진", AccountType.DELEGATE_ONLY);
         outsider = createUser("지훈", AccountType.GENERAL);
 
-        ownerToken = jwtTokenService.issue(owner.getPublicId());
-        delegateToken = jwtTokenService.issue(delegate.getPublicId());
-        outsiderToken = jwtTokenService.issue(outsider.getPublicId());
+        ownerToken = jwtTokenService.issue(owner);
+        delegateToken = jwtTokenService.issue(delegate);
+        outsiderToken = jwtTokenService.issue(outsider);
     }
 
     @Test

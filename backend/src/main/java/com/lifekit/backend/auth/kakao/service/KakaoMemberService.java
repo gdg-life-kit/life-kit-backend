@@ -79,7 +79,7 @@ public class KakaoMemberService {
                     "카카오 로그인을 완료할 수 없습니다.");
         }
 
-        Jwt jwt = jwtTokenService.issue(user.getPublicId());
+        Jwt jwt = jwtTokenService.issue(user);
 
         ProfileResponse profile = new ProfileResponse(
                 user.getPublicId(),
