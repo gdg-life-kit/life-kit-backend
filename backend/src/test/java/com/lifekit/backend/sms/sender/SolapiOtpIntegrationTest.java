@@ -1,6 +1,7 @@
 package com.lifekit.backend.sms.sender;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.lifekit.backend.auth.service.VerificationSmsSender;
@@ -8,7 +9,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +32,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,10 +55,14 @@ class SolapiOtpIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired Gateway gateway;
+    @MockitoBean(name = "verificationClock") Clock clock;
+    private static final Instant START = Instant.parse("2026-12-25T00:00:00Z");
 
     @BeforeEach
     @AfterEach
     void reset() {
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.instant()).thenReturn(START);
         jdbc.update("DELETE FROM phone_verifications WHERE phone_number = ?", PHONE);
         gateway.calls.set(0);
         gateway.code.set(null);
@@ -83,8 +92,63 @@ class SolapiOtpIntegrationTest {
         var response = requestCode();
         assertEquals(503, response.getStatus());
         assertTrue(response.getContentAsString().contains("SMS_UNAVAILABLE"));
-        assertEquals(429, requestCode().getStatus());
+        assertEquals("60", response.getHeader("Retry-After"));
+        assertWait(60);
         assertEquals(1, gateway.calls.get());
+    }
+
+    @Test
+    void retryDelayUsesBothLimitsAndRoundsUp() throws Exception {
+        var accepted = requestCode();
+        assertEquals(202, accepted.getStatus());
+        assertNull(accepted.getHeader("Retry-After"));
+        when(clock.instant()).thenReturn(START.plusMillis(59_500));
+        assertWait(1);
+        for (int minute = 1; minute < 5; minute++) {
+            when(clock.instant()).thenReturn(START.plusSeconds(60L * minute));
+            assertEquals(202, requestCode().getStatus());
+        }
+        assertWait(3360);
+        when(clock.instant()).thenReturn(START.plusSeconds(3599));
+        assertWait(1);
+        assertEquals(5, gateway.calls.get());
+        when(clock.instant()).thenReturn(START.plusSeconds(3600));
+        assertEquals(202, requestCode().getStatus());
+        assertEquals(6, gateway.calls.get());
+    }
+
+    @Test
+    void lastCooldownCanOutlastTheHourlyLimit() throws Exception {
+        for (int second : new int[]{0, 60, 120, 180, 3590}) {
+            when(clock.instant()).thenReturn(START.plusSeconds(second));
+            assertEquals(202, requestCode().getStatus());
+        }
+        when(clock.instant()).thenReturn(START.plusSeconds(3600));
+        assertWait(50);
+        assertEquals(5, gateway.calls.get());
+    }
+
+    private void assertWait(int seconds) throws Exception {
+        var response = requestCode();
+        assertEquals(429, response.getStatus());
+        assertEquals(Integer.toString(seconds), response.getHeader("Retry-After"));
+        assertTrue(response.getContentAsString().contains("TOO_MANY_REQUESTS"));
+    }
+
+    @Test
+    void fifthProviderFailureKeepsHourlyLimit() throws Exception {
+        for (int minute = 0; minute < 4; minute++) {
+            when(clock.instant()).thenReturn(START.plusSeconds(60L * minute));
+            assertEquals(202, requestCode().getStatus());
+        }
+        gateway.reject = true;
+        when(clock.instant()).thenReturn(START.plusSeconds(240));
+        var failed = requestCode();
+        assertEquals(503, failed.getStatus());
+        assertEquals("3360", failed.getHeader("Retry-After"));
+        when(clock.instant()).thenReturn(START.plusSeconds(250));
+        assertWait(3350);
+        assertEquals(5, gateway.calls.get());
     }
 
     private org.springframework.mock.web.MockHttpServletResponse requestCode() throws Exception {
