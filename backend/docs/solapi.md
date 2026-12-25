@@ -9,7 +9,11 @@
 
 업무 문자와 같은 수신 허용 목록을 사용하며 비워 두면 발신번호 본인에게만 허용한다. 여섯 자리 숫자만 요청하고 접수 여부가 불확실하면 자동 재시도하지 않는다. 공급자 접수는 단말기 수신을 보장하지 않는다.
 
-#32 단독 브랜치에는 인증 API가 없다. 통합 시 회원 모듈의 공통 `AuthException`, `VerificationSmsSender`를 하나씩만 유지하고 #78의 `VerificationSmsSender.Live` 구분과 인증 서비스의 발송 조건을 함께 확인한다.
+회원 인증 API는 local 이외의 환경에서는 `VerificationSmsSender.Live`가 등록되어야 인증번호 요청과 검증을 허용한다. 고정 인증번호는 기존과 같이 local 단독 프로필과 루프백 바인딩에서만 허용한다.
+
+`POST /api/v1/auth/challenges`는 DB 커밋 후 한 번 발송한다. 공급자 오류로 503을 반환해도 이미 요청 기록이 저장되어 있으므로 60초 내 재요청은 429로 차단된다. 프론트에서는 즉시 자동 재시도하지 않는다.
+
+`SolapiOtpIntegrationTest`는 전용 MySQL 테스트 DB와 루프백 HTTP 서버를 사용한다. 정상 접수부터 `POST /api/v1/auth/verifications`의 증표 발급까지, 공급자 장애 및 재발송 제한을 검증한다. 실발송 키는 필요하지 않다.
 
 ## 수동으로 본인에게 LMS 한 건 보내기
 
