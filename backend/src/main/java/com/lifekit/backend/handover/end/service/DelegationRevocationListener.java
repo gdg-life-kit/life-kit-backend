@@ -3,11 +3,9 @@ package com.lifekit.backend.handover.end.service;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.delegation.entity.DelegationStatus;
 import com.lifekit.backend.delegation.event.DelegationChangedEvent;
-import com.lifekit.backend.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class DelegationRevocationListener {
 
     private final HandoverEndService end;
-    private final UserRepository users;
     private final EntityManager entityManager;
 
     // #26이 연결 행을 잠근 트랜잭션 안에서 처리한다. 회수나 발송 중단 실패 시 해제도 롤백한다.
@@ -27,9 +24,10 @@ public class DelegationRevocationListener {
         if (event.status() != DelegationStatus.REVOKED) {
             return;
         }
-        // 이벤트의 두 당사자 중 실제 요청자는 DEL-04에서 인증된 JWT로 식별한다.
-        long actor = EndMember.requireId(SecurityContextHolder.getContext().getAuthentication(), users);
-        if (actor != event.ownerId() && actor != event.delegateId()) {
+        // DEL-04에서 인증·검증한 해제 요청자를 그대로 기록한다. 참여자를 추측해 대체하지 않는다.
+        Long actor = event.actorId();
+        if (actor == null || event.delegationId() == null || event.ownerId() == null || event.delegateId() == null
+                || (!actor.equals(event.ownerId()) && !actor.equals(event.delegateId()))) {
             throw new AuthException(403, "FORBIDDEN", "허용되지 않은 작업입니다.");
         }
         try {
