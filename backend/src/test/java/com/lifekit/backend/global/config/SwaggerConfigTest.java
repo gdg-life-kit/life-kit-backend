@@ -52,7 +52,7 @@ class SwaggerConfigTest {
         assertThat(spec.at("/components/securitySchemes/TaskLink/bearerFormat").asString()).isEqualTo("opaque");
         assertThat(spec.at("/paths/~1auth~1login/post/security").isEmpty()).isTrue();
         for (var pointer : List.of("/paths/~1me/get", "/paths/~1auth~1session/delete",
-                "/paths/~1me~1notifications/get")) {
+                "/paths/~1me~1access-logs/get", "/paths/~1me~1notifications/get")) {
             var operation = spec.at(pointer);
             assertThat(operation.at("/security/0").propertyNames()).as(pointer).containsExactly("Member");
             assertThat(operation.at("/responses/401/$ref").asString()).as(pointer)
@@ -78,6 +78,7 @@ class SwaggerConfigTest {
         assertThat(spec).isEqualTo(new YAMLMapper().readTree(yaml));
         var ids = new HashSet<String>();
         var keyed = new HashSet<String>();
+        int conditional = 0;
         int members = 0;
         int links = 0;
         for (var path : spec.get("paths")) {
@@ -85,7 +86,14 @@ class SwaggerConfigTest {
                 String id = operation.get("operationId").asString();
                 assertThat(ids.add(id)).as(id).isTrue();
                 var security = operation.get("security");
-                if (security.isEmpty()) {
+                if ("sendCode".equals(id)) {
+                    assertThat(security.size()).isEqualTo(2);
+                    assertThat(security.get(0).propertyNames()).containsExactly("Member");
+                    assertThat(security.get(1).isObject() && security.get(1).isEmpty()).isTrue();
+                    assertThat(operation.at("/responses/401/$ref").asString())
+                            .isEqualTo("#/components/responses/E401_AUTH_REQUIRED");
+                    conditional++;
+                } else if (security.isEmpty()) {
                     assertThat(operation.get("tags").get(0).asString()).isIn("회원 인증", "카카오 인증");
                 } else if (operation.get("tags").get(0).asString().equals("문자 링크")) {
                     assertThat(security.size()).as(id).isOne();
@@ -104,8 +112,11 @@ class SwaggerConfigTest {
                 }
             }
         }
-        assertThat(ids).hasSize(36);
-        assertThat(members).isEqualTo(24);
+        assertThat(spec.at("/paths/~1me~1access-logs/get/description").asString())
+                .contains("LINK-03", "LINK-04");
+        assertThat(ids).hasSize(39).contains("myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
+        assertThat(conditional).isOne();
+        assertThat(members).isEqualTo(27);
         assertThat(links).isEqualTo(4);
         assertThat(keyed).containsExactlyInAnyOrder("startHandover", "endHandover", "writeProgress");
     }
