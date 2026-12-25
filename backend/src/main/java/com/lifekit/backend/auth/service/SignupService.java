@@ -8,7 +8,9 @@ import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -59,8 +61,7 @@ public class SignupService {
         String phone = verification.getPhoneNumber();
 
         if (userRepository.existsByPhoneNumber(phone)) {
-            throw new AuthException(
-                    409, "PHONE_IN_USE", "이미 가입된 휴대폰 번호입니다.");
+            throw phoneInUse();
         }
 
         User user = new User(
@@ -70,7 +71,16 @@ public class SignupService {
                 AccountType.GENERAL,
                 verification.getVerifiedAt());
 
-        User savedUser = userRepository.saveAndFlush(user);
+        User savedUser;
+        try {
+            savedUser = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            // A concurrent signup may insert the same phone after the existence check.
+            if (isDuplicatePhone(e)) {
+                throw phoneInUse();
+            }
+            throw e;
+        }
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
@@ -82,6 +92,26 @@ public class SignupService {
                 savedUser.getName(),
                 maskPhone(phone),
                 savedUser.getAccountType());
+    }
+
+    private boolean isDuplicatePhone(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {
+                String name = violation.getConstraintName();
+                if (name != null) {
+                    String key = name.substring(name.lastIndexOf('.') + 1);
+                    if ("uk_users_phone_number".equalsIgnoreCase(key)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private AuthException phoneInUse() {
+        return new AuthException(
+                409, "PHONE_IN_USE", "이미 가입된 휴대폰 번호입니다.");
     }
 
     private void saveConsent(
