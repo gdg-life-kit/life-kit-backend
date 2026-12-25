@@ -1,6 +1,8 @@
 package com.lifekit.backend.delegation.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,6 +11,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.auth.service.VerificationSmsSender;
+import com.lifekit.backend.delegation.entity.DelegationStatus;
+import com.lifekit.backend.delegation.event.DelegationChangedEvent;
+import com.lifekit.backend.notification.event.NotificationEvent;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
@@ -19,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,6 +33,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -35,11 +45,15 @@ import org.springframework.test.web.servlet.ResultActions;
         "spring.datasource.password=${TEST_DB_PASSWORD}",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=true",
+        "LIFE_KIT_TERMS_VERSION=test-terms",
+        "LIFE_KIT_PRIVACY_VERSION=test-privacy",
+        "LIFE_KIT_DELEGATE_PREAUTH_MINUTES=10",
         "AUTH_OTP_SECRET=test-only-secret-for-phone-verification",
         "LIFE_KIT_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "LIFE_KIT_DATA_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
 @AutoConfigureMockMvc
+@RecordApplicationEvents
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(
         named = "TEST_DB_URL",
@@ -59,6 +73,12 @@ class DelegationControllerTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ApplicationEvents events;
+
+    @MockitoBean
+    private VerificationSmsSender sms;
 
     private User owner;
     private User delegate;
@@ -81,6 +101,7 @@ class DelegationControllerTest {
 
     @Test
     void delegationLifecycle() throws Exception {
+        preAuthenticate();
 
         mockMvc.perform(get(PATH))
                 .andExpect(status().isUnauthorized());
@@ -150,6 +171,7 @@ class DelegationControllerTest {
                 Long.class,
                 delegationId);
 
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isOne();
         assertThat(savedStatus).isEqualTo("REVOKED");
         assertThat(version).isEqualTo(2L);
     }
@@ -246,6 +268,7 @@ class DelegationControllerTest {
                 String.class,
                 delegationId);
 
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isZero();
         assertThat(savedStatus).isEqualTo("PENDING");
     }
 
@@ -279,6 +302,217 @@ class DelegationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REVOKED"))
                 .andExpect(jsonPath("$.respondedAt").value(respondedAt));
+    }
+
+    private String startWaiting() throws Exception {
+        invite(ownerToken, delegate.getPhoneNumber()).andExpect(status().isCreated());
+        String id = getDelegationId();
+        decide(delegateToken, id, "ACCEPT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isZero();
+        return id;
+    }
+
+    private ResultActions challenge(String purpose, String phone, String id, Jwt token) throws Exception {
+        var request = post("/api/v1/auth/challenges").contentType(MediaType.APPLICATION_JSON);
+        if (token != null) request.header("Authorization", bearer(token));
+        String binding = id == null ? "" : ",\"delegationId\":\"" + id + "\"";
+        return mockMvc.perform(request.content("""
+                {"purpose":"%s","phone":"%s"%s}
+                """.formatted(purpose, phone, binding)));
+    }
+
+    private String issue(String purpose, String id) throws Exception {
+        String phone = delegate.getPhoneNumber();
+        String result = challenge(purpose, phone, id, id == null ? null : delegateToken)
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        String challengeId = JsonPath.read(result, "$.challengeId");
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(sms).sendCode(eq(phone), code.capture());
+        String verified = mockMvc.perform(post("/api/v1/auth/verifications")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"challengeId":"%s","code":"%s"}
+                                """.formatted(challengeId, code.getValue())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(verified, "$.proofToken");
+    }
+
+    private void preAuthenticate() throws Exception {
+        String proof = issue("DELEGATE_AUTH", null);
+        mockMvc.perform(post("/api/v1/auth/delegate-sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Delegate","proofToken":"%s",
+                                 "termsAccepted":true,"privacyAccepted":true}
+                                """.formatted(proof)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.member.userId").value(delegate.getPublicId()));
+    }
+
+    private ResultActions confirm(Jwt token, String id, String proof) throws Exception {
+        return mockMvc.perform(post(PATH + "/" + id + "/verify")
+                .header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"proofToken\":\"" + proof + "\"}"));
+    }
+
+    @Test
+    void generalMemberNeedsBoundProofAndOnlyActivatesOnce() throws Exception {
+        // Use the general member as recipient, retaining both users for cleanup.
+        User previous = delegate;
+        delegate = outsider;
+        outsider = previous;
+        delegateToken = jwtTokenService.issue(delegate.getPublicId());
+        outsiderToken = jwtTokenService.issue(outsider.getPublicId());
+        String id = startWaiting();
+        String before = decide(delegateToken, id, "ACCEPT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"))
+                .andReturn().getResponse().getContentAsString();
+        String respondedAt = JsonPath.read(before, "$.respondedAt");
+        invite(ownerToken, outsider.getPhoneNumber())
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DELEGATION_EXISTS"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT active_owner_id FROM delegations WHERE public_id = ?", Long.class, id))
+                .isEqualTo(owner.getId());
+        challenge("DELEGATION_CONFIRM", delegate.getPhoneNumber(), id, null)
+                .andExpect(status().isUnauthorized());
+        challenge("DELEGATION_CONFIRM", owner.getPhoneNumber(), id, delegateToken)
+                .andExpect(status().isForbidden());
+        challenge("DELEGATION_CONFIRM", delegate.getPhoneNumber(), null, delegateToken)
+                .andExpect(status().isBadRequest());
+        String proof = issue("DELEGATION_CONFIRM", id);
+        confirm(ownerToken, id, proof).andExpect(status().isForbidden());
+        confirm(outsiderToken, id, proof).andExpect(status().isNotFound());
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isZero();
+        confirm(delegateToken, id, proof).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.respondedAt").value(respondedAt));
+        confirm(delegateToken, id, proof).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DELEGATION_NOT_VERIFYING"));
+        decide(delegateToken, id, "ACCEPT").andExpect(status().isOk());
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isOne();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM phone_verifications WHERE phone_number = ?
+                AND purpose = 'DELEGATION_CONFIRM' AND consumed_at IS NOT NULL
+                """, Integer.class, delegate.getPhoneNumber())).isOne();
+    }
+
+    @Test
+    void expiredPreAuthenticationRequiresVerification() throws Exception {
+        preAuthenticate();
+        jdbcTemplate.update("""
+                UPDATE phone_verifications SET verified_at = UTC_TIMESTAMP(6) - INTERVAL 11 MINUTE,
+                consumed_at = UTC_TIMESTAMP(6) - INTERVAL 11 MINUTE WHERE phone_number = ?
+                """, delegate.getPhoneNumber());
+        startWaiting();
+    }
+
+    @Test
+    void differentPreAuthenticatedAccountCannotActivate() throws Exception {
+        preAuthenticate();
+        jdbcTemplate.update("UPDATE phone_verifications SET bound_user_id = ? WHERE phone_number = ?",
+                outsider.getId(), delegate.getPhoneNumber());
+        startWaiting();
+    }
+
+    @Test
+    void unconsumedDelegateAuthProofIsNotPreAuthentication() throws Exception {
+        String proof = issue("DELEGATE_AUTH", null);
+        String id = startWaiting();
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        assertStillWaiting(id);
+    }
+
+    @Test
+    void consumedConfirmationCannotActivatePendingRequest() throws Exception {
+        String id = startWaiting();
+        String proof = issue("DELEGATION_CONFIRM", id);
+        jdbcTemplate.update("UPDATE phone_verifications SET consumed_at = UTC_TIMESTAMP(6) WHERE phone_number = ?",
+                delegate.getPhoneNumber());
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM delegations WHERE public_id = ?",
+                String.class, id)).isEqualTo("PENDING_VERIFICATION");
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isZero();
+    }
+
+    @Test
+    void expiredConfirmationDoesNotActivate() throws Exception {
+        String id = startWaiting();
+        String proof = issue("DELEGATION_CONFIRM", id);
+        jdbcTemplate.update("""
+                UPDATE phone_verifications SET proof_expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE
+                WHERE phone_number = ?
+                """, delegate.getPhoneNumber());
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        assertStillWaiting(id);
+    }
+
+    @Test
+    void mismatchedBindingsDoNotConsumeProof() throws Exception {
+        String id = startWaiting();
+        String proof = issue("DELEGATION_CONFIRM", id);
+        String phone = delegate.getPhoneNumber();
+        jdbcTemplate.update("UPDATE phone_verifications SET bound_user_id = ? WHERE phone_number = ?",
+                outsider.getId(), phone);
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        jdbcTemplate.update("UPDATE phone_verifications SET bound_user_id = ?, phone_number = ? WHERE phone_number = ?",
+                delegate.getId(), outsider.getPhoneNumber(), phone);
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        jdbcTemplate.update("UPDATE phone_verifications SET phone_number = ?, bound_delegation_id = 0 WHERE phone_number = ?",
+                phone, outsider.getPhoneNumber());
+        confirm(delegateToken, id, proof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_DELEGATION_PROOF"));
+        assertStillWaiting(id);
+    }
+
+    private void assertStillWaiting(String id) {
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM delegations WHERE public_id = ?",
+                String.class, id)).isEqualTo("PENDING_VERIFICATION");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM phone_verifications WHERE phone_number = ? AND consumed_at IS NULL
+                """, Integer.class, delegate.getPhoneNumber())).isOne();
+        assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isZero();
+    }
+
+    @Test
+    void ownerRevocationPublishesOwnerOnce() throws Exception {
+        verifyRevocation(ownerToken, owner.getId());
+    }
+
+    @Test
+    void delegateRevocationPublishesDelegateOnce() throws Exception {
+        verifyRevocation(delegateToken, delegate.getId());
+    }
+
+    private void verifyRevocation(Jwt actorToken, Long actorId) throws Exception {
+        invite(ownerToken, delegate.getPhoneNumber()).andExpect(status().isCreated());
+        String id = getDelegationId();
+        preAuthenticate();
+        decide(delegateToken, id, "ACCEPT").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        String path = PATH + "/" + id;
+        mockMvc.perform(delete(path).header("Authorization", bearer(actorToken)))
+                .andExpect(status().isNoContent());
+        assertRevokedOnce(id, actorId);
+        mockMvc.perform(delete(path).header("Authorization", bearer(actorToken)))
+                .andExpect(status().isNoContent());
+        assertRevokedOnce(id, actorId);
+    }
+
+    private void assertRevokedOnce(String id, Long actorId) {
+        assertThat(events.stream(DelegationChangedEvent.class)
+                .filter(event -> id.equals(event.delegationPublicId()))
+                .filter(event -> event.status() == DelegationStatus.REVOKED)
+                .map(DelegationChangedEvent::actorId)
+                .toList()).containsExactly(actorId);
     }
 
     private ResultActions invite(Jwt token, String phone) throws Exception {
@@ -335,6 +569,12 @@ class DelegationControllerTest {
 
     @AfterEach
     void cleanUp() {
+        for (User user : new User[] {delegate, outsider}) {
+            if (user != null) {
+                jdbcTemplate.update("DELETE FROM phone_verifications WHERE phone_number = ?", user.getPhoneNumber());
+                jdbcTemplate.update("DELETE FROM user_consents WHERE user_id = ?", user.getId());
+            }
+        }
         if (owner != null) {
             jdbcTemplate.update(
                     "DELETE FROM delegations WHERE owner_id = ?",
