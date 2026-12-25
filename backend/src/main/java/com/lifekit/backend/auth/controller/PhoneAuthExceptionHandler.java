@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
         assignableTypes = {
                 PhoneVerificationController.class,
                 SignupController.class,
+                DelegateAuthController.class,
                 LoginController.class
         })
 public class PhoneAuthExceptionHandler {

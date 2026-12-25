@@ -20,6 +20,7 @@ public class SecurityConfig {
                         "/api/v1/auth/challenges",
                         "/api/v1/auth/verifications",
                         "/api/v1/auth/signup",
+                        "/api/v1/auth/delegate-sessions",
                         "/api/v1/auth/login"
                 ))
                 .sessionManagement(session -> session
@@ -32,6 +33,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/challenges",
                                 "/api/v1/auth/verifications",
                                 "/api/v1/auth/signup",
+                                "/api/v1/auth/delegate-sessions",
                                 "/api/v1/auth/login"
                         ).permitAll()
                         .anyRequest().denyAll()
