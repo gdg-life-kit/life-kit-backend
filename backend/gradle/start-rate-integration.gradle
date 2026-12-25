@@ -1,7 +1,6 @@
 // #64·#40·#32·#73 병합 전 HAND-02 검증에만 지정한 작업 트리를 사용한다.
 rootProject { project ->
     project.plugins.withId('java') {
-        project.dependencies.add('testImplementation', 'org.springframework.security:spring-security-oauth2-resource-server')
         project.dependencies.add('testRuntimeOnly', 'org.testcontainers:testcontainers-mysql')
         def base = 'com/lifekit/backend'
         def chain = "${base}/global/config/HandoverSecurityConfig.java"

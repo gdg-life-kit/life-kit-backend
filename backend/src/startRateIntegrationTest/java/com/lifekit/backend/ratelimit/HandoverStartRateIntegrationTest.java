@@ -21,13 +21,9 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -37,9 +33,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -53,7 +46,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
-@ImportAutoConfiguration(StartTestDecoder.class)
 @Import(HandoverStartRateIntegrationTest.Window.class)
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start-rate/schema.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
@@ -146,10 +138,10 @@ class HandoverStartRateIntegrationTest {
                         """);
     }
 
-    private void blocked(String delegation, String uuid) throws Exception {
+    private void blocked(String delegation, String uuid, int retryAfter) throws Exception {
         mvc.perform(start(delegate, delegation, uuid))
                 .andExpect(status().isTooManyRequests())
-                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Retry-After", Integer.toString(retryAfter)))
                 .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
@@ -195,11 +187,60 @@ class HandoverStartRateIntegrationTest {
         String previous = delegate;
         delegate = login(phone);
         assertThat(delegate.equals(previous)).isFalse();
-        blocked("dl_A", key);
+        blocked("dl_A", key, 60);
         verify(limits).check(2L);
         mvc.perform(requestBody("dl_A", key)).andExpect(status().isUnauthorized());
         verifyNoInteractions(keys);
         expectRows(1);
+    }
+
+    private void rejectedBeforeQuota(String bearer) throws Exception {
+        mvc.perform(start(bearer, "dl_A", key))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().doesNotExist("Retry-After"))
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        verifyNoInteractions(limits, keys);
+    }
+
+    @Test
+    void logoutDoesNotResetQuotaOrChargeRejectedRequests() throws Exception {
+        mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
+        String revoked = delegate;
+        mvc.perform(delete("/api/v1/auth/session").header("Authorization", revoked))
+                .andExpect(status().isNoContent());
+        clearInvocations(limits, keys);
+        rejectedBeforeQuota(revoked);
+
+        // 첫 세션이 사용한 1회는 유지되고, 회수된 JWT의 재요청은 집계되지 않는다.
+        window.advance(15);
+        delegate = login(phone);
+        for (int i = 0; i < 4; i++) {
+            mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
+        }
+        clearInvocations(limits, keys);
+        blocked("dl_A", key, 45);
+        verify(limits).check(2L);
+        verifyNoInteractions(keys);
+        clearInvocations(limits);
+        rejectedBeforeQuota(revoked);
+        expectRows(1);
+
+        // 첫 요청만 만료된 시점에는 정확히 한 자리만 다시 열린다.
+        window.advance(45);
+        mvc.perform(start(delegate, "dl_A", key)).andExpect(status().isCreated());
+        blocked("dl_A", key, 15);
+        expectRows(1);
+    }
+
+    @Test
+    void withdrawalBlocksExistingSessionsBeforeQuotaAndReservation() throws Exception {
+        String second = login(phone);
+        assertThat(jdbc.update("UPDATE users SET status = 'WITHDRAWN' WHERE id = 2")).isOne();
+        rejectedBeforeQuota(delegate);
+        rejectedBeforeQuota(second);
+        expectRows(0);
     }
 
     @Test
@@ -209,8 +250,8 @@ class HandoverStartRateIntegrationTest {
         }
         clearInvocations(keys);
         window.advance(59);
-        blocked("dl_A", key);
-        blocked("dl_B", UUID.randomUUID().toString());
+        blocked("dl_A", key, 1);
+        blocked("dl_B", UUID.randomUUID().toString(), 1);
         verifyNoInteractions(keys);
         expectRows(1);
         window.advance(1);
@@ -224,7 +265,7 @@ class HandoverStartRateIntegrationTest {
             mvc.perform(start(delegate, "dl_B", key)).andExpect(status().isForbidden());
         }
         clearInvocations(keys);
-        blocked("dl_A", key);
+        blocked("dl_A", key, 60);
         verifyNoInteractions(keys);
         expectRows(0);
         jdbc.update("UPDATE delegations SET delegate_id = 3 WHERE id = 10");
@@ -248,18 +289,5 @@ class HandoverStartRateIntegrationTest {
             assertThat(statuses).containsExactlyInAnyOrder(201, 201, 201, 201, 201, 429);
         }
         expectRows(1);
-    }
-}
-
-// #15의 세션 검증기가 없는 작업 공간에서만 로그인과 동일한 임시 키로 서명을 검증한다.
-@TestConfiguration(proxyBeanMethods = false)
-class StartTestDecoder {
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("life-kit"));
-        return decoder;
     }
 }
