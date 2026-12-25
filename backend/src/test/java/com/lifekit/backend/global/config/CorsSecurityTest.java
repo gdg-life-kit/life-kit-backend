@@ -6,7 +6,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.auth.controller.PhoneAuthExceptionHandler;
+import com.lifekit.backend.auth.controller.PhoneVerificationController;
 import com.lifekit.backend.auth.controller.SignupController;
+import com.lifekit.backend.auth.service.PhoneVerificationService;
 import com.lifekit.backend.auth.service.SignupService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,13 +21,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(controllers = SignupController.class, properties = {
+@WebMvcTest(controllers = {SignupController.class, PhoneVerificationController.class}, properties = {
         "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173",
         "CORS_MAX_AGE=3600"
 })
 @ActiveProfiles("local")
 // #46 문자 링크용 응답 처리기와 분리하고 실제 보안 설정과 회원가입 오류 응답을 검증한다.
-@ContextConfiguration(classes = {SecurityConfig.class, SignupController.class, PhoneAuthExceptionHandler.class})
+@ContextConfiguration(classes = {SecurityConfig.class, SignupController.class,
+        PhoneVerificationController.class, PhoneAuthExceptionHandler.class})
 class CorsSecurityTest {
 
     private static final String FRONT = "https://life-kit-front.vercel.app";
@@ -33,6 +36,24 @@ class CorsSecurityTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean SignupService signup;
+    @MockitoBean PhoneVerificationService verification;
+
+    @ParameterizedTest
+    @ValueSource(strings = {FRONT, "http://localhost:5173"})
+    void exposesRetryAfterForChallengesButNotVerifications(String origin) throws Exception {
+        // CORS는 읽을 수 있는 헤더만 지정한다. 실제 대기 시간은 인증번호 서비스에서 결정한다.
+        mvc.perform(post("/api/v1/auth/challenges").header(ORIGIN, origin)
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin))
+                .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER))
+                .andExpect(header().doesNotExist(RETRY_AFTER))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        mvc.perform(post("/api/v1/auth/verifications").header(ORIGIN, origin)
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_EXPOSE_HEADERS));
+    }
 
     private MockHttpServletRequestBuilder preflight(String path, String origin, String method) {
         return options(path).header(ORIGIN, origin).header(ACCESS_CONTROL_REQUEST_METHOD, method);
@@ -62,6 +83,10 @@ class CorsSecurityTest {
     @ValueSource(strings = {"https://life-kit-front.vercel.app.example", "https://preview.vercel.app",
             "http://life-kit-front.vercel.app", "http://localhost:8081", "null"})
     void rejectsUnlistedOrigins(String origin) throws Exception {
+        mvc.perform(post("/api/v1/auth/challenges").header(ORIGIN, origin))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN))
+                .andExpect(header().doesNotExist(ACCESS_CONTROL_EXPOSE_HEADERS));
         mvc.perform(preflight(RECORDS, origin, "POST"))
                 .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
         mvc.perform(post("/api/v1/auth/signup").header(ORIGIN, origin))
