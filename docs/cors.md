@@ -9,6 +9,12 @@ API v0.4.0 기준으로 Spring Security에서 `/api/v1/**`의 교차 출처 요�
 - 일반 회원 JWT 및 문자 링크 토큰은 각 API의 `Authorization` 헤더로 전달한다. 교차 출처에서 쿠키를 포함하는 옵션은 일반 API에 사용하지 않는다.
 - 카카오 로그인은 동일 출처 프록시를 권장한다. 직접 호출하는 경우 인증 시작과 코드 교환 모두 브라우저에서 `credentials: "include"`를 사용한다. 임시 쿠키 속성과 브라우저 정책은 인증 API 통합 후 별도로 확인한다.
 
+## 재요청 대기 시간
+
+허용된 출처에서는 `/api/v1/**` 응답에 서버가 보낸 `Retry-After`를 읽을 수 있다. Fetch는 `response.headers.get("Retry-After")`, Axios는 `error.response?.headers?.["retry-after"]`로 확인한다.
+
+AUTH-01의 429·발송 실패 503, HAND-02와 LINK-01·02·04의 429에서는 남은 초를 사용한다. 0초도 유효하며, 헤더가 없는 응답에 CORS 설정이 대기 시간을 생성하지 않는다. 쓰기 요청은 자동 재전송하지 않는다.
+
 ## 백엔드 환경변수
 
 | 변수 | 기본값 | 설정 방법 |

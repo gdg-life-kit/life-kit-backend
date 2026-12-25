@@ -38,6 +38,8 @@ public class CorsConfig {
         // OPTIONS 사전 요청은 CorsFilter가 요청 대상 메서드를 기준으로 처리한다.
         api.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
         api.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "Accept"));
+        // 허용된 출처에서 서버가 보낸 대기 시간을 읽도록 한다. 대기 시간 자체는 각 API가 결정한다.
+        api.addExposedHeader("Retry-After");
         api.setMaxAge(maxAge);
 
         // AUTH-08·09만 임시 쿠키를 사용한다. 먼저 일치하는 설정이 적용되므로 구체 경로부터 등록한다.
@@ -48,9 +50,6 @@ public class CorsConfig {
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/v1/auth/kakao/start", kakao);
         source.registerCorsConfiguration("/api/v1/auth/kakao/exchange", kakao);
-        var challenges = new CorsConfiguration(api);
-        challenges.setExposedHeaders(List.of("Retry-After"));
-        source.registerCorsConfiguration("/api/v1/auth/challenges", challenges);
         source.registerCorsConfiguration("/api/v1/**", api);
         return source;
     }

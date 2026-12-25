@@ -50,6 +50,7 @@ class CorsSecurityTest {
                 .andExpect(header().string(ACCESS_CONTROL_ALLOW_METHODS, containsString("POST")))
                 .andExpect(header().string(ACCESS_CONTROL_ALLOW_HEADERS, "authorization, content-type, idempotency-key, accept"))
                 .andExpect(header().string(ACCESS_CONTROL_MAX_AGE, "3600"))
+                .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER))
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
     }
 
@@ -93,6 +94,7 @@ class CorsSecurityTest {
     void allowsCredentialsForKakaoFlow(String action) throws Exception {
         mvc.perform(preflight("/api/v1/auth/kakao/" + action, FRONT, "POST"))
                 .andExpect(status().isOk()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT))
+                .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER))
                 .andExpect(header().string(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
     }
 
@@ -111,7 +113,8 @@ class CorsSecurityTest {
         mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}").header(ORIGIN, FRONT))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
-                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT))
+                .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER));
         mvc.perform(post("/api/v1/auth/signup").contentType("application/json").content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))

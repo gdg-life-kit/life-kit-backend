@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.lifekit.backend.decision.service.DecisionRateLimiter;
+import com.lifekit.backend.global.config.CorsConfig;
 import com.lifekit.backend.preview.service.PreviewRateLimiter;
 import com.lifekit.backend.progress.service.ProgressRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,11 +29,13 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -105,7 +108,8 @@ class RequestRateLimiterTest {
 
     @BeforeEach
     void setup(@Autowired WebApplicationContext context) {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        var cors = new CorsConfig().corsConfigurationSource(new MockEnvironment());
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(new CorsFilter(cors)).build();
     }
 
     @Test
@@ -113,7 +117,8 @@ class RequestRateLimiterTest {
         String key = UUID.randomUUID().toString();
         mvc.perform(post(START, "dl_A").header(KEY, key)).andExpect(status().isOk());
         mvc.perform(post(START, "dl_A").header(KEY, key)).andExpect(status().isOk());
-        blocked(post(START, "dl_B").header(KEY, UUID.randomUUID().toString()));
+        blocked(post(START, "dl_B").header(KEY, UUID.randomUUID().toString())
+                .header("Origin", "https://life-kit-front.vercel.app"));
         assertThat(probe.starts.lookups).isEqualTo(2);
         assertThat(probe.starts.writes).isOne();
     }
@@ -121,10 +126,13 @@ class RequestRateLimiterTest {
     @Test
     void verifiedTokenHasSeparateLimitsPerApiAndWorkReadIsExcluded() throws Exception {
         mvc.perform(get(GUEST)).andExpect(status().isOk());
-        blocked(get(GUEST + "?extra=1"));
+        String origin = "https://life-kit-front.vercel.app";
+        blocked(get(GUEST + "?extra=1").header("Origin", origin));
+        // HEAD는 교차 출처 허용 메서드가 아니다. 동일 출처의 요청 제한도 별도로 확인한다.
+        mvc.perform(head(GUEST).header("Origin", origin)).andExpect(status().isForbidden());
         blocked(head(GUEST));
         mvc.perform(post(GUEST + "/decision")).andExpect(status().isOk());
-        blocked(post(GUEST + "/decision"));
+        blocked(post(GUEST + "/decision").header("Origin", origin));
         assertThat(probe.decisions).isOne();
         for (int i = 0; i < 3; i++) {
             mvc.perform(get(GUEST + "/work")).andExpect(status().isOk());
@@ -136,7 +144,7 @@ class RequestRateLimiterTest {
         String key = UUID.randomUUID().toString();
         mvc.perform(post(GUEST + "/records").header(KEY, key)).andExpect(status().isOk());
         mvc.perform(post(GUEST + "/records").header(KEY, key)).andExpect(status().isOk());
-        blocked(post(GUEST + "/records").header(KEY, key));
+        blocked(post(GUEST + "/records").header(KEY, key).header("Origin", "https://life-kit-front.vercel.app"));
         mvc.perform(post(GUEST + "/records").header(KEY, key).param("ended", "true"))
                 .andExpect(status().isGone());
         assertThat(probe.records.lookups).isEqualTo(2);
@@ -232,9 +240,10 @@ class RequestRateLimiterTest {
     }
 
     private void blocked(MockHttpServletRequestBuilder builder) throws Exception {
-        var response = mvc.perform(builder).andExpect(status().isTooManyRequests())
+        var response = mvc.perform(builder)
+                .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists("Retry-After"))
-                .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
+                .andExpect(header().stringValues("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();
