@@ -224,8 +224,17 @@ class RequestRateLimiterTest {
         });
     }
 
+    @Test
+    void unrelatedTooManyRequestsHasNoInventedDelay() throws Exception {
+        mvc.perform(get(GUEST).param("failure", "429"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().doesNotExist("Retry-After"));
+    }
+
     private void blocked(MockHttpServletRequestBuilder builder) throws Exception {
         var response = mvc.perform(builder).andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty()).andReturn().getResponse();

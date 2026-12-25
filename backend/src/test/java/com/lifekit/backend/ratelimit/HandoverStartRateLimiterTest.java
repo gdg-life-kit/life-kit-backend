@@ -23,7 +23,7 @@ class HandoverStartRateLimiterTest {
 
     @Test
     void repeatedChecksStayBlocked() {
-        doThrow(new RateLimitExceededException()).when(limits).checkHandoverStart(7);
+        doThrow(new RateLimitExceededException(60)).when(limits).checkHandoverStart(7);
         for (int i = 0; i < 2; i++) {
             assertThatThrownBy(() -> start.check(7)).isInstanceOfSatisfying(StartException.class,
                     e -> assertThat(e.getCode()).isEqualTo(StartException.Code.TOO_MANY_REQUESTS));

@@ -1659,7 +1659,7 @@ paths:
         "409":
           $ref: "#/components/responses/E409_SETTINGS_CHANGED_HANDOVER_ACTIVE_SHARE_DATE_PASSED_IDEMPOTENCY_KEY_REUSED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
       x-priority: P0
@@ -1929,7 +1929,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
@@ -2005,7 +2005,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR"
       x-priority: P0
@@ -2173,7 +2173,7 @@ paths:
         "410":
           $ref: "#/components/responses/E410_ACCESS_ENDED"
         "429":
-          $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
+          $ref: "#/components/responses/E429_RATE_LIMITED"
         "500":
           $ref: "#/components/responses/E500_INTERNAL_ERROR_RETRY"
       x-priority: P0
@@ -4264,6 +4264,16 @@ components:
                 code: INVALID_INPUT
                 message: 입력값을 확인해 주세요.
                 traceId: tr_01
+    E429_RATE_LIMITED:
+      description: TOO_MANY_REQUESTS · 남은 시간 동안 재시도를 제한하고 쓰기 요청은 자동 재전송하지 않습니다.
+      headers:
+        Retry-After:
+          description: 현재 요청 제한이 풀릴 때까지 남은 초(소수점 올림). HTTP 날짜가 아닌 정수입니다.
+          schema: { type: integer, minimum: 1, example: 60 }
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
     E429_TOO_MANY_REQUESTS:
       description: TOO_MANY_REQUESTS · 잠시 후 다시 시도해 주세요. 연속 호출을 중지하고 잠시 후 재시도합니다.
       content:

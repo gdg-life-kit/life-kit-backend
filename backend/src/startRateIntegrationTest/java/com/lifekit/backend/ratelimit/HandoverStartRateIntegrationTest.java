@@ -150,6 +150,8 @@ class HandoverStartRateIntegrationTest {
     private void blocked(String delegation, String uuid) throws Exception {
         mvc.perform(start(delegate, delegation, uuid))
                 .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
                 .andExpect(jsonPath("$.message").value("잠시 후 다시 시도해 주세요."))
