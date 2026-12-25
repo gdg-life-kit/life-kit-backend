@@ -78,6 +78,39 @@ class AccessHistoryTest {
     }
 
     @Test
+    void browserCanPageUntilLogoutButCannotReuseTheRevokedSession() throws Exception {
+        var owner = login("01000000444");
+        var delegate = login("01000000445");
+        seed(owner.id(), delegate.id());
+
+        for (String origin : List.of("https://life-kit-front.vercel.app", "http://localhost:5173")) {
+            mvc.perform(options(PATH).header(ORIGIN, origin)
+                            .header(ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                            .header(ACCESS_CONTROL_REQUEST_HEADERS, "authorization"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin));
+
+            // 마지막 페이지 다음을 요청해도 이전 기록이나 다른 회원의 기록을 반환하지 않는다.
+            mvc.perform(get(PATH).header(ORIGIN, origin).header(AUTHORIZATION, owner.bearer())
+                            .param("page", "2").param("size", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, origin))
+                    .andExpect(header().string(CACHE_CONTROL, "no-store"))
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.hasNext").value(false));
+        }
+
+        mvc.perform(delete("/api/v1/auth/session").header(AUTHORIZATION, owner.bearer()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(PATH).header(ORIGIN, "https://life-kit-front.vercel.app")
+                        .header(AUTHORIZATION, owner.bearer()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, "https://life-kit-front.vercel.app"))
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andExpect(jsonPath("$.items").doesNotExist());
+    }
+
+    @Test
     void requiresMemberAndValidPage() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         String opaque = Base64.getUrlEncoder().withoutPadding().encodeToString(new SecureRandom().generateSeed(32));
