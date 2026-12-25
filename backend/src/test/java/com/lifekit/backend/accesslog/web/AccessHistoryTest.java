@@ -89,6 +89,16 @@ class AccessHistoryTest {
     }
 
     @Test
+    void pageAfterLastContainsNoRecordsAndIsNotCached() throws Exception {
+        var owner = member("01000000444");
+        var delegate = member("01000000445");
+        seed(owner.id(), delegate.id());
+        mvc.perform(get(PATH).principal(owner.authentication()).param("page", "2").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(header().string(CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.hasNext").value(false));
+    }
+
+    @Test
     void requiresMemberAndValidPage() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         var owner = member("01000000443");
