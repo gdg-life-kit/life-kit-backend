@@ -40,7 +40,8 @@ public class SecurityConfig {
                         "/api/v1/delegations/*",
                         "/api/v1/delegations/*/decision", "/api/v1/delegations/*/verify",
                         "/api/v1/me/tasks",
-                        "/api/v1/me/tasks/*"))
+                        "/api/v1/me/tasks/*",
+                        "/api/v1/me/tasks/*/delegate-permission"))
 
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
@@ -102,7 +103,8 @@ public class SecurityConfig {
                                 HttpMethod.POST, "/api/v1/me/tasks")
                         .authenticated()
                         .requestMatchers(
-                                HttpMethod.PUT, "/api/v1/me/tasks/*")
+                                HttpMethod.PUT, "/api/v1/me/tasks/*",
+                                "/api/v1/me/tasks/*/delegate-permission")
                         .authenticated()
                         .requestMatchers(
                                 HttpMethod.DELETE, "/api/v1/me/tasks/*")
