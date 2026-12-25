@@ -2680,7 +2680,7 @@ paths:
               description: 인증 시도와 브라우저를 연결하는 임시 쿠키. 클라이언트 자바스크립트에서 읽지 않습니다.
               schema:
                 type: string
-                example: lk_kakao=example; Path=/api/v1/auth/kakao; HttpOnly; Secure; SameSite=Lax; Max-Age=300
+                example: lk_kakao=example; Path=/api/v1/auth/kakao; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=300
         "429":
           $ref: "#/components/responses/E429_TOO_MANY_REQUESTS"
         "500":
@@ -2696,7 +2696,7 @@ paths:
         미로그인 · BE A
 
 
-        서버에서 매 요청마다 state를 생성해 임시 쿠키와 연결합니다. React는 authorizationUrl로 이동합니다. 카카오에 등록하는 리다이렉트 URI는 React의
+        교차 출처 호출 시 AUTH-08과 AUTH-09 모두 `credentials: "include"`를 사용합니다. 서버에서 매 요청마다 state를 생성해 임시 쿠키와 연결합니다. React는 authorizationUrl로 이동합니다. 카카오에 등록하는 리다이렉트 URI는 React의
         /auth/kakao/callback입니다.
 
 
@@ -2727,6 +2727,11 @@ paths:
                   phoneMasked: 010-****-0000
                   accountType: GENERAL
           headers:
+            Set-Cookie:
+              description: 인증에 사용한 임시 쿠키를 같은 경로에서 삭제합니다.
+              schema:
+                type: string
+                example: lk_kakao=; Path=/api/v1/auth/kakao; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0
             Cache-Control:
               schema:
                 type: string
@@ -2742,6 +2747,11 @@ paths:
                 signupToken: example-signup-token
                 expiresAt: 2027-01-10T18:10:00+09:00
           headers:
+            Set-Cookie:
+              description: 인증에 사용한 임시 쿠키를 같은 경로에서 삭제합니다.
+              schema:
+                type: string
+                example: lk_kakao=; Path=/api/v1/auth/kakao; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0
             Cache-Control:
               schema:
                 type: string
@@ -2788,7 +2798,7 @@ paths:
         미로그인 · BE A
 
 
-        React가 인가 코드와 state를 전송하고 주소에서 쿼리 값을 제거합니다. 서버가 쿠키와 state를 일회 검증한 뒤 토큰을 교환하고 카카오 회원번호로 조회합니다. 카카오 토큰과
+        AUTH-08과 같은 API 호스트로 호출하며 교차 출처 요청에는 `credentials: "include"`를 사용합니다. React가 인가 코드와 state를 전송하고 주소에서 쿼리 값을 제거합니다. 서버가 쿠키와 state를 일회 검증한 뒤 토큰을 교환하고 카카오 회원번호로 조회합니다. 카카오 토큰과
         앱 비밀키는 서버에만 둡니다.
 
 

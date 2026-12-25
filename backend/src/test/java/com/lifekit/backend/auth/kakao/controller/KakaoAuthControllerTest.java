@@ -6,6 +6,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -72,6 +73,7 @@ import org.springframework.test.web.servlet.ResultActions;
         matches = "^jdbc:mysql://(?:localhost|127[.]0[.]0[.]1):[0-9]{1,5}/life_kit_test(?:\\?.*)?$")
 class KakaoAuthControllerTest {
 
+    private static final String FRONT = "https://life-kit-front.vercel.app";
     private static final String BASE_URL = "/api/v1/auth/kakao";
 
     private static final String OTP_SECRET =
@@ -248,6 +250,7 @@ class KakaoAuthControllerTest {
 
         exchange(startFlow())
                 .andExpect(status().isOk())
+                .andExpect(result -> assertFlowCookie(result, 0))
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
                 .andExpect(jsonPath("$.member.userId").value(user.getPublicId()));
     }
@@ -423,16 +426,47 @@ class KakaoAuthControllerTest {
         }
     }
 
+    @Test
+    void untrustedOriginCannotStartOrExchange() throws Exception {
+        mockMvc.perform(post(BASE_URL + "/start").header("Origin", "https://other.example"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        verify(kakaoClient, never()).authorizationUrl(anyString());
+
+        StartedFlow flow = startFlow();
+        mockMvc.perform(post(BASE_URL + "/exchange")
+                        .header("Origin", "https://other.example")
+                        .cookie(new Cookie("lk_kakao", flow.cookieToken()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code":"test-code","state":"%s"}
+                                """.formatted(flow.state())))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+        verify(kakaoClient, never()).exchangeUserId(anyString());
+        exchange(flow).andExpect(status().isAccepted());
+    }
+
+    private void assertFlowCookie(MvcResult result, int maxAge) {
+        var response = result.getResponse();
+        assertThat(response.getHeader("Access-Control-Allow-Origin")).isEqualTo(FRONT);
+        assertThat(response.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
+        assertThat(response.getHeader("Set-Cookie"))
+                .startsWith(maxAge == 0 ? "lk_kakao=;" : "lk_kakao=")
+                .contains("Path=/api/v1/auth/kakao;", "HttpOnly", "Secure", "SameSite=None",
+                        "Partitioned", "Max-Age=" + maxAge + ";")
+                .doesNotContain("Domain=");
+    }
+
     private StartedFlow startFlow() throws Exception {
-        MvcResult result = mockMvc.perform(post(BASE_URL + "/start"))
+        MvcResult result = mockMvc.perform(post(BASE_URL + "/start").header("Origin", FRONT))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorizationUrl").isNotEmpty())
                 .andReturn();
 
         String header = result.getResponse().getHeader("Set-Cookie");
 
-        assertThat(header)
-                .contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=300");
+        assertFlowCookie(result, 300);
 
         String cookieToken = header
                 .split(";", 2)[0]
@@ -453,6 +487,7 @@ class KakaoAuthControllerTest {
             StartedFlow flow) throws Exception {
 
         return mockMvc.perform(post(BASE_URL + "/exchange")
+                .header("Origin", FRONT)
                 .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -466,6 +501,7 @@ class KakaoAuthControllerTest {
     private String issueSignupToken() throws Exception {
         MvcResult result = exchange(startFlow())
                 .andExpect(status().isAccepted())
+                .andExpect(response -> assertFlowCookie(response, 0))
                 .andReturn();
 
         return JsonPath.read(
