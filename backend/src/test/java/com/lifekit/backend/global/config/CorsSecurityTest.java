@@ -1,6 +1,7 @@
 package com.lifekit.backend.global.config;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.http.HttpHeaders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -8,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.lifekit.backend.auth.controller.PhoneAuthExceptionHandler;
 import com.lifekit.backend.auth.controller.PhoneVerificationController;
 import com.lifekit.backend.auth.controller.SignupController;
-import com.lifekit.backend.auth.service.PhoneVerificationService;
 import com.lifekit.backend.auth.service.SignupService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -39,7 +39,8 @@ class CorsSecurityTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean SignupService signup;
-    @MockitoBean PhoneVerificationService verification;
+    // MVC가 잘못된 본문을 거부하는 단계까지만 검증해 회원·대리인 인증 서비스와 문자 발송을 격리한다.
+    @MockitoBean PhoneVerificationController verification;
 
     @ParameterizedTest
     @ValueSource(strings = {FRONT, "http://localhost:5173"})
@@ -57,6 +58,7 @@ class CorsSecurityTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(header().string(ACCESS_CONTROL_EXPOSE_HEADERS, RETRY_AFTER))
                 .andExpect(header().doesNotExist(RETRY_AFTER));
+        verifyNoInteractions(verification);
     }
 
     private MockHttpServletRequestBuilder preflight(String path, String origin, String method) {
