@@ -203,6 +203,15 @@ public class PhoneVerificationService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumeSignupProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.SIGNUP);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeDelegateProof(String proofToken) {
+        return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
+    }
+
+    private PhoneVerification consumeProof(String proofToken, VerificationPurpose purpose) {
 
         PhoneVerification verification = repository
                 .findByProofTokenHash(hash("proof:" + proofToken))
@@ -217,7 +226,7 @@ public class PhoneVerificationService {
                 || verification.getConsumedAt() != null
                 || verification.getProofExpiresAt() == null
                 || !now.isBefore(verification.getProofExpiresAt())
-                || verification.getPurpose() != VerificationPurpose.SIGNUP) {
+                || verification.getPurpose() != purpose) {
 
             throw new AuthException(
                     400,

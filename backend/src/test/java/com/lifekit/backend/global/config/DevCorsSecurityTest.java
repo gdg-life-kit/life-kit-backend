@@ -12,6 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -25,6 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 // #46 문자 링크용 응답 처리기와 분리하고 실제 보안 설정과 회원가입 오류 응답을 검증한다.
 @ContextConfiguration(classes = {SecurityConfig.class, SignupController.class, PhoneAuthExceptionHandler.class})
 class DevCorsSecurityTest {
+
+    @MockitoBean JwtDecoder jwtDecoder;
 
     private static final String LOCAL = "http://localhost:5173";
     private static final String SIGNUP = "/api/v1/auth/signup";
@@ -78,7 +81,7 @@ class DevCorsSecurityTest {
     @Test
     void localFrontendStillRequiresAuthorization() throws Exception {
         mvc.perform(get("/api/v1/me").header(ORIGIN, LOCAL))
-                .andExpect(status().isForbidden())
+                .andExpect(status().isUnauthorized())
                 .andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, LOCAL))
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
     }

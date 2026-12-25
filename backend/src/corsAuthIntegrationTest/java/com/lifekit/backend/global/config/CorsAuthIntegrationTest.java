@@ -16,21 +16,13 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -46,7 +38,6 @@ import tools.jackson.databind.json.JsonMapper;
         "lifekit.rate-limit.limits.link-01=2"
 })
 @ActiveProfiles("dev")
-@ImportAutoConfiguration(CorsTestDecoder.class)
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/cors-auth/references.sql")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
         "ALTER TABLE delegations ADD public_id VARCHAR(64)",
@@ -101,6 +92,11 @@ class CorsAuthIntegrationTest {
             assertThat(body(client, get(origin, GUEST, jwt), origin, 401).get("code").asString())
                     .isEqualTo("INVALID_LINK");
 
+            send(client, request(origin, "/auth/session").header(AUTHORIZATION, "Bearer " + jwt)
+                    .DELETE().build(), origin, 204);
+            assertThat(body(client, get(origin, INBOX, jwt), origin, 401).get("code").asString())
+                    .isEqualTo("AUTH_REQUIRED");
+
             // 허용되지 않은 출처와 사전 요청은 유효한 링크의 두 번의 조회 기회를 소모하지 않는다.
             for (int i = 0; i < 2; i++) {
                 assertThat(body(client, get(origin, GUEST, link), origin, 200).get("requestId").asString())
@@ -154,18 +150,5 @@ class CorsAuthIntegrationTest {
         var response = send(client, request, origin, status);
         assertThat(response.headers().firstValue(CACHE_CONTROL).orElseThrow()).contains("no-store");
         return JSON.readTree(response.body());
-    }
-}
-
-// #15의 세션 검증기가 없는 작업 공간에서만 로그인과 동일한 임시 키로 서명을 검증한다.
-@TestConfiguration(proxyBeanMethods = false)
-class CorsTestDecoder {
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("life-kit"));
-        return decoder;
     }
 }

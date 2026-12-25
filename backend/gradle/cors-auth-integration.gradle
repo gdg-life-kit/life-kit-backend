@@ -3,7 +3,6 @@ rootProject { project ->
     project.plugins.withId('java') {
         def base = 'com/lifekit/backend'
         def backend = { name -> project.file(project.property(name + 'Backend')) }
-        project.dependencies.add('testImplementation', 'org.springframework.security:spring-security-oauth2-resource-server')
         project.dependencies.add('testRuntimeOnly', 'org.testcontainers:testcontainers-mysql')
         project.sourceSets.test.java.srcDir 'src/corsAuthIntegrationTest/java'
         project.tasks.named('compileTestJava') {

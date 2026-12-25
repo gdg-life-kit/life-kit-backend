@@ -78,6 +78,61 @@ class LoginCorsIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({LOCAL + ",01000000696", FRONT + ",01000000697"})
+    void revokesOnlyTheSelectedSession(String origin, String phone) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var preflight = request(origin, "/auth/session")
+                    .header(ACCESS_CONTROL_REQUEST_METHOD, "DELETE")
+                    .header(ACCESS_CONTROL_REQUEST_HEADERS, "authorization")
+                    .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+            var allowed = client.send(preflight, HttpResponse.BodyHandlers.discarding());
+            assertCors(allowed, origin, 200);
+            assertThat(allowed.headers().firstValue(ACCESS_CONTROL_ALLOW_METHODS).orElseThrow()).contains("DELETE");
+            assertThat(allowed.headers().firstValue(ACCESS_CONTROL_ALLOW_HEADERS).orElseThrow())
+                    .containsIgnoringCase("authorization");
+
+            String password = "Test!" + UUID.randomUUID();
+            var member = users.saveAndFlush(new User("테스트", phone, encoder.encode(password),
+                    AccountType.GENERAL, LocalDateTime.now(ZoneOffset.UTC)));
+            try {
+                var credentials = Map.of("phone", phone, "password", password);
+                String first = "Bearer " + login(client, origin, credentials, 200).get("accessToken").asString();
+                String second = "Bearer " + login(client, origin, credentials, 200).get("accessToken").asString();
+                var logout = request(origin, "/auth/session").header(AUTHORIZATION, first).DELETE().build();
+
+                // 허용되지 않은 출처의 로그아웃은 서버의 세션 상태도 바꾸지 않아야 한다.
+                var denied = client.send(request("http://localhost:8081", "/auth/session")
+                        .header(AUTHORIZATION, first).DELETE().build(), HttpResponse.BodyHandlers.discarding());
+                assertThat(denied.statusCode()).isEqualTo(403);
+                assertThat(denied.headers().firstValue(ACCESS_CONTROL_ALLOW_ORIGIN)).isEmpty();
+                assertProfile(client, origin, first, member.getPublicId());
+
+                var result = client.send(logout, HttpResponse.BodyHandlers.ofString());
+                assertCors(result, origin, 204);
+                assertThat(result.body()).isEmpty();
+                for (var req : new HttpRequest[]{request(origin, "/me").header(AUTHORIZATION, first).GET().build(),
+                        logout, request(origin, "/me").GET().build()}) {
+                    var rejected = client.send(req, HttpResponse.BodyHandlers.ofString());
+                    assertCors(rejected, origin, 401);
+                    assertThat(rejected.headers().firstValue(WWW_AUTHENTICATE)).contains("Bearer");
+                    assertThat(rejected.headers().firstValue(CACHE_CONTROL).orElseThrow()).contains("no-store");
+                    assertThat(JSON.readTree(rejected.body()).get("code").asString()).isEqualTo("AUTH_REQUIRED");
+                }
+                assertProfile(client, origin, second, member.getPublicId());
+            } finally {
+                users.deleteById(member.getId());
+            }
+        }
+    }
+
+    private void assertProfile(HttpClient client, String origin, String bearer, String memberId) throws Exception {
+        var response = client.send(request(origin, "/me").header(AUTHORIZATION, bearer).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertCors(response, origin, 200);
+        assertThat(JSON.readTree(response.body()).get("userId").asString()).isEqualTo(memberId);
+    }
+
     @Test
     void changingOriginDoesNotResetTheLoginLimit() throws Exception {
         var credentials = Map.of("phone", "01000000693", "password", "Test!" + UUID.randomUUID());
@@ -104,7 +159,11 @@ class LoginCorsIntegrationTest {
     }
 
     private HttpRequest.Builder request(String origin) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+        return request(origin, "/auth/login");
+    }
+
+    private HttpRequest.Builder request(String origin, String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1" + path))
                 .timeout(Duration.ofSeconds(30)).header(ORIGIN, origin);
     }
 

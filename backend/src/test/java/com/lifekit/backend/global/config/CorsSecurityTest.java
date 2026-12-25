@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -30,6 +31,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 @ContextConfiguration(classes = {SecurityConfig.class, SignupController.class,
         PhoneVerificationController.class, PhoneAuthExceptionHandler.class})
 class CorsSecurityTest {
+
+    @MockitoBean JwtDecoder jwtDecoder;
 
     private static final String FRONT = "https://life-kit-front.vercel.app";
     private static final String RECORDS = "/api/v1/guest/request/records";
@@ -109,7 +112,7 @@ class CorsSecurityTest {
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN))
                 .andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_METHODS));
         mvc.perform(get("/private").header(ORIGIN, FRONT))
-                .andExpect(status().isForbidden()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+                .andExpect(status().isUnauthorized()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
     @ParameterizedTest
@@ -124,7 +127,7 @@ class CorsSecurityTest {
     @Test
     void allowedOriginDoesNotBypassAuthorization() throws Exception {
         mvc.perform(get("/api/v1/me").header(ORIGIN, FRONT))
-                .andExpect(status().isForbidden()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
+                .andExpect(status().isUnauthorized()).andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, FRONT));
         mvc.perform(options(RECORDS).header(ORIGIN, FRONT)).andExpect(status().isForbidden());
         mvc.perform(preflight("/api/v1/auth/kakao/signup", FRONT, "POST"))
                 .andExpect(status().isOk()).andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_CREDENTIALS));
