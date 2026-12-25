@@ -22,6 +22,13 @@ public class StartRepository {
 
     private final JdbcTemplate jdbc;
 
+    public void lockParticipants(Link link) {
+        // 활성 인계가 아직 없을 때도 같은 본인의 요청은 이 행에서 직렬화한다.
+        // 서로를 대리하는 경우에도 두 회원 FK의 잠금 순서가 뒤집히지 않도록 ID 순으로 잠근다.
+        jdbc.queryForList("SELECT id FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE",
+                Long.class, link.ownerId(), link.delegateId());
+    }
+
     public boolean active(long ownerId) {
         return !jdbc.queryForList("SELECT id FROM handovers WHERE active_owner_id = ? FOR SHARE",
                 Long.class, ownerId).isEmpty();

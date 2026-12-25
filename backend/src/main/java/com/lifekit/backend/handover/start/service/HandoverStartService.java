@@ -92,6 +92,7 @@ public class HandoverStartService {
     }
 
     private StartIdempotency.Result create(Link link, StartInput input) {
+        repository.lockParticipants(link);
         if (repository.active(link.ownerId())) {
             throw new StartException(HANDOVER_ACTIVE);
         }
@@ -144,7 +145,7 @@ public class HandoverStartService {
         try {
             return repository.create(link, publicId, now);
         } catch (DuplicateKeyException e) {
-            // 서로 다른 연결에서 동시에 시작하면 소유자 유니크 제약이 마지막으로 중복을 차단한다.
+            // 동일한 잠금 규약을 사용하지 않는 다른 생성 경로에도 소유자 유니크 제약을 유지한다.
             if (repository.active(link.ownerId())) {
                 throw new StartException(HANDOVER_ACTIVE);
             }

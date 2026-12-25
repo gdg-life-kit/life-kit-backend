@@ -11,10 +11,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -58,7 +59,9 @@ class HandoverStartIntegrationTest {
         jdbc.update("DELETE FROM users");
         jdbc.update("""
                 INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
-                VALUES (1, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW())
+                VALUES (1, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW()),
+                       (2, 'user_b', '대리인 A', 'dummy-b', 'GENERAL', NOW(), NOW()),
+                       (3, 'user_c', '대리인 B', 'dummy-c', 'GENERAL', NOW(), NOW())
                 """);
     }
 
@@ -210,29 +213,40 @@ class HandoverStartIntegrationTest {
         assertEmpty();
     }
 
+    @RepeatedTest(10)
+    void concurrentStartsAcrossDelegations() throws Exception {
+        assertConcurrentStarts("otherLink");
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"sameKey", "otherKey", "otherLink"})
+    @ValueSource(strings = {"sameKey", "otherKey"})
     void concurrentStartsForSameOwner(String scenario) throws Exception {
-        var gate = new CountDownLatch(1);
+        assertConcurrentStarts(scenario);
+    }
+
+    private void assertConcurrentStarts(String scenario) throws Exception {
+        // 두 작업 스레드가 모두 준비된 뒤에 시작해야 직렬 실행으로 경합을 놓치지 않는다.
+        var gate = new CyclicBarrier(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> {
-                gate.await();
+                gate.await(10, TimeUnit.SECONDS);
                 return attempt(2, "dl_A", key);
             });
             var second = pool.submit(() -> {
-                gate.await();
+                gate.await(10, TimeUnit.SECONDS);
                 return switch (scenario) {
                     case "sameKey" -> attempt(2, "dl_A", key);
                     case "otherKey" -> attempt(2, "dl_A", UUID.randomUUID().toString());
                     default -> attempt(3, "dl_B", key);
                 };
             });
-            gate.countDown();
+
             var a = first.get(15, TimeUnit.SECONDS);
             var b = second.get(15, TimeUnit.SECONDS);
             String id = jdbc.queryForObject("SELECT public_id FROM handovers", String.class);
             assertThat(List.of(a, b)).containsExactlyInAnyOrder(id, scenario.equals("sameKey") ? id : "HANDOVER_ACTIVE");
         }
+        assertThat(count("handover_tasks")).isOne();
         assertThat(count("test_keys")).isOne();
         assertThat(count("test_sms")).isOne();
     }
