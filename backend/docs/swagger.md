@@ -50,7 +50,7 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 
 ## 명세와 배포 상태
 
-`src/main/resources/swagger/openapi.yaml`이 JSON과 YAML의 공통 원본이다. API v0.4의 36개 작업과 임시 통합용 알림 설정·열람 기록 확장 3개를 제공하며, 컨트롤러에서 자동 생성하지 않는다. 새 API와 응답 형식 변경 시 명세와 테스트를 함께 갱신한다. #1의 기존 v0.2 문서를 별도 원본으로 병행 관리하지 않도록 병합 전 경로를 조율한다.
+`src/main/resources/swagger/openapi.yaml`이 JSON과 YAML의 공통 원본이다. API v0.4의 36개 작업과 알림 설정·열람 기록 3개, 일반 회원 관리 5개, 대리인 업무 권한 설정 1개를 합한 45개 작업을 제공하며, 컨트롤러에서 자동 생성하지 않는다. 새 API와 응답 형식 변경 시 명세와 테스트를 함께 갱신한다. #1의 기존 v0.2 문서를 별도 원본으로 병행 관리하지 않도록 병합 전 경로를 조율한다.
 
 미병합 기능도 표시된다. 현재 main의 휴대폰 인증은 local에서만 동작한다. 회원 로그인과 JWT 발급은 #11에 포함됐다. AUTH-07과 AUTH-06은 #15의 실제 JWT 검증과 세션 회수를 사용한다. 인계·알림의 회원 인증은 #74, 문자 링크 인증은 #30과 #74 및 각 업무 API가 필요하다. 문서 접근 허용은 API 인증·권한 정책을 변경하지 않는다. 실제 호출 가능 여부는 배포된 서버에서 별도 확인한다.
 
@@ -61,7 +61,7 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 .\gradlew.bat clean build --max-workers=2 --console=plain
 ```
 
-로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 39개 작업, 두 인증 방식과 허용된 프로필을 확인한다. SwaggerLoginIntegrationTest는 로그인으로 두 세션을 발급한 뒤 내 정보 조회, 한 세션의 로그아웃, 해당 JWT 재사용 차단과 다른 세션 유지를 확인한다.
+로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 45개 작업, 두 인증 방식과 허용된 프로필을 확인한다. SwaggerLoginIntegrationTest는 로그인으로 두 세션을 발급한 뒤 내 정보 조회, 한 세션의 로그아웃, 해당 JWT 재사용 차단과 다른 세션 유지를 확인한다.
 
 ## Swagger UI에서 보호 API 검증
 
@@ -122,3 +122,32 @@ $migrations = '<#33의 src/main/resources/db/migration 경로>'
 | 새로고침 → 다른 업무 REJECT → 만료 업무 조회 | 인증 초기화 401, 거절 후 상세 403, 만료 410 |
 
 410 응답을 받으면 프론트에서 이전 업무 정보를 지운다. 이 테스트는 Swagger UI와 서버의 동작만 확인한다.
+
+## 일반 회원 계정 관리
+
+기본 경로는 `/api/v1`이다. 비밀번호가 있는 일반 회원을 대상으로 한다. 카카오 전용 및 대리인 전용 계정의 별도 재인증은 지원하지 않는다.
+
+| 화면 | 요청 | 본문 필드 |
+| --- | --- | --- |
+| 비밀번호 찾기 | POST /auth/password-reset | proofToken, newPassword |
+| 내 이름 변경 | PUT /me | currentPassword, name |
+| 휴대전화 번호 변경 | PUT /me/phone | currentPassword, proofToken |
+| 비밀번호 변경 | PUT /me/password | currentPassword, newPassword |
+| 회원 탈퇴 | DELETE /me | currentPassword |
+
+- 비밀번호 찾기는 로그아웃 상태에서 등록 번호로 `POST /auth/challenges`를 호출한다. purpose는 `PASSWORD_RESET`이다. 가입 여부와 무관하게 202를 받을 수 있으므로 화면에는 “등록된 번호라면 인증번호가 발송됩니다”로 안내한다.
+- 번호 변경은 Member JWT로 새 번호에 `PHONE_CHANGE` 인증을 요청한다. 변경할 번호는 서버가 증표에서 읽는다. 다른 회원의 증표를 사용하거나 이미 등록된 번호로 변경할 수 없다.
+- 두 흐름 모두 `POST /auth/verifications`에 challengeId와 code를 보내고 받은 proofToken을 해당 화면에서 한 번만 사용한다. 증표와 비밀번호는 로그나 URL에 넣지 않는다.
+- 내 정보는 `GET /me`로 조회한다. /me 변경 요청에는 Member JWT가 필요하다. 새 비밀번호는 10~128자이며 현재 비밀번호와 달라야 한다. 204 성공 시 모든 세션이 만료되므로 저장된 JWT와 회원 캐시를 지우고 로그인 화면으로 이동한다. 탈퇴 성공 시에는 시작 화면으로 이동한다.
+- 400 INVALID_PROOF는 인증 다시 받기, 403 INVALID_PASSWORD는 현재 비밀번호 재입력, 409 PHONE_UNAVAILABLE은 다른 번호 입력으로 안내한다. 409 HANDOVER_ACTIVE이면 본인 소유 또는 대리인으로 시작한 진행 중 인계를 먼저 종료해야 한다.
+
+### 적용 및 보존 범위
+
+기존 회원 JWT에는 memberVersion이 없어 적용 시 재로그인이 필요하다. 회원 버전은 users.updated_at을 기준으로 하므로 다른 기능에서도 이 값을 변경하면 기존 세션이 만료된다.
+
+탈퇴하면 계정 식별용 이름과 전화번호를 대체하고 비밀번호 및 카카오 연결, 인증 정보, 알림과 설정, 생활 정보 원본과 업무 공유 설정을 제거한다. 대리인 연결과 권한을 회수하고 본인 인계의 남은 토큰과 대기 발송을 중단한다. 연락처는 비식별화하고 업무 원본은 내용을 지우고 삭제 표시한다. 회원 내부 키와 공개 ID, 동의 기록, 종료 인계 당시의 담당자 정보와 암호화된 사본, 업무 및 열람 이력은 유지한다. 보존 기간과 파기 일정은 팀에서 별도 확정해야 한다.
+
+## 프론트 연동 시 확인할 점
+
+- 위 회원 관리 기능과 `PUT /me/tasks/{taskId}/delegate-permission`은 #78 확장 계약이다. 업무 권한 저장 후 목록을 다시 조회하고 설정 버전이 어긋나면 사용자에게 재확인을 요청한다.
+- 카카오 인증 시작과 교환은 같은 HTTPS API 호스트로 요청한다. 두 요청에만 Fetch의 `credentials: "include"` 또는 Axios의 `withCredentials: true`를 적용한다. Swagger UI만으로는 교차 사이트 쿠키 전달을 검증할 수 없다.

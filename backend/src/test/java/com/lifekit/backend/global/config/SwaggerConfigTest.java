@@ -113,9 +113,27 @@ class SwaggerConfigTest {
         }
         assertThat(spec.at("/paths/~1me~1access-logs/get/description").asString())
                 .contains("LINK-03", "LINK-04");
-        assertThat(ids).hasSize(39).contains("myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
+        String startCookie = spec.at("/paths/~1auth~1kakao~1start/post/responses/200/headers/Set-Cookie/schema/example").asString();
+        assertThat(startCookie).contains("SameSite=None", "Secure", "HttpOnly", "Partitioned", "Max-Age=300");
+        for (int status : new int[]{200, 202}) {
+            assertThat(spec.at("/paths/~1auth~1kakao~1exchange/post/responses/" + status
+                    + "/headers/Set-Cookie/schema/example").asString())
+                    .contains("lk_kakao=;", "Path=/api/v1/auth/kakao;", "SameSite=None", "Partitioned", "Max-Age=0");
+        }
+        assertThat(spec.at("/paths/~1me/put/operationId").asString()).isEqualTo("changeMyName");
+        assertThat(spec.at("/paths/~1me/delete/operationId").asString()).isEqualTo("withdrawMember");
+        assertThat(spec.at("/paths/~1auth~1session/delete/operationId").asString()).isEqualTo("logout");
+        assertThat(spec.at("/paths/~1me~1tasks~1{taskId}~1delegate-permission/put/operationId").asString())
+                .isEqualTo("setTaskDelegatePermission");
+        assertThat(spec.at("/components/schemas/Tasks/properties/activeDelegation/nullable").asBoolean()).isTrue();
+        assertThat(spec.at("/paths/~1me~1tasks/get/responses/200/content/application~1json/example/activeDelegation/unallowedTaskCount")
+                .asInt()).isOne();
+        assertThat(spec.at("/paths/~1delegations~1{delegationId}~1tasks/get/responses/200/content/application~1json/example")
+                .has("activeDelegation")).isFalse();
+        assertThat(ids).hasSize(45).contains("changeMyName", "withdrawMember", "changeMyPassword",
+                "changeMyPhone", "resetPassword", "myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
         assertThat(conditional).isOne();
-        assertThat(members).isEqualTo(27);
+        assertThat(members).isEqualTo(32);
         assertThat(links).isEqualTo(4);
         assertThat(keyed).containsExactlyInAnyOrder("startHandover", "endHandover", "writeProgress");
     }
