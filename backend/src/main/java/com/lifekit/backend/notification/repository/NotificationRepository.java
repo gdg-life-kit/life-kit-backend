@@ -9,6 +9,27 @@ import org.springframework.data.repository.Repository;
 
 public interface NotificationRepository extends Repository<Notification, Long> {
 
+    interface SettingsRow {
+        int getHandoverEnabled();
+        int getExpiryEnabled();
+    }
+
+    @Query(value = """
+            SELECT handover_enabled + 0 AS handoverEnabled, expiry_enabled + 0 AS expiryEnabled
+            FROM notification_settings WHERE user_id = :userId
+            """, nativeQuery = true)
+    java.util.Optional<SettingsRow> findSettings(long userId);
+
+    // 최초 저장 요청이 겹치더라도 회원별로 한 행만 유지한다.
+    @Modifying
+    @Query(value = """
+            INSERT INTO notification_settings (user_id, handover_enabled, expiry_enabled, updated_at)
+            VALUES (:userId, :handover, :expiry, UTC_TIMESTAMP(6))
+            ON DUPLICATE KEY UPDATE handover_enabled = :handover, expiry_enabled = :expiry,
+                                    updated_at = UTC_TIMESTAMP(6)
+            """, nativeQuery = true)
+    void saveSettings(long userId, boolean handover, boolean expiry);
+
     Notification save(Notification notification);
 
     // 최초 알림의 공개 ID, 문구, 읽음 상태를 유지한다. 동시 생성도 DB 유니크 키로 직렬화한다.

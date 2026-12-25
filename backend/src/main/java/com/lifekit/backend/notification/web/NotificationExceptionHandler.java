@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -28,6 +29,11 @@ public class NotificationExceptionHandler {
     @ExceptionHandler(NotificationController.InvalidNotificationId.class)
     ResponseEntity<ApiError> invalid() {
         return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "요청의 경로 또는 헤더를 확인해 주세요.");
+    }
+
+    @ExceptionHandler({NotificationController.InvalidSettings.class, HttpMessageNotReadableException.class})
+    ResponseEntity<ApiError> invalidSettings() {
+        return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "두 알림 설정을 모두 참 또는 거짓으로 입력해 주세요.");
     }
 
     @ExceptionHandler(NoSuchElementException.class)

@@ -57,7 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
 @ActiveProfiles("local")
 @Transactional
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/notification/references.sql", "file:db/pending/create_notifications.sql"})
+        scripts = {"file:db/pending/create_notification_settings.sql", "/notification/references.sql", "file:db/pending/create_notifications.sql"})
 @ImportAutoConfiguration(NotificationTestSecurity.class)
 class NotificationJwtTest {
     private static final String ROOT = "/api/v1/me/notifications";
@@ -119,10 +119,57 @@ class NotificationJwtTest {
         // #29 문자 링크와 같은 형식의 임시 원문이다. 실제 발급·저장 연동은 통합 사본에서 확인한다.
         String opaque = Base64.getUrlEncoder().withoutPadding().encodeToString(new SecureRandom().generateSeed(32));
         for (String token : List.of(opaque, expired.getTokenValue())) {
+            mvc.perform(get(ROOT + "/settings").header(AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(put(ROOT + "/settings").header(AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isUnauthorized());
             mvc.perform(get(ROOT).header(AUTHORIZATION, "Bearer " + token)).andExpect(status().isUnauthorized());
             mvc.perform(put(READ, id).header(AUTHORIZATION, "Bearer " + token)).andExpect(status().isUnauthorized());
         }
         assertThat(notifications.inbox(owner.id()).items().getFirst().read()).isFalse();
+    }
+
+    @Test
+    void settingsArePrivateAndPersistAcrossRepeatedWrites() throws Exception {
+        var owner = login("01000000278");
+        var other = login("01000000279");
+        String path = ROOT + "/settings";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header(AUTHORIZATION, owner.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.handoverEnabled").value(true))
+                .andExpect(jsonPath("$.expiryEnabled").value(true));
+        for (boolean expiry : List.of(false, true, true)) {
+            mvc.perform(put(path).header(AUTHORIZATION, owner.bearer()).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"handoverEnabled":false,"expiryEnabled":%s}
+                                    """.formatted(expiry)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.expiryEnabled").value(expiry));
+        }
+        mvc.perform(get(path).header(AUTHORIZATION, owner.bearer()))
+                .andExpect(header().string(CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.handoverEnabled").value(false))
+                .andExpect(jsonPath("$.expiryEnabled").value(true));
+        mvc.perform(get(path).param("userId", owner.id().toString()).header(AUTHORIZATION, other.bearer()))
+                .andExpect(jsonPath("$.handoverEnabled").value(true));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_settings WHERE user_id = ?",
+                Integer.class, owner.id())).isEqualTo(1);
+    }
+
+    @Test
+    void invalidSettingsNeverDisableAlerts() throws Exception {
+        var member = login("01000000280");
+        for (String body : List.of("{", "{}", "null", "{\"expiryEnabled\":false}",
+                "{\"handoverEnabled\":null,\"expiryEnabled\":true}",
+                "{\"handoverEnabled\":true,\"expiryEnabled\":\"false\"}",
+                "{\"handoverEnabled\":true,\"expiryEnabled\":false,\"userId\":1}")) {
+            mvc.perform(put(ROOT + "/settings").header(AUTHORIZATION, member.bearer())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_settings WHERE user_id = ?",
+                Integer.class, member.id())).isZero();
     }
 
     private String notifyOwner(long userId) {
@@ -156,9 +203,11 @@ class NotificationTestSecurity {
     @Order(2)
     @ConditionalOnMissingBean(name = "handoverMemberChain")
     SecurityFilterChain notificationTestChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
-        return http.securityMatcher("/api/v1/me/notifications", "/api/v1/me/notifications/*/read")
+        return http.securityMatcher("/api/v1/me/notifications", "/api/v1/me/notifications/*/read",
+                        "/api/v1/me/notifications/settings")
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/me/notifications/*/read"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/me/notifications/*/read",
+                        "/api/v1/me/notifications/settings"))
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.decoder(decoder)))
                 .authorizeHttpRequests(auth -> auth.anyRequest().authenticated()).build();
     }
