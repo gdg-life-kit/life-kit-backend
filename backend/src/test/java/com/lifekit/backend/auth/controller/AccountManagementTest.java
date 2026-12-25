@@ -31,6 +31,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(properties = {
+        // CI와 로컬 모두 외부 발송 키 없이 테스트 컨텍스트마다 독립적인 인증 키를 사용한다.
+        "AUTH_OTP_SECRET=${random.uuid}",
         "spring.flyway.locations=classpath:db/migration,classpath:account-test-migrations",
         "spring.datasource.username=test", "spring.datasource.password=test",
         "spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
