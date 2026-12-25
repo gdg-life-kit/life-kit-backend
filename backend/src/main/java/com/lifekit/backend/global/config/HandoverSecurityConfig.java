@@ -60,7 +60,7 @@ public class HandoverSecurityConfig {
     @Bean
     @Order(2)
     SecurityFilterChain handoverMemberChain(HttpSecurity http,
-            @Qualifier("jwtDecoder") ObjectProvider<JwtDecoder> decoder,
+            @Qualifier("jwtDecoder") JwtDecoder memberDecoder,
             ObjectProvider<UrlBasedCorsConfigurationSource> cors) throws Exception {
         configureApi(http, MEMBER, cors);
         AuthenticationEntryPoint unauthorized = (request, response, failure) -> {
@@ -74,11 +74,7 @@ public class HandoverSecurityConfig {
         };
         http.exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized));
 
-        // #14의 서명·만료·세션 회수·회원 상태 검증기를 사용한다. 미연동 시 인증을 우회하지 않는다.
-        JwtDecoder memberDecoder = decoder.getIfAvailable();
-        if (memberDecoder == null) {
-            return http.authorizeHttpRequests(auth -> auth.anyRequest().denyAll()).build();
-        }
+        // 기본 체인과 같은 검증기를 사용해 로그아웃과 회원 상태 변경을 각 요청에 반영한다.
         var bearer = new BearerTokenAuthenticationConverter();
         return http.oauth2ResourceServer(server -> server
                         .jwt(jwt -> jwt.decoder(memberDecoder))

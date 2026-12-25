@@ -16,9 +16,9 @@
 ## 병합 시 확인 사항
 
 - `HandoverSecurityConfig`의 두 체인은 기본 `SecurityConfig`보다 먼저 실행된다. 위 경로와 메서드만 세션 없이 처리하고 CSRF 검사에서 제외한다. 다른 요청의 기존 접근 정책을 유지한다.
-- main의 #11은 로그인 JWT를 발급한다. 회원 요청은 #14의 `jwtDecoder`가 서명, 만료, 발급자·대상, 세션 회수 및 회원 상태를 검증한다. 컨트롤러와 서비스에서 회원 식별자와 인계별 접근 권한을 추가 검증한다. 디코더가 없으면 요청을 차단한다.
+- 로그인으로 발급된 JWT는 기본 체인과 회원 전용 체인에서 같은 `JwtConfig.jwtDecoder`(#15)로 검증한다. 서명·만료·발급자·대상과 세션 회수 여부, 회원 상태를 매 요청마다 확인한다. 검증기는 필수 의존성이므로 누락되면 애플리케이션이 시작되지 않는다. 인계별 접근 권한은 각 업무 서비스에서 추가로 확인한다.
 - 문자 링크 체인은 #29의 `taskLinkWebConfig` 빈이 있을 때만 MVC로 전달한다. 해당 인터셉터가 단일 헤더를 파싱한 뒤 각 업무의 서비스가 실제 토큰과 공유 기한, 접근 권한을 검증한다. 회원 인증 객체를 만들지 않는다. 새 경로를 추가할 때는 인터셉터 등록과 서비스의 권한 검사까지 함께 확인한다.
-- #14와 의존성이 겹치면 OAuth2 Resource Server와 JOSE를 한 번씩만 선언한다. #14의 기본 체인에 #69의 CORS 설정과 #71의 `GET /health` 허용을 함께 유지한다. OPTIONS 사전 요청은 기본 체인에서, 실제 요청은 해당 API 체인에서 같은 CORS 정책을 사용한다. 모든 OPTIONS 요청을 일괄 허용하지 않는다.
+- OAuth2 Resource Server와 JOSE는 main의 선언을 사용한다. 기본 체인에 #69의 CORS 설정과 #71의 `GET /health` 허용을 함께 유지한다. OPTIONS 사전 요청은 기본 체인에서, 실제 요청은 해당 API 체인에서 같은 CORS 정책을 사용한다. 모든 OPTIONS 요청을 일괄 허용하지 않는다.
 - 두 인증 빈과 각 API가 있는 통합 환경에서만 실제 업무 흐름을 검증할 수 있다. 배포 전 회원 세션 회수 테이블과 B 스키마, JWT 키 및 생활 정보 암호화 키를 준비한다. 키와 인증 헤더는 코드나 로그에 기록하지 않는다.
 
 ## 검증
@@ -26,15 +26,15 @@
 `backend`에서 JDK 25로 실행한다.
 
 ```powershell
-.\gradlew.bat test --tests '*HandoverSecurityTest' --tests '*MissingApiAuthenticationTest' --tests '*LoginControllerTest' --tests '*LoginJwtSecurityTest'
+.\gradlew.bat test --tests '*HandoverSecurityTest' --tests '*MissingApiAuthenticationTest' --tests '*LoginControllerTest' --tests '*LoginJwtSecurityTest' --tests '*MemberSessionServiceTest'
 ```
 
 다음 두 종류의 테스트를 구분한다.
 
-- 경로 테스트는 검증기 대역과 테스트 컨트롤러로 14개 메서드·경로 조합의 분리, 중복 헤더 거절, 미연동 시 차단을 확인한다.
+- 필터 단위 테스트에서만 검증기 대역을 사용한다. 14개 메서드·경로 조합의 분리, 중복 헤더 거절, 문자 링크 인증 미연동 시 차단을 확인한다.
 - 로그인 통합 테스트는 격리 MySQL의 `life_kit_test`를 가리키는 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`가 필요하다. URL 조건이 맞지 않으면 건너뛰므로 결과에서 실행 여부를 확인한다.
-- `LoginJwtSecurityTest`는 임시 키와 트랜잭션 내 가상 회원으로 로그인한다. 발급받은 JWT로 인계 목록, 알림 읽음, 알림 설정 조회·변경과 열람 기록 조회의 인증 주체를 확인한다. 업무 처리는 테스트 컨트롤러로 대체한다. 잘못된 발급자·대상, 만료, 인증 헤더 누락은 401이어야 한다.
-- #15의 `jwtDecoder`가 없을 때만 이 테스트에서 Nimbus 검증기를 등록한다. 실제 앱은 검증기가 없으면 회원 요청을 차단한다. 세션 회수와 회원 상태는 아래 별도 통합 테스트에서 #15와 함께 검증한다. 문자 링크 경로는 #29 미연동 시 403이며 실제 링크 인증과 업무 API를 연결한 뒤에는 회원 JWT에 401을 기대한다.
+- `LoginJwtSecurityTest`는 격리된 DB에서 가상 회원으로 실제 로그인한 뒤 회원용 10개 경로에서 인증 주체를 확인한다. 업무 컨트롤러만 테스트용으로 대체한다. 잘못된 발급자·대상, 만료, 인증 헤더 누락은 401이어야 한다.
+- 같은 회원이 두 번 로그인한 뒤 `DELETE /api/v1/auth/session`으로 한 세션을 회수하면 해당 JWT만 401로 차단되고 다른 세션은 유지된다. 회원 상태가 `WITHDRAWN`이면 기존 JWT도 거절한다. 문자 링크에 회원 JWT를 보내면 #29 미연동 시 403, 실제 링크 인증과 업무 API를 연결하면 401이어야 한다.
 
 실제 연동 시에는 격리 DB, 임시 키와 대체 발송기를 사용한다. 모의 회원 주체를 직접 주입하지 않고 전체 Spring Security 필터를 거쳐 다음을 확인한다.
 

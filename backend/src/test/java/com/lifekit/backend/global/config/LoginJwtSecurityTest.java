@@ -8,6 +8,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.security.Principal;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -16,32 +17,27 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestComponent;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,13 +54,14 @@ import org.springframework.web.bind.annotation.RestController;
 @Transactional
 @EnabledIfEnvironmentVariable(named = "TEST_DB_URL", matches = "jdbc:mysql://[^/]+/life_kit_test(?:\\?.*)?")
 @Import(LoginJwtSecurityTest.MemberProbe.class)
-@ImportAutoConfiguration(LoginTestDecoder.class)
 class LoginJwtSecurityTest {
 
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
     @Autowired PasswordEncoder encoder;
     @Autowired ApplicationContext context;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entityManager;
 
     @DynamicPropertySource
     static void signingKey(DynamicPropertyRegistry properties) {
@@ -76,7 +73,10 @@ class LoginJwtSecurityTest {
     @TestComponent
     @RestController
     static class MemberProbe {
-        @RequestMapping(value = {"/api/v1/handovers", "/api/v1/me/notifications/nt_test/read",
+        @RequestMapping(value = {"/api/v1/handovers", "/api/v1/handovers/ho_test",
+                "/api/v1/handovers/ho_test/end", "/api/v1/delegations/dl_test/tasks",
+                "/api/v1/delegations/dl_test/handovers", "/api/v1/me/notifications",
+                "/api/v1/me/notifications/nt_test/read",
                 "/api/v1/me/notifications/settings", "/api/v1/me/access-logs"},
                 params = "securityProbe")
         String subject(Principal principal) {
@@ -104,12 +104,42 @@ class LoginJwtSecurityTest {
     }
 
     @Test
-    void loginAuthenticatesMemberReadsAndWritesButNotGuestRequests() throws Exception {
+    void logoutRevokesOnlyTheCurrentSessionAcrossMemberRoutes() throws Exception {
         String password = UUID.randomUUID() + "Aa1!";
         String phone = "01000000731";
         User user = users.saveAndFlush(new User("인증 테스트", phone, encoder.encode(password),
                 AccountType.GENERAL, LocalDateTime.now(ZoneOffset.UTC)));
+        String first = login(phone, password, user.getPublicId());
+        String second = login(phone, password, user.getPublicId());
+        assertMemberRoutes(first, user.getPublicId());
 
+        mvc.perform(delete("/api/v1/auth/session").header(AUTHORIZATION, first))
+                .andExpect(status().isNoContent());
+        assertRejected(first);
+        assertMemberRoutes(second, user.getPublicId());
+
+        // 회원 JWT는 문자 링크 인증을 대체할 수 없다.
+        mvc.perform(get("/api/v1/guest/request").header(AUTHORIZATION, second))
+                .andExpect(status().is(context.containsBean("taskLinkWebConfig") ? 401 : 403));
+        mvc.perform(get("/api/v1/handovers").param("securityProbe", ""))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+    }
+
+    @Test
+    void withdrawalRejectsAnAlreadyIssuedLoginToken() throws Exception {
+        String password = UUID.randomUUID() + "Aa1!";
+        String phone = "01000000733";
+        User user = users.saveAndFlush(new User("인증 테스트", phone, encoder.encode(password),
+                AccountType.GENERAL, LocalDateTime.now(ZoneOffset.UTC)));
+        String bearer = login(phone, password, user.getPublicId());
+        assertMemberRoutes(bearer, user.getPublicId());
+        jdbc.update("UPDATE users SET status = 'WITHDRAWN' WHERE id = ?", user.getId());
+        // 직접 갱신한 상태를 다음 요청의 회원 조회에서 다시 읽도록 한다.
+        entityManager.clear();
+        assertRejected(bearer);
+    }
+
+    private String login(String phone, String password, String userId) throws Exception {
         String response = mvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -117,42 +147,32 @@ class LoginJwtSecurityTest {
                                 """.formatted(phone, password)))
                 .andExpect(status().isOk())
                 .andExpect(header().string(CACHE_CONTROL, "no-store"))
-                .andExpect(jsonPath("$.member.userId").value(user.getPublicId()))
+                .andExpect(jsonPath("$.member.userId").value(userId))
                 .andReturn().getResponse().getContentAsString();
-        String bearer = "Bearer " + JsonPath.<String>read(response, "$.accessToken");
-
-        mvc.perform(get("/api/v1/handovers").param("securityProbe", "").header(AUTHORIZATION, bearer))
-                .andExpect(status().isOk()).andExpect(content().string(user.getPublicId()));
-        mvc.perform(put("/api/v1/me/notifications/nt_test/read").param("securityProbe", "")
-                        .header(AUTHORIZATION, bearer))
-                .andExpect(status().isOk()).andExpect(content().string(user.getPublicId()));
-
-        for (var request : List.of(get("/api/v1/me/notifications/settings"),
-                put("/api/v1/me/notifications/settings"), get("/api/v1/me/access-logs"))) {
-            mvc.perform(request.param("securityProbe", "").header(AUTHORIZATION, bearer))
-                    .andExpect(status().isOk()).andExpect(content().string(user.getPublicId()));
-        }
-
-        // #29 연동 전에는 체인에서 차단하고, 연동 후에는 문자 링크 인증에서 거절한다.
-        mvc.perform(get("/api/v1/guest/request").header(AUTHORIZATION, bearer))
-                .andExpect(status().is(context.containsBean("taskLinkWebConfig") ? 401 : 403));
-        mvc.perform(get("/api/v1/handovers").param("securityProbe", ""))
-                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        return "Bearer " + JsonPath.<String>read(response, "$.accessToken");
     }
-}
 
-// #15의 실제 검증기가 등록되면 해당 빈을 우선한다. 세션 회수 로직은 흉내 내지 않는다.
-@TestConfiguration(proxyBeanMethods = false)
-class LoginTestDecoder {
-    @Bean
-    @ConditionalOnMissingBean(name = "jwtDecoder")
-    JwtDecoder jwtDecoder(@Value("${LIFE_KIT_JWT_SECRET}") String key) {
-        var decoder = NimbusJwtDecoder.withSecretKey(
-                new SecretKeySpec(Base64.getDecoder().decode(key), "HmacSHA256")).build();
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer("life-kit"),
-                new JwtClaimValidator<List<String>>("aud",
-                        audience -> audience != null && audience.contains("life-kit-member"))));
-        return decoder;
+    private List<MockHttpServletRequestBuilder> memberRoutes() {
+        return List.of(get("/api/v1/delegations/dl_test/tasks"), post("/api/v1/delegations/dl_test/handovers"),
+                get("/api/v1/handovers"), get("/api/v1/handovers/ho_test"), post("/api/v1/handovers/ho_test/end"),
+                get("/api/v1/me/notifications"), put("/api/v1/me/notifications/nt_test/read"),
+                get("/api/v1/me/notifications/settings"), put("/api/v1/me/notifications/settings"),
+                get("/api/v1/me/access-logs"));
+    }
+
+    private void assertMemberRoutes(String bearer, String userId) throws Exception {
+        for (var request : memberRoutes()) {
+            mvc.perform(request.param("securityProbe", "").header(AUTHORIZATION, bearer))
+                    .andExpect(status().isOk()).andExpect(content().string(userId));
+        }
+    }
+
+    private void assertRejected(String bearer) throws Exception {
+        for (var request : memberRoutes()) {
+            mvc.perform(request.param("securityProbe", "").header(AUTHORIZATION, bearer))
+                    .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                    .andExpect(header().string(WWW_AUTHENTICATE, "Bearer"))
+                    .andExpect(header().string(CACHE_CONTROL, "no-store"));
+        }
     }
 }

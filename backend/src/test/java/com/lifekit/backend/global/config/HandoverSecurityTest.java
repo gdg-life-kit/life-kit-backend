@@ -45,7 +45,7 @@ class HandoverSecurityTest {
         }
     }
 
-    // #14 병합 전후에도 기본 체인의 JWT 의존성과 분리해 이 두 체인의 매칭 범위만 확인한다.
+    // 기본 체인으로 넘어가는 요청을 구분하기 위한 필터 단위 테스트 전용 설정이다.
     @TestConfiguration(proxyBeanMethods = false)
     static class Fallback {
         @Bean
