@@ -11,9 +11,9 @@ API v0.4.0 기준으로 Spring Security에서 `/api/v1/**`의 교차 출처 요�
 
 ## 재요청 대기 시간
 
-허용된 프론트는 `POST /api/v1/auth/challenges`의 429 및 문자 발송 실패 503 응답에서 `response.headers.get("Retry-After")`로 남은 초를 읽는다. 헤더가 있으면 대기 시간 동안 버튼을 비활성화하고 자동 재발송하지 않는다. CORS 설정은 이 값을 생성하지 않는다.
+허용된 출처에서는 `/api/v1/**` 응답에 서버가 보낸 `Retry-After`를 읽을 수 있다. Fetch는 `response.headers.get("Retry-After")`, Axios는 `error.response?.headers?.["retry-after"]`로 확인한다.
 
-HAND-02와 LINK-01·02·04의 429에서는 요청 제한 처리기가 직접 헤더를 노출한다. 전체 API에 대한 노출이나 쿠키 허용은 추가하지 않는다.
+AUTH-01의 429·발송 실패 503, HAND-02와 LINK-01·02·04의 429에서는 남은 초를 사용한다. 0초도 유효하며, 헤더가 없는 응답에 CORS 설정이 대기 시간을 생성하지 않는다. 쓰기 요청은 자동 재전송하지 않는다.
 
 ## 백엔드 환경변수
 
