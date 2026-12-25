@@ -13,6 +13,29 @@ public interface AccessLogRepository extends Repository<AccessLog, Long> {
 
     List<AccessLog> findAllByHandoverTaskIdOrderByAccessedAtDescIdDesc(long handoverTaskId);
 
+    interface HistoryRow {
+        String getHandoverId();
+        String getRequestId();
+        String getTitle();
+        String getAssigneeName();
+        LocalDateTime getAccessedAt();
+        int getSucceeded();
+    }
+
+    // 종료·연결 해제 후에도 인계 본인만 조회한다. 현재 연락처 대신 인계 당시의 지정 담당자를 사용한다.
+    @Query(value = """
+            SELECT h.public_id AS handoverId, t.public_id AS requestId, t.title AS title,
+                   r.recipient_name AS assigneeName, l.accessed_at AS accessedAt, l.success + 0 AS succeeded
+            FROM handovers h
+            JOIN handover_recipients r ON r.handover_id = h.id
+            JOIN handover_tasks t ON t.handover_recipient_id = r.id
+            JOIN access_logs l ON l.handover_task_id = t.id
+            WHERE h.owner_id = :ownerId AND l.action = 'READ_SHARED_INFO'
+            ORDER BY l.accessed_at DESC, l.id DESC
+            LIMIT :rowCount OFFSET :startRow
+            """, nativeQuery = true)
+    List<HistoryRow> findOwnerHistory(long ownerId, int rowCount, long startRow);
+
     interface Target {
         long getTaskId();
         String getHandoverStatus();

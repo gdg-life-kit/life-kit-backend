@@ -2,10 +2,12 @@ package com.lifekit.backend.accesslog.service;
 
 import static com.lifekit.backend.accesslog.service.AccessLogException.Code.*;
 
+import com.lifekit.backend.accesslog.dto.AccessHistory;
 import com.lifekit.backend.accesslog.entity.AccessLog;
 import com.lifekit.backend.accesslog.repository.AccessLogRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -22,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AccessLogService {
 
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final AccessLogRepository repository;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -125,6 +128,19 @@ public class AccessLogService {
     @Transactional(readOnly = true)
     public List<AccessLog> history(long taskId) {
         return repository.findAllByHandoverTaskIdOrderByAccessedAtDescIdDesc(taskId);
+    }
+
+    @Transactional(readOnly = true)
+    public AccessHistory ownerHistory(long ownerId, int page, int size) {
+        // 다음 페이지 확인용 한 건만 더 읽고 전체 기록 수를 따로 집계하지 않는다.
+        var rows = repository.findOwnerHistory(ownerId, size + 1, (long) page * size);
+        var items = rows.stream().limit(size)
+                .map(row -> new AccessHistory.Item(row.getHandoverId(), row.getRequestId(), row.getTitle(),
+                        row.getAssigneeName(), row.getAccessedAt().atOffset(ZoneOffset.UTC)
+                                .atZoneSameInstant(SEOUL).toOffsetDateTime(),
+                        row.getSucceeded() != 0))
+                .toList();
+        return new AccessHistory(items, rows.size() > size);
     }
 
     private record Result<T>(T value, AccessLogException.Code error, AccessLog failedAttempt, LocalDateTime deadline) {
