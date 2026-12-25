@@ -1,17 +1,17 @@
 package com.lifekit.backend.auth.service;
 
 import com.lifekit.backend.auth.dto.ChallengeRequest;
-import com.lifekit.backend.auth.entity.VerificationPurpose;
-import org.springframework.transaction.annotation.Propagation;
 import com.lifekit.backend.auth.dto.ChallengeResponse;
 import com.lifekit.backend.auth.dto.ProofResponse;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.entity.PhoneVerification;
+import com.lifekit.backend.auth.entity.VerificationPurpose;
 import com.lifekit.backend.auth.repository.PhoneVerificationRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -21,9 +21,11 @@ import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -37,6 +39,7 @@ public class PhoneVerificationService {
     private final PhoneVerificationRepository repository;
     private final Environment environment;
     private final VerificationSmsSender smsSender;
+    private final Clock clock;
     private final String otpSecret;
     private final SecureRandom random = new SecureRandom();
 
@@ -44,7 +47,9 @@ public class PhoneVerificationService {
             PhoneVerificationRepository repository,
             Environment environment,
             VerificationSmsSender smsSender,
-            @Value("${AUTH_OTP_SECRET:}") String otpSecret) {
+            @Value("${AUTH_OTP_SECRET:}") String otpSecret,
+            @Qualifier("verificationClock") Clock clock) {
+        this.clock = clock;
 
         this.repository = repository;
         this.environment = environment;
@@ -54,12 +59,22 @@ public class PhoneVerificationService {
 
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
+        return sendBoundCode(request, null, null);
+    }
+
+    @Transactional
+    public ChallengeResponse sendBoundCode(ChallengeRequest request, Long userId, Long delegationId) {
+        boolean confirm = request.purpose() == VerificationPurpose.DELEGATION_CONFIRM;
+        if (confirm != (userId != null) || confirm != (delegationId != null)
+                || confirm != (request.delegationId() != null)) {
+            throw new AuthException(400, "INVALID_INPUT", "연결 요청을 확인해 주세요.");
+        }
         if (!environment.matchesProfiles("local")) {
             throw new AuthException(
                     500, "INTERNAL_ERROR", "문자 발송 서비스가 준비되지 않았습니다.");
         }
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = now.plusMinutes(3);
 
         String challengeId = "ch_" + UUID.randomUUID();
@@ -101,6 +116,7 @@ public class PhoneVerificationService {
             verification.resend(challengeId, codeHash, now, expiresAt);
         }
 
+        verification.bind(userId, delegationId);
         repository.saveAndFlush(verification);
 
         TransactionSynchronizationManager.registerSynchronization(
@@ -117,13 +133,12 @@ public class PhoneVerificationService {
 
     @Transactional(noRollbackFor = AuthException.class)
     public ProofResponse verifyCode(VerifyRequest request) {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-
         PhoneVerification verification = repository
                 .findByChallengeId(request.challengeId())
                 .orElseThrow(() -> new AuthException(
                         400, "INVALID_VERIFICATION_CODE", "유효하지 않은 인증번호입니다."));
 
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!now.isBefore(verification.getExpiresAt())
                 || verification.getVerifiedAt() != null
                 || verification.getCodeHash() == null) {
@@ -185,17 +200,21 @@ public class PhoneVerificationService {
         return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeConfirmation(String token) {
+        return consumeProof(token, VerificationPurpose.DELEGATION_CONFIRM);
+    }
+
     private PhoneVerification consumeProof(
             String proofToken,
             VerificationPurpose purpose) {
-
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         PhoneVerification verification = repository
                 .findByProofTokenHash(hash("proof:" + proofToken))
                 .orElseThrow(() -> new AuthException(
                         400, "INVALID_PROOF", "유효하지 않은 인증 증표입니다."));
 
+        LocalDateTime now = LocalDateTime.now(clock);
         if (verification.getVerifiedAt() == null
                 || verification.getConsumedAt() != null
                 || verification.getProofExpiresAt() == null

@@ -14,6 +14,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.HandlerMethod;
 
 @RestControllerAdvice(
         assignableTypes = {
@@ -41,7 +42,11 @@ public class PhoneAuthExceptionHandler {
             HttpMessageNotReadableException.class
     })
     public ResponseEntity<Map<String, Object>> handleValidation(
-            Exception e) {
+            Exception e, HandlerMethod handler) {
+        if (handler.getBeanType() == DelegationController.class
+                && handler.getMethod().getName().equals("confirm")) {
+            return error(400, "INVALID_DELEGATION_PROOF", "유효하지 않은 연결 인증 증표입니다.");
+        }
 
         return error(
                 400,

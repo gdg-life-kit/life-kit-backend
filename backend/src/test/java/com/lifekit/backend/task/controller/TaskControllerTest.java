@@ -2,6 +2,8 @@ package com.lifekit.backend.task.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.auth.service.VerificationSmsSender;
 import com.lifekit.backend.task.dto.TaskRequest;
 import com.lifekit.backend.task.entity.TaskCategory;
 import com.lifekit.backend.task.service.TaskService;
@@ -35,6 +38,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -42,6 +46,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -86,6 +91,9 @@ class TaskControllerTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @MockitoBean
+    private VerificationSmsSender sms;
 
     private User owner;
     private User delegate;
@@ -228,7 +236,41 @@ class TaskControllerTest {
         assertThat(settingsVersion(delegationId)).isEqualTo(4L);
     }
 
-    private String activateDelegation() throws Exception {
+    @Test
+    void taskRoutesAndDelegationVerificationRequireJwt() throws Exception {
+        for (var request : List.of(get(PATH), post(PATH), put(PATH + "/task"),
+                delete(PATH + "/task"), post("/api/v1/delegations/invite/verify"))) {
+            mockMvc.perform(request)
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        }
+    }
+
+    @Test
+    void pendingVerificationBlocksGrantsOnCreateAndUpdate() throws Exception {
+        String id = acceptInvitation();
+        Long before = settingsVersion(id);
+        createTask(ownerToken, entryId, true)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
+        String result = createTask(ownerToken, entryId, false)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String taskId = JsonPath.read(result, "$.taskId");
+        mockMvc.perform(put(PATH + "/" + taskId)
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(entryId, true, "Pending task")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
+        assertThat(activePermissions(taskId)).isZero();
+        assertThat(settingsVersion(id)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM task_templates WHERE user_id = ?",
+                Integer.class, owner.getId())).isOne();
+    }
+
+    private String acceptInvitation() throws Exception {
         String invitation = mockMvc.perform(post("/api/v1/delegations")
                         .header("Authorization", bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -252,8 +294,39 @@ class TaskControllerTest {
                                 .content("""
                     {"decision": "ACCEPT"}
                     """))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+        return delegationId;
+    }
 
+    private String activateDelegation() throws Exception {
+        String delegationId = acceptInvitation();
+        String phone = delegate.getPhoneNumber();
+        String sent = mockMvc.perform(post("/api/v1/auth/challenges")
+                        .header("Authorization", bearer(delegateToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"phone":"%s","purpose":"DELEGATION_CONFIRM","delegationId":"%s"}
+                                """.formatted(phone, delegationId)))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        String challengeId = JsonPath.read(sent, "$.challengeId");
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(sms).sendCode(eq(phone), code.capture());
+        String verified = mockMvc.perform(post("/api/v1/auth/verifications")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"challengeId":"%s","code":"%s"}
+                                """.formatted(challengeId, code.getValue())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String proof = JsonPath.read(verified, "$.proofToken");
+        mockMvc.perform(post("/api/v1/delegations/" + delegationId + "/verify")
+                        .header("Authorization", bearer(delegateToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"proofToken":"%s"}
+                                """.formatted(proof)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
         return delegationId;
     }
 
@@ -442,6 +515,12 @@ class TaskControllerTest {
 
     @AfterEach
     void cleanUp() {
+        if (delegate != null) {
+            jdbcTemplate.update("""
+                    DELETE FROM phone_verifications
+                    WHERE phone_number = ? AND purpose = 'DELEGATION_CONFIRM'
+                    """, delegate.getPhoneNumber());
+        }
         cleanUser(owner);
         cleanUser(outsider);
         cleanUser(delegate);
