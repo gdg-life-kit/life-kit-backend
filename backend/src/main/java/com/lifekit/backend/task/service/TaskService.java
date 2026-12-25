@@ -7,6 +7,8 @@ import com.lifekit.backend.delegation.repository.DelegationRepository;
 import com.lifekit.backend.life.entity.LifeEntry;
 import com.lifekit.backend.life.repository.LifeEntryRepository;
 import com.lifekit.backend.task.dto.TaskListResponse;
+import com.lifekit.backend.task.dto.TaskPermissionRequest;
+import com.lifekit.backend.task.dto.TaskPermissionResponse;
 import com.lifekit.backend.task.dto.TaskRequest;
 import com.lifekit.backend.task.dto.TaskResponse;
 import com.lifekit.backend.task.entity.Contact;
@@ -70,7 +72,8 @@ public class TaskService {
         this.taskUsageGuard = taskUsageGuard;
     }
 
-    @Transactional(readOnly = true)
+    // 목록의 허용 여부와 연결 버전은 하나의 스냅샷으로 반환한다.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TaskListResponse getTasks(String userId) {
 
         User owner = getOwner(userId);
@@ -81,7 +84,45 @@ public class TaskService {
                 .map(this::toResponse)
                 .toList();
 
-        return new TaskListResponse(items);
+        var active = delegationRepository.findOneByOwnerIdAndStatus(owner.getId(), DelegationStatus.ACTIVE)
+                .map(link -> new TaskListResponse.ActiveDelegation(
+                        link.getPublicId(), link.getDelegateName(), link.getSettingsVersion(),
+                        items.stream().filter(item -> !item.allowDelegate()).count()))
+                .orElse(null);
+        return new TaskListResponse(items, active);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TaskPermissionResponse setPermission(
+            String userId, String taskId, TaskPermissionRequest request) {
+        User owner = getOwner(userId);
+        // 기존 업무 수정과 같은 순서로 연결과 업무를 잠근다. 재연결 시 버전이 같아도 대상이 달라진다.
+        Delegation link = getActiveDelegation(owner);
+        TaskTemplate task = findOwnedTask(owner, taskId);
+        if (link == null) {
+            throw new AuthException(409, "NO_ACTIVE_DELEGATE", "승인된 대리인이 없습니다.");
+        }
+        if (!link.getPublicId().equals(request.delegationId())
+                || !link.getSettingsVersion().equals(request.settingsVersion())) {
+            throw new AuthException(409, "SETTINGS_CHANGED", "대리인과 업무 설정을 다시 확인해 주세요.");
+        }
+
+        boolean allowed = request.allowDelegate();
+        boolean current = permissionRepository.existsByDelegationIdAndTaskTemplateIdAndRevokedAtIsNull(
+                link.getId(), task.getId());
+        if (current != allowed) {
+            taskUsageGuard.assertNotInUse(task.getId());
+            if (allowed) {
+                LocalDateTime until = getSetting(task).getShareUntil();
+                if (until == null || !until.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+                    throw new AuthException(409, "SHARE_DATE_PASSED", "공유 종료일을 먼저 설정해 주세요.");
+                }
+            }
+            // 권한만 갱신한다. 담당자, 공유 항목, 기한과 진행 중인 인계 사본은 변경하지 않는다.
+            updatePermission(task, link, allowed);
+            link.increaseSettingsVersion();
+        }
+        return new TaskPermissionResponse(task.getPublicId(), link.getPublicId(), link.getSettingsVersion(), allowed);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

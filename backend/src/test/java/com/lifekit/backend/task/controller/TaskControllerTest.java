@@ -250,6 +250,7 @@ class TaskControllerTest {
     void pendingVerificationBlocksGrantsOnCreateAndUpdate() throws Exception {
         String id = acceptInvitation();
         Long before = settingsVersion(id);
+        ownerList().andExpect(jsonPath("$.activeDelegation").doesNotExist());
         createTask(ownerToken, entryId, true)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
@@ -264,10 +265,149 @@ class TaskControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
         assertThat(activePermissions(taskId)).isZero();
+        permission(ownerToken, taskId, id, before, true)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
         assertThat(settingsVersion(id)).isEqualTo(before);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM task_templates WHERE user_id = ?",
                 Integer.class, owner.getId())).isOne();
+    }
+
+    @Test
+    void existingTasksRequireExplicitSelectionEvenWithMatchingTitles() throws Exception {
+        var first = taskService.create(owner.getPublicId(), permissionRequest(false));
+        var second = taskService.create(owner.getPublicId(), permissionRequest(false));
+        String taskId = second.taskId();
+        ownerList().andExpect(jsonPath("$.activeDelegation").doesNotExist());
+        permission(ownerToken, taskId, "dl_missing", 1, true)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NO_ACTIVE_DELEGATE"));
+
+        String link = activateDelegation();
+        ownerList().andExpect(jsonPath("$.activeDelegation.delegationId").value(link))
+                .andExpect(jsonPath("$.activeDelegation.delegateName").value("수진"))
+                .andExpect(jsonPath("$.activeDelegation.settingsVersion").value(1))
+                .andExpect(jsonPath("$.activeDelegation.unallowedTaskCount").value(2));
+        assertThat(activePermissions(taskId)).isZero();
+        permission(ownerToken, taskId, link, 1, true)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.taskId").value(taskId))
+                .andExpect(jsonPath("$.delegationId").value(link))
+                .andExpect(jsonPath("$.settingsVersion").value(2))
+                .andExpect(jsonPath("$.allowDelegate").value(true))
+                .andExpect(jsonPath("$.assigneePhone").doesNotExist());
+        assertThat(activePermissions(taskId)).isOne();
+        ownerList().andExpect(jsonPath("$.activeDelegation.unallowedTaskCount").value(1));
+        assertThat(activePermissions(first.taskId())).isZero();
+        assertThat(taskService.getTasks(owner.getPublicId()).items().getFirst())
+                .usingRecursiveComparison().ignoringFields("allowDelegate").isEqualTo(second);
+
+        permission(ownerToken, taskId, link, 2, true)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.settingsVersion").value(2));
+        assertThat(activePermissions(taskId)).isOne();
+        permission(ownerToken, taskId, link, 1, false)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SETTINGS_CHANGED"));
+        permission(ownerToken, taskId, link, 2, false)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.settingsVersion").value(3));
+        assertThat(activePermissions(taskId)).isZero();
+    }
+
+    @Test
+    void permissionRequiresOwnerValidBodyAndLiveTask() throws Exception {
+        String task = taskService.create(owner.getPublicId(), permissionRequest(false)).taskId();
+        String link = activateDelegation();
+        String path = PATH + "/" + task + "/delegate-permission";
+        mockMvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(put(path).header("Authorization", bearer(ownerToken))
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+        mockMvc.perform(put(path).header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"delegationId":"%s","settingsVersion":1,"allowDelegate":1}
+                                """.formatted(link)))
+                .andExpect(status().isBadRequest());
+        permission(delegateToken, task, link, 1, true).andExpect(status().isForbidden());
+        permission(outsiderToken, task, link, 1, true).andExpect(status().isNotFound());
+        assertThat(activePermissions(task)).isZero();
+        taskService.delete(owner.getPublicId(), task);
+        permission(ownerToken, task, link, 2, true).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void oldScreenCannotGrantToReplacementEvenWhenVersionsMatch() throws Exception {
+        String task = taskService.create(owner.getPublicId(), permissionRequest(false)).taskId();
+        String old = activateDelegation();
+        permission(ownerToken, task, old, 1, true).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/delegations/" + old).header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isNoContent());
+        ownerList().andExpect(jsonPath("$.activeDelegation").doesNotExist())
+                .andExpect(jsonPath("$.items[0].allowDelegate").value(false));
+        // 새 연결의 휴대폰 인증만 별도로 수행한다.
+        jdbcTemplate.update("DELETE FROM phone_verifications WHERE bound_user_id=?", delegate.getId());
+        org.mockito.Mockito.clearInvocations(sms);
+        String replacement = activateDelegation();
+        assertThat(replacement).isNotEqualTo(old);
+        permission(ownerToken, task, old, 1, true)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SETTINGS_CHANGED"));
+        assertThat(taskService.getTasks(owner.getPublicId()).items().getFirst().allowDelegate()).isFalse();
+        permission(ownerToken, task, replacement, 1, true).andExpect(status().isOk());
+        assertThat(taskService.getTasks(owner.getPublicId()).items().getFirst().allowDelegate()).isTrue();
+    }
+
+    @Test
+    void missingOrExpiredDateBlocksGrantButNeverPreventsRevocation() throws Exception {
+        String task = taskService.create(owner.getPublicId(), permissionRequest(false)).taskId();
+        String link = activateDelegation();
+        String clear = """
+                UPDATE task_share_settings s JOIN task_templates t ON s.task_template_id=t.id
+                SET s.share_until=? WHERE t.public_id=?
+                """;
+        jdbcTemplate.update(clear, null, task);
+        permission(ownerToken, task, link, 1, true)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SHARE_DATE_PASSED"));
+        jdbcTemplate.update(clear, LocalDateTime.now(ZoneOffset.UTC).minusDays(1), task);
+        permission(ownerToken, task, link, 1, true).andExpect(status().isConflict());
+        assertThat(settingsVersion(link)).isEqualTo(1L);
+        jdbcTemplate.update(clear, LocalDateTime.now(ZoneOffset.UTC).plusDays(1), task);
+        permission(ownerToken, task, link, 1, true).andExpect(status().isOk());
+        jdbcTemplate.update(clear, null, task);
+        permission(ownerToken, task, link, 2, false).andExpect(status().isOk());
+        assertThat(activePermissions(task)).isZero();
+    }
+
+    @Test
+    void concurrentChangesWithSameVersionCommitOnlyOnce() throws Exception {
+        String task = taskService.create(owner.getPublicId(), permissionRequest(false)).taskId();
+        String link = activateDelegation();
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Integer> grant = () -> {
+                start.await();
+                return permission(ownerToken, task, link, 1, true).andReturn().getResponse().getStatus();
+            };
+            var first = executor.submit(grant);
+            var second = executor.submit(grant);
+            start.countDown();
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(settingsVersion(link)).isEqualTo(2L);
+        assertThat(activePermissions(task)).isOne();
+    }
+
+    private ResultActions ownerList() throws Exception {
+        return mockMvc.perform(get(PATH).header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions permission(Jwt jwt, String task, String link, long version, boolean allowed)
+            throws Exception {
+        return mockMvc.perform(put(PATH + "/" + task + "/delegate-permission")
+                .header("Authorization", bearer(jwt))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"delegationId":"%s","settingsVersion":%d,"allowDelegate":%s}
+                        """.formatted(link, version, allowed)));
     }
 
     private String acceptInvitation() throws Exception {
