@@ -1,5 +1,6 @@
 package com.lifekit.backend.auth.service;
 
+import com.lifekit.backend.user.entity.User;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -22,12 +23,13 @@ public class JwtTokenService {
         this.jwtEncoder = jwtEncoder;
     }
 
-    public Jwt issue(String userId) {
+    public Jwt issue(User user) {
         Instant now = Instant.now();
 
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer("life-kit")
-                .subject(userId)
+                .subject(user.getPublicId())
+                .claim("memberVersion", user.sessionVersion())
                 .audience(List.of("life-kit-member"))
                 .issuedAt(now)
                 .expiresAt(now.plusSeconds(ACCESS_TOKEN_EXPIRATION_SECONDS))

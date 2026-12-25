@@ -94,7 +94,7 @@ public class DelegateAuthService {
         saveConsent(user.getId(), "TERMS", termsVersion, now);
         saveConsent(user.getId(), "PRIVACY", privacyVersion, now);
 
-        Jwt jwt = jwtTokenService.issue(user.getPublicId());
+        Jwt jwt = jwtTokenService.issue(user);
 
         ProfileResponse member = new ProfileResponse(
                 user.getPublicId(),

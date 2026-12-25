@@ -80,7 +80,8 @@ public class JwtConfig {
 
             boolean activeMember = userRepository
                     .findByPublicId(jwt.getSubject())
-                    .map(user -> user.getStatus() == UserStatus.ACTIVE)
+                    .map(user -> user.getStatus() == UserStatus.ACTIVE
+                            && user.sessionVersion().equals(jwt.getClaimAsString("memberVersion")))
                     .orElse(false);
 
             if (!activeMember) {
