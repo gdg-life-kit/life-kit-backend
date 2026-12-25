@@ -248,6 +248,7 @@ class KakaoAuthControllerTest {
 
         exchange(startFlow())
                 .andExpect(status().isOk())
+                .andExpect(result -> assertFlowCookie(result, 0))
                 .andExpect(jsonPath("$.accessToken").isNotEmpty())
                 .andExpect(jsonPath("$.member.userId").value(user.getPublicId()));
     }
@@ -423,6 +424,15 @@ class KakaoAuthControllerTest {
         }
     }
 
+    private void assertFlowCookie(MvcResult result, int maxAge) {
+        var response = result.getResponse();
+        assertThat(response.getHeader("Set-Cookie"))
+                .startsWith(maxAge == 0 ? "lk_kakao=;" : "lk_kakao=")
+                .contains("Path=/api/v1/auth/kakao;", "HttpOnly", "Secure", "SameSite=None",
+                        "Partitioned", "Max-Age=" + maxAge + ";")
+                .doesNotContain("Domain=");
+    }
+
     private StartedFlow startFlow() throws Exception {
         MvcResult result = mockMvc.perform(post(BASE_URL + "/start"))
                 .andExpect(status().isOk())
@@ -431,8 +441,7 @@ class KakaoAuthControllerTest {
 
         String header = result.getResponse().getHeader("Set-Cookie");
 
-        assertThat(header)
-                .contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=300");
+        assertFlowCookie(result, 300);
 
         String cookieToken = header
                 .split(";", 2)[0]
@@ -466,6 +475,7 @@ class KakaoAuthControllerTest {
     private String issueSignupToken() throws Exception {
         MvcResult result = exchange(startFlow())
                 .andExpect(status().isAccepted())
+                .andExpect(response -> assertFlowCookie(response, 0))
                 .andReturn();
 
         return JsonPath.read(

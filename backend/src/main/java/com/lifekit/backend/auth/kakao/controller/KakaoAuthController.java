@@ -109,7 +109,9 @@ public class KakaoAuthController {
         return ResponseCookie.from(COOKIE_NAME, value)
                 .httpOnly(true)
                 .secure(true)
-                .sameSite("Lax")
+                // 교차 사이트 POST를 허용하고, 지원 브라우저에서는 프론트 사이트별로 인증 시도를 격리한다.
+                .sameSite("None")
+                .partitioned(true)
                 .path(COOKIE_PATH)
                 .maxAge(maxAge)
                 .build();
