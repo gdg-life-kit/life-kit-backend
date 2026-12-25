@@ -44,6 +44,8 @@ class RateLimitExceptionHandlerTest {
             mvc.perform(post("/test/start").header("Idempotency-Key", retry))
                     .andExpect(status().isTooManyRequests())
                     .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().string("Retry-After", "60"))
+                    .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                     .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
                     .andExpect(jsonPath("$.message").value("잠시 후 다시 시도해 주세요."))
                     .andExpect(jsonPath("$.traceId").isNotEmpty());

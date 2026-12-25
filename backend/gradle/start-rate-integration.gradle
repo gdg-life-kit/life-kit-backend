@@ -26,6 +26,7 @@ rootProject { project ->
             }
             source project.fileTree("${sms}/src/main/java") {
                 include "${base}/sms/**/*.java", "${base}/tasklink/**/*.java",
+                        "${base}/auth/service/VerificationSmsSender.java",
                         "${base}/handover/start/service/HandoverSmsQueue.java"
             }
         }

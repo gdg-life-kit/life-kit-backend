@@ -64,6 +64,33 @@ class RateLimitServiceTest {
     }
 
     @Test
+    void retryAfterRoundsUpWithoutExtendingDeniedRequests() {
+        var limited = new RateLimitService(
+                new RateLimitPolicy(10, Map.of(LINK_04, 1), Map.of(LINK_04, Duration.ofMillis(1500))), clock);
+        limited.checkTaskLink(LINK_04, 7);
+        assertEquals(2, assertThrows(RateLimitExceededException.class,
+                () -> limited.checkTaskLink(LINK_04, 7)).retryAfterSeconds());
+        when(clock.instant()).thenReturn(start.plusMillis(1499));
+        assertEquals(1, assertThrows(RateLimitExceededException.class,
+                () -> limited.checkTaskLink(LINK_04, 7)).retryAfterSeconds());
+        when(clock.instant()).thenReturn(start.plusMillis(1500));
+        limited.checkTaskLink(LINK_04, 7);
+    }
+
+    @Test
+    void capacityWaitsForTheLastRequestOfTheOldestActiveKey() {
+        var limited = new RateLimitService(new RateLimitPolicy(1, Map.of(), Map.of()), clock);
+        limited.checkHandoverStart(1);
+        when(clock.instant()).thenReturn(start.plusSeconds(10));
+        limited.checkHandoverStart(1);
+        when(clock.instant()).thenReturn(start.plusSeconds(20));
+        assertEquals(50, assertThrows(RateLimitExceededException.class,
+                () -> limited.checkHandoverStart(2)).retryAfterSeconds());
+        when(clock.instant()).thenReturn(start.plusSeconds(70));
+        limited.checkHandoverStart(2);
+    }
+
+    @Test
     void invalidLinksShareOneQuotaPerAddress() throws Exception {
         var first = InetAddress.getByName("192.0.2.1");
         for (int i = 0; i < 30; i++) {

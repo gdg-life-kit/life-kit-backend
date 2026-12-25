@@ -18,7 +18,11 @@ public class RequestRateLimiter {
 
     private RateLimitType checkedType;
     private long checkedId;
-    private boolean blocked;
+    private RateLimitExceededException denial;
+
+    RateLimitExceededException denial() {
+        return denial;
+    }
 
     // #64에서 인증된 대리인 ID를 사용한다. 연결 ID와 멱등성 키를 바꿔도 한 회원의 한도를 공유한다.
     public void checkHandoverStart(long memberId) {
@@ -65,8 +69,8 @@ public class RequestRateLimiter {
 
     // 한 HTTP 요청에서 여러 계층이 검사해도 한 번만 차감한다. 재시도는 새 요청이므로 다시 집계된다.
     private synchronized void checkOnce(RateLimitType type, long id, Runnable check) {
-        if (blocked) {
-            throw new RateLimitExceededException();
+        if (denial != null) {
+            throw denial;
         }
         if (checkedType != null) {
             if (checkedType != type || checkedId != id) {
@@ -79,7 +83,7 @@ public class RequestRateLimiter {
             checkedType = type;
             checkedId = id;
         } catch (RateLimitExceededException exception) {
-            blocked = true;
+            denial = exception;
             throw exception;
         }
     }

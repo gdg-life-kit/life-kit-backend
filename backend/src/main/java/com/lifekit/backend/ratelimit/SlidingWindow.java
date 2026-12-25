@@ -39,7 +39,8 @@ final class SlidingWindow {
         if (times == null) {
             // 새 식별자로 기존 제한을 밀어내지 못하도록 활성 기록은 유지한다.
             if (attempts.size() >= capacity) {
-                throw new RateLimitExceededException();
+                // 새 주체의 자리는 가장 오래 비활성인 주체의 마지막 요청이 만료될 때 생긴다.
+                throw blockedUntilExpiry(attempts.firstEntry().getValue().getLast(), now);
             }
             times = new ArrayDeque<>();
         }
@@ -49,9 +50,16 @@ final class SlidingWindow {
             times.removeFirst();
         }
         if (times.size() >= limit) {
-            throw new RateLimitExceededException();
+            throw blockedUntilExpiry(times.getFirst(), now);
         }
         times.addLast(now);
         attempts.putLast(key, times);
+    }
+
+    private RateLimitExceededException blockedUntilExpiry(Instant accepted, Instant now) {
+        // HTTP 대기 시간은 정수 초다. 만료 직전에 0초를 안내해 즉시 재시도하지 않도록 올림한다.
+        Duration remaining = window.minus(Duration.between(accepted, now));
+        long seconds = remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1);
+        return new RateLimitExceededException(seconds);
     }
 }

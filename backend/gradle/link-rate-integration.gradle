@@ -9,7 +9,8 @@ rootProject { project ->
         project.sourceSets.test.resources.srcDir 'src/linkRateIntegrationTest/resources'
         project.tasks.named('compileTestJava') {
             source project.fileTree("${link}/src/main/java") {
-                include "${base}/tasklink/**/*.java", "${base}/work/service/WorkTokenResolver.java"
+                include "${base}/tasklink/**/*.java", "${base}/work/service/WorkTokenResolver.java",
+                        "${base}/handover/end/service/EndLinkRevoker.java"
             }
             ['preview', 'decision', 'progress'].each { api ->
                 def backend = project.file(project.property(api + 'Backend'))

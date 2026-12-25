@@ -2,6 +2,7 @@ package com.lifekit.backend.ratelimit;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
@@ -31,8 +32,19 @@ public class InvalidLinkRateLimitAdvice implements ResponseBodyAdvice<Object> {
     public Object beforeBodyWrite(Object body, MethodParameter returnType, MediaType contentType,
                                   Class<? extends HttpMessageConverter<?>> converterType,
                                   ServerHttpRequest request, ServerHttpResponse response) {
-        if (!(response instanceof ServletServerHttpResponse servlet)
-                || servlet.getServletResponse().getStatus() != HttpStatus.UNAUTHORIZED.value()
+        if (!(response instanceof ServletServerHttpResponse servlet)) {
+            return body;
+        }
+        int status = servlet.getServletResponse().getStatus();
+        // HAND-02가 업무 예외로 변환한 경우에도 해당 요청에서 계산한 대기 시간을 유지한다.
+        if (status == HttpStatus.TOO_MANY_REQUESTS.value()
+                && response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER) == null) {
+            var denial = limiter.denial();
+            if (denial != null) {
+                RateLimitExceptionHandler.addRetryAfter(response.getHeaders(), denial);
+            }
+        }
+        if (status != HttpStatus.UNAUTHORIZED.value()
                 || !limiter.isLimitedLinkRequest() || body == null
                 || !"INVALID_LINK".equals(mapper.valueToTree(body).path("code").asString(""))) {
             return body;

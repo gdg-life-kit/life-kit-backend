@@ -82,6 +82,8 @@ class TaskLinkRateIntegrationTest {
 
     private void blocked(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request).andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
