@@ -77,10 +77,29 @@ class LoginJwtSecurityTest {
                 "/api/v1/handovers/ho_test/end", "/api/v1/delegations/dl_test/tasks",
                 "/api/v1/delegations/dl_test/handovers", "/api/v1/me/notifications",
                 "/api/v1/me/notifications/nt_test/read",
-                "/api/v1/me/notifications/settings", "/api/v1/me/access-logs"},
+                "/api/v1/me/notifications/settings", "/api/v1/me/access-logs",
+                "/api/v1/me", "/api/v1/me/password", "/api/v1/me/phone",
+                "/api/v1/me/tasks/tk_test/delegate-permission"},
                 params = "securityProbe")
         String subject(Principal principal) {
             return principal.getName();
+        }
+
+        @RequestMapping(value = "/api/v1/auth/password-reset", params = "securityProbe")
+        String reset() {
+            return "reset";
+        }
+    }
+
+    @Test
+    void onlyResetPostIsPublicAndMemberWritesRequireBearer() throws Exception {
+        mvc.perform(post("/api/v1/auth/password-reset").param("securityProbe", ""))
+                .andExpect(status().isOk()).andExpect(content().string("reset"));
+        mvc.perform(get("/api/v1/auth/password-reset").param("securityProbe", ""))
+                .andExpect(status().isUnauthorized());
+        for (var request : memberRoutes()) {
+            mvc.perform(request.param("securityProbe", ""))
+                    .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
         }
     }
 
@@ -112,6 +131,10 @@ class LoginJwtSecurityTest {
         String first = login(phone, password, user.getPublicId());
         String second = login(phone, password, user.getPublicId());
         assertMemberRoutes(first, user.getPublicId());
+        // 같은 경로라도 명세에 없는 조회 메서드는 정상 회원에게도 허용하지 않는다.
+        mvc.perform(get("/api/v1/me/tasks/tk_test/delegate-permission")
+                        .param("securityProbe", "").header(AUTHORIZATION, first))
+                .andExpect(status().isForbidden());
 
         mvc.perform(delete("/api/v1/auth/session").header(AUTHORIZATION, first))
                 .andExpect(status().isNoContent());
@@ -157,7 +180,9 @@ class LoginJwtSecurityTest {
                 get("/api/v1/handovers"), get("/api/v1/handovers/ho_test"), post("/api/v1/handovers/ho_test/end"),
                 get("/api/v1/me/notifications"), put("/api/v1/me/notifications/nt_test/read"),
                 get("/api/v1/me/notifications/settings"), put("/api/v1/me/notifications/settings"),
-                get("/api/v1/me/access-logs"));
+                get("/api/v1/me/access-logs"), put("/api/v1/me"), delete("/api/v1/me"),
+                put("/api/v1/me/password"), put("/api/v1/me/phone"),
+                put("/api/v1/me/tasks/tk_test/delegate-permission"));
     }
 
     private void assertMemberRoutes(String bearer, String userId) throws Exception {

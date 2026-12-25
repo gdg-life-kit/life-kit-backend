@@ -1,5 +1,7 @@
 package com.lifekit.backend.global.config;
 
+import static org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.withDefaults;
+
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +21,14 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http)
             throws Exception {
 
+        // 쿠키로 인증하지 않는 변경 요청만 HTTP 메서드와 경로를 함께 지정한다.
+        var reset = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/password-reset");
+        var name = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me");
+        var phone = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/phone");
+        var password = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/password");
+        var withdraw = withDefaults().matcher(HttpMethod.DELETE, "/api/v1/me");
+        var permission = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/tasks/{taskId}/delegate-permission");
+
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
@@ -26,7 +36,8 @@ public class SecurityConfig {
                         "/api/v1/auth/signup",
                         "/api/v1/auth/login",
                         "/api/v1/auth/delegate-sessions",
-                        "/api/v1/auth/session"))
+                        "/api/v1/auth/session")
+                        .ignoringRequestMatchers(reset, name, phone, password, withdraw, permission))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -38,6 +49,9 @@ public class SecurityConfig {
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/delegate-sessions")
                         .permitAll()
+                        // 비로그인 비밀번호 재설정의 본인 인증 증표는 회원 서비스에서 검증한다.
+                        .requestMatchers(reset).permitAll()
+                        .requestMatchers(name, phone, password, withdraw, permission).authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/me")
                         .authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/session")
