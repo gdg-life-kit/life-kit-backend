@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.service.PhoneVerificationService;
+import com.lifekit.backend.delegation.repository.DelegationRepository;
 import com.lifekit.backend.delegation.service.DelegationService;
 import com.lifekit.backend.auth.service.JwtTokenService;
 import com.lifekit.backend.auth.service.VerificationSmsSender;
@@ -79,6 +80,9 @@ class DelegationControllerTest {
     private UserRepository userRepository;
 
     @Autowired
+    private DelegationRepository delegations;
+
+    @Autowired
     private JwtTokenService jwtTokenService;
 
     @Autowired
@@ -126,6 +130,7 @@ class DelegationControllerTest {
                 .andExpect(jsonPath("$.direction").value("SENT"));
 
         String delegationId = getDelegationId();
+        assertThat(delegations.findOneByOwnerIdAndStatus(owner.getId(), DelegationStatus.ACTIVE)).isEmpty();
 
         invite(ownerToken, outsider.getPhoneNumber())
                 .andExpect(status().isConflict())
@@ -159,6 +164,10 @@ class DelegationControllerTest {
         decide(delegateToken, delegationId, "ACCEPT")
                 .andExpect(status().isOk());
 
+        assertThat(delegations.findOneByOwnerIdAndStatus(owner.getId(), DelegationStatus.ACTIVE))
+                .get().extracting(link -> link.getPublicId()).isEqualTo(delegationId);
+        assertThat(delegations.findOneByOwnerIdAndStatus(delegate.getId(), DelegationStatus.ACTIVE)).isEmpty();
+
         decide(delegateToken, delegationId, "REJECT")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DELEGATION_DECIDED"));
@@ -182,6 +191,7 @@ class DelegationControllerTest {
                 delegationId);
 
         assertThat(events.stream(NotificationEvent.DelegationAccepted.class).count()).isOne();
+        assertThat(delegations.findOneByOwnerIdAndStatus(owner.getId(), DelegationStatus.ACTIVE)).isEmpty();
         assertThat(savedStatus).isEqualTo("REVOKED");
         assertThat(version).isEqualTo(2L);
     }
