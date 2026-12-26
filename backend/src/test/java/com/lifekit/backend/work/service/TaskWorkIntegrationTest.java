@@ -128,8 +128,17 @@ class TaskWorkIntegrationTest {
         assertThat(work.records()).isEmpty();
     }
 
+    @Test
+    void databaseRejectsUnknownStatus() {
+        // V11은 허용되지 않은 상태가 저장되는 시점에 차단한다.
+        assertThatThrownBy(() -> jdbc.update("UPDATE handover_tasks SET status='UNKNOWN' WHERE id=1"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .rootCause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(3819));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"PENDING", "REJECTED", "UNKNOWN"})
+    @ValueSource(strings = {"PENDING", "REJECTED"})
     void blocksBeforeDecryption(String status) {
         jdbc.update("UPDATE handover_tasks SET status=? WHERE id=1", status);
         assertThatThrownBy(() -> service.read(31)).isInstanceOf(WorkException.class).hasMessage("REQUEST_FORBIDDEN");

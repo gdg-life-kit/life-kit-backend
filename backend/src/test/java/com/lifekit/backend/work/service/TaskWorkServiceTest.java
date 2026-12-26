@@ -45,6 +45,18 @@ class TaskWorkServiceTest {
                 new Target("task_a", "업무", "IN_PROGRESS", share, token)));
     }
 
+    @Test
+    void unknownStatusIsDeniedBeforeSnapshotRead() {
+        prepare(END, END, () -> {});
+        when(repository.lockTarget(31, 7)).thenReturn(Optional.of(
+                new Target("task_a", "업무", "UNKNOWN", END, END)));
+        var decryptor = mock(SnapshotDecryptor.class);
+        beans.registerSingleton("decryptor", decryptor);
+        assertThatThrownBy(() -> service.read(31)).isInstanceOf(WorkException.class).hasMessage("REQUEST_FORBIDDEN");
+        verify(repository, never()).snapshots(7);
+        verifyNoInteractions(decryptor);
+    }
+
     @ParameterizedTest
     @CsvSource({"0,1", "1,0", "0,0"})
     void blocksAtEarlierDeadline(int shareHours, int tokenHours) {
