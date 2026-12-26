@@ -3,48 +3,50 @@ package com.lifekit.backend.notification;
 import static com.lifekit.backend.sms.entity.SmsMessage.Failure.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.notification.service.NotificationService;
 import com.lifekit.backend.sms.sender.SmsSender;
 import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import com.lifekit.backend.sms.service.SmsMessageService;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
+import org.springframework.test.web.servlet.MockMvc;
 
+@DirtiesContext
 @SpringBootTest(properties = {
-        "spring.flyway.locations=classpath:db/migration",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///sms_notification",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "lifekit.sms.retry-minutes=1"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/notification/sms-references.sql", "/notification/create_task_access_tokens.sql",
-        "/notification/create_sms_messages.sql", "file:db/pending/create_notification_settings.sql",
-        "file:db/pending/create_notifications.sql"
-})
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@ActiveProfiles("local")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/notification/sms-references.sql")
 class SmsFailureNotificationTest {
 
     @Autowired SmsMessageService sms;
     @Autowired NotificationService notifications;
     @Autowired ApplicationEventPublisher events;
     @Autowired JdbcTemplate jdbc;
-    @Autowired WebApplicationContext context;
+    @Autowired MockMvc mvc;
+    @Autowired PasswordEncoder encoder;
     @MockitoBean Clock clock;
 
     private Instant start;
@@ -53,6 +55,7 @@ class SmsFailureNotificationTest {
     @BeforeEach
     void prepare() {
         start = Instant.now();
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         when(clock.instant()).thenReturn(start);
         jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM notification_settings");
@@ -68,15 +71,21 @@ class SmsFailureNotificationTest {
         assertThat(items).hasSize(1);
         assertThat(notifications.inbox(2).items()).isEmpty();
         var publicId = items.getFirst().notificationId();
-        notifications.markRead(1, publicId);
+        // 발송 결과만 모의 처리하고 로그인부터 세션 회수까지 실제 회원 인증 필터를 통과한다.
+        String password = UUID.randomUUID() + "Aa1!";
+        String phone = "01000000281";
+        jdbc.update("UPDATE users SET phone_number=?, password_hash=? WHERE id=1", phone, encoder.encode(password));
+        String login = mvc.perform(post("/api/v1/auth/login").contentType("application/json").content("""
+                        {"phone":"%s","password":"%s"}
+                        """.formatted(phone, password)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String bearer = "Bearer " + JsonPath.<String>read(login, "$.accessToken");
+        String inbox = "/api/v1/me/notifications";
+        mvc.perform(put(inbox + "/{id}/read", publicId).header("Authorization", bearer))
+                .andExpect(status().isNoContent());
         events.publishEvent(new SmsDeliveryFailed(id, 7));
 
-        // 인증 주체만 대체하고 실제 NOTI-01 컨트롤러와 저장소를 사용한다.
-        var jwt = Jwt.withTokenValue(UUID.randomUUID().toString()).header("typ", "JWT")
-                .subject("u_owner").audience(List.of("life-kit-member")).build();
-        var member = UsernamePasswordAuthenticationToken.authenticated(jwt, null, List.of());
-        var response = MockMvcBuilders.webAppContextSetup(context).build()
-                .perform(get("/api/v1/me/notifications").principal(member))
+        var response = mvc.perform(get(inbox).header("Authorization", bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].notificationId").value(publicId))
@@ -86,6 +95,9 @@ class SmsFailureNotificationTest {
                 .andExpect(jsonPath("$.items[0].read").value(true))
                 .andReturn().getResponse();
         assertThat(response.getContentAsString()).doesNotContain("dummy-recipient", "eventKey", "tokenHash");
+        mvc.perform(delete("/api/v1/auth/session").header("Authorization", bearer))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(inbox).header("Authorization", bearer)).andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -31,18 +32,15 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@DirtiesContext
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/notification/references.sql", "file:db/pending/create_notification_settings.sql",
-        "file:db/pending/create_notifications.sql"
-})
+@Sql("/notification/references.sql")
 class NotificationEventHandlerTest {
 
     private static final LocalDateTime TODAY_END = LocalDateTime.of(2027, 1, 24, 15, 0);
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///notification_events");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
@@ -58,28 +56,7 @@ class NotificationEventHandlerTest {
     @BeforeEach
     void prepare() {
         when(clock.instant()).thenReturn(TODAY_END.minusHours(15).toInstant(ZoneOffset.UTC));
-        jdbc.update("DELETE FROM notifications");
-        jdbc.update("DELETE FROM notification_settings");
-        jdbc.update("DELETE FROM delegations");
-        jdbc.update("DELETE FROM handovers");
-        jdbc.update("DELETE FROM handover_recipients");
-        jdbc.update("DELETE FROM handover_tasks");
-        jdbc.update("DELETE FROM task_templates");
-        jdbc.update("DELETE FROM task_share_settings");
-        jdbc.update("DELETE FROM sms_messages");
-        jdbc.update("DELETE FROM users");
-        jdbc.update("""
-                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
-                VALUES (1, 'u_a', '회원A', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                       (2, 'u_b', '회원B', 'dummy-b', 'GENERAL', NOW(), NOW())
-                """);
-        jdbc.update("INSERT INTO delegations VALUES (3, 'dl_example', 1, 2, 'PENDING')");
-        jdbc.update("INSERT INTO handovers VALUES (4, 'ho_example', 1)");
-        jdbc.update("INSERT INTO task_templates VALUES (5, 'tk_example', 1, NULL), (10, 'tk_second', 1, NULL)");
-        jdbc.update("INSERT INTO task_share_settings VALUES (5, ?, NULL)", TODAY_END);
-        jdbc.update("INSERT INTO handover_recipients VALUES (6, 4)");
-        jdbc.update("INSERT INTO handover_tasks VALUES (7, 6, 5, 'REJECTED'), (8, 6, 10, 'PENDING')");
-        jdbc.update("INSERT INTO sms_messages VALUES (9, 8, 'FAILED', 'PERMANENT', NULL)");
+        jdbc.update("INSERT INTO task_share_settings (task_template_id, share_until) VALUES (5, ?)", TODAY_END);
     }
 
     @Test
@@ -146,7 +123,10 @@ class NotificationEventHandlerTest {
         publishTwiceConcurrently(new DelegationAccepted(3));
         assertThat(service.inbox(1).items()).hasSize(1);
         jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=3");
-        jdbc.update("INSERT INTO delegations VALUES (11, 'dl_next', 1, 2, 'ACTIVE')");
+        jdbc.update("""
+                INSERT INTO delegations (id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
+                VALUES (11, 'dl_next', 1, 2, 'delegate', 'ACTIVE', NOW(), NOW())
+                """);
         events.publishEvent(new DelegationAccepted(11));
         assertThat(service.inbox(1).items()).extracting(Notifications.Item::delegationId)
                 .containsExactlyInAnyOrder("dl_example", "dl_next");
@@ -374,7 +354,10 @@ class NotificationEventHandlerTest {
     @Test
     void duplicateFailureKeepsReadStateAndOtherTaskHasSeparateNotification() {
         jdbc.update("UPDATE handover_tasks SET status = 'PENDING' WHERE id = 7");
-        jdbc.update("INSERT INTO sms_messages VALUES (11, 7, 'FAILED', 'TEMPORARY', NULL)");
+        jdbc.update("""
+                INSERT INTO sms_messages (id, handover_task_id, message_type, recipient_phone_number, status, failure_code)
+                VALUES (11, 7, 'TASK_REQUEST', 'dummy-recipient', 'FAILED', 'TEMPORARY')
+                """);
         var failure = new SmsDeliveryFailed(9, 8);
         events.publishEvent(failure);
         var original = service.inbox(1).items().getFirst();

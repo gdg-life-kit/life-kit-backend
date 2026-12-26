@@ -29,23 +29,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+@DirtiesContext
 @SpringBootTest(properties = {
-        "spring.flyway.locations=classpath:db/migration",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///notification_jwt",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("local")
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"file:db/pending/create_notification_settings.sql", "/notification/references.sql", "file:db/pending/create_notifications.sql"})
 class NotificationJwtTest {
     private static final String DISABLE_ALERTS = """
             {"handoverEnabled":false,"expiryEnabled":false}
@@ -213,7 +211,10 @@ class NotificationJwtTest {
     }
 
     private String notifyOwner(long userId) {
-        jdbc.update("INSERT INTO handovers (id, public_id, owner_id) VALUES (4, 'ho_test', ?)", userId);
+        jdbc.update("""
+                INSERT INTO handovers (id, public_id, owner_id, initiated_by, handover_type, situation)
+                VALUES (4, 'ho_test', ?, ?, 'SELF', 'EMERGENCY')
+                """, userId, userId);
         return notifications.create("reject", userId, NotificationType.TASK_REJECTED,
                 "업무 거절", "테스트", null, 4L, null);
     }

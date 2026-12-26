@@ -35,7 +35,6 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testCompileOnly 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
@@ -56,36 +55,11 @@ if (mergedSms || smsBackend) {
 	if (!mergedSms) {
 		tasks.named('compileTestJava') {
 			source fileTree("${backendDir}/src/main/java") {
-				include "${smsPackage}/**/*.java", 'com/lifekit/backend/tasklink/**/*.java'
+				include "${smsPackage}/entity/*.java", "${smsPackage}/repository/*.java",
+						"${smsPackage}/service/*.java", "${smsPackage}/sender/Sms*.java",
+						"${smsPackage}/sender/TaskRequestSmsComposer.java", 'com/lifekit/backend/tasklink/**/*.java'
 				exclude "${smsPackage}/service/SmsDeliveryFailed.java"
 			}
 		}
 	}
-	tasks.named('processTestResources') {
-		from("${backendDir}/db/pending") {
-			include 'create_task_access_tokens.sql', 'create_sms_messages.sql'
-			into 'notification'
-		}
-	}
-}
-
-// 정식 알림 마이그레이션 전까지 빈 CI DB에서도 회원 테스트의 Hibernate validate를 유지한다.
-// 별도 Testcontainers는 각 테스트의 @Sql로 참조 테이블을 준비하므로 기본 위치만 사용한다.
-def testDb = System.getenv('TEST_DB_URL')
-if (testDb ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/ &&
-        testDb == System.getenv('DB_URL') && !System.getenv('SPRING_DATASOURCE_URL') &&
-        !System.getenv('SPRING_FLYWAY_URL') && !providers.gradleProperty('backendBPending').isPresent()) {
-    tasks.named('processTestResources') {
-        into('db/notification-test') {
-            from('src/test/resources/notification/references.sql') {
-                rename { 'V1100__test_notification_references.sql' }
-            }
-            from('db/pending/create_notifications.sql') {
-                rename { 'V1101__test_notifications.sql' }
-            }
-        }
-    }
-    tasks.named('test') {
-        systemProperty 'spring.flyway.locations', 'classpath:db/migration,classpath:db/notification-test'
-    }
 }

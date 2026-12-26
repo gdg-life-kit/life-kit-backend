@@ -22,6 +22,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -29,22 +30,26 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+@DirtiesContext
 @SpringBootTest(properties = {
-        "spring.flyway.locations=classpath:db/migration",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///notification_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/notification/references.sql", "file:db/pending/create_notifications.sql"})
 @Sql(statements = {
         """
         INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
         VALUES (1, 'u_a', '테스트A', 'dummy-a', 'GENERAL', NOW(), NOW()),
                (2, 'u_b', '테스트B', 'dummy-b', 'GENERAL', NOW(), NOW());
         """,
-        "INSERT INTO delegations VALUES (3, 'dl_a', 2, 1, 'PENDING')",
-        "INSERT INTO handovers VALUES (4, 'ho_a', 1)"
+        """
+        INSERT INTO delegations (id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
+        VALUES (3, 'dl_a', 2, 1, 'delegate', 'PENDING', NOW(), NOW())
+        """,
+        """
+        INSERT INTO handovers (id, public_id, owner_id, initiated_by, handover_type, situation)
+        VALUES (4, 'ho_a', 1, 1, 'SELF', 'EMERGENCY')
+        """
 })
 class NotificationHttpTest {
 

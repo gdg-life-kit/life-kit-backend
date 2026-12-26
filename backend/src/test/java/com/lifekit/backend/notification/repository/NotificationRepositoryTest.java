@@ -14,36 +14,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
+// 클래스별 jdbc:tc 컨테이너가 다음 테스트까지 누적되지 않게 커넥션 풀을 닫는다.
+@DirtiesContext
 @SpringBootTest
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "CREATE TABLE delegations (id BIGINT PRIMARY KEY, public_id VARCHAR(64) NOT NULL)",
-        "CREATE TABLE handovers (id BIGINT PRIMARY KEY, public_id VARCHAR(64) NOT NULL)",
-        "CREATE TABLE task_templates (id BIGINT PRIMARY KEY, public_id VARCHAR(64) NOT NULL)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_notifications.sql")
-@Sql(statements = {
-        """
-        INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
-        VALUES (1, 'u_a', '회원A', 'dummy-a', 'GENERAL', NOW(), NOW()),
-               (2, 'u_b', '회원B', 'dummy-b', 'GENERAL', NOW(), NOW());
-        """,
-        "INSERT INTO delegations VALUES (3, 'dl_example')",
-        "INSERT INTO handovers VALUES (4, 'ho_example')",
-        "INSERT INTO task_templates VALUES (5, 'tk_example')"
-})
+@Sql("/notification/references.sql")
 class NotificationRepositoryTest {
 
-    // V1 회원 테이블 외에 아직 병합되지 않은 참조 테이블은 일회용 MySQL에서만 만든다.
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///notifications");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
