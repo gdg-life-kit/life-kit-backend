@@ -4,13 +4,13 @@
 
 ## 실행 환경
 
-JDK 25와 Docker가 필요하다. #44의 backend에서 아래 명령으로 #54와의 업무 조회 연동을 확인한다. workBackend는 #54의 backend 경로로 바꾼다. 토큰 검증과 보안 필터는 main 구현을 사용한다.
+JDK 25와 Docker가 필요하다. backend의 기본 빌드에 업무 상세 조회와 열람 기록 연동 테스트가 포함된다. 해당 테스트만 확인하려면 아래 명령을 사용한다.
 
 ```powershell
-.\gradlew.bat -I gradle/work-access-integration.gradle '-PworkBackend=../../life-kit-backend-task-work-54/backend' test --tests '*WorkAccessIntegrationTest'
+.\gradlew.bat test --tests '*WorkAccessIntegrationTest'
 ```
 
-동시성 검증은 #44와 PR #26의 대리인 연결 및 인증 변경, #54 조회·복호화, #60 인계 종료·연결 해제 리스너를 함께 구성한 별도 사본의 backend에서 실행한다. 중복 인터페이스는 한 번만 포함하고 DEL-04의 회원 인증과 예외 매핑을 유지한다.
+동시성 검증은 #44와 PR #26의 대리인 연결 및 인증 변경, #60 인계 종료·연결 해제 리스너를 함께 구성한 별도 사본의 backend에서 실행한다. 중복 인터페이스는 한 번만 포함하고 DEL-04의 회원 인증과 예외 매핑을 유지한다.
 
 ```powershell
 .\gradlew.bat -I src/accessConcurrencyTest/access.gradle accessConcurrencyTest --max-workers=1
