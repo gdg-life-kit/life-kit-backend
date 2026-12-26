@@ -17,26 +17,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///preview_status",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "lifekit.rate-limit.limits.link-01=5"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/preview-status/references.sql", "/preview-status/extend.sql",
-        "/preview-status/create_task_access_tokens.sql", "/preview-status/create_idempotency_keys.sql",
-        "/preview-status/create_access_logs.sql", "/preview-status/create_notification_settings.sql",
-        "/preview-status/create_notifications.sql"
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/link/participants.sql")
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Sql(statements = {
         "DELETE FROM notifications", "DELETE FROM access_logs", "DELETE FROM idempotency_keys",
         "DELETE FROM task_progress_logs", "DELETE FROM task_access_tokens", "DELETE FROM handover_task_fields",
@@ -55,15 +51,13 @@ class PreviewStatusIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired TaskAccessTokenService tokens;
     @MockitoBean SnapshotDecryptor decryptor;
-    private MockMvc mvc;
+    @Autowired MockMvc mvc;
     private IssuedToken first;
     private IssuedToken second;
     private final LocalDateTime deadline = LocalDate.now(ZoneOffset.UTC).plusDays(1).atTime(15, 0);
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        // 요청별 트랜잭션을 실제로 커밋한다. #14 필터는 제외하고 #29 인터셉터부터 실행한다.
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void prepare() {
         when(decryptor.decrypt(any())).thenReturn(new SharedField("공개 항목", "가상 값"));
         first = issue(1);
         second = issue(2);
@@ -75,7 +69,7 @@ class PreviewStatusIntegrationTest {
                                             title, status, share_until)
                 VALUES (?, ?, 1, ?, ?, 'PENDING', ?)
                 """, id, "rq_" + id, id, "업무" + id, deadline);
-        jdbc.update("INSERT INTO handover_task_fields VALUES (?, ?, ?, 'encoded-label', 'encoded-value')",
+        jdbc.update("INSERT INTO handover_task_fields(id, handover_task_id, snapshot_uid, label_ciphertext, value_ciphertext) VALUES (?, ?, ?, 'encoded-label', 'encoded-value')",
                 id, id, "field-" + id);
         return tokens.issue(id, deadline);
     }

@@ -1,50 +1,20 @@
-// 선행 PR 병합 전 실제 LINK-02·04의 결과를 LINK-01로 조회할 때만 사용한다.
+// LINK-02·04 정식 병합 전 미반영 구현만 테스트에서 함께 컴파일한다.
 rootProject { project ->
     project.plugins.withId('java') {
         def base = 'com/lifekit/backend'
-        def backend = { name -> project.file(project.property(name + 'Backend')) }
-        // 토큰 인터셉터가 기존 단독 HTTP 테스트의 인증 대역과 섞이지 않게 한다.
-        def suite = project.sourceSets.create('previewStatusIntegrationTest')
-        suite.compileClasspath = project.sourceSets.main.output + project.sourceSets.test.compileClasspath
-        suite.runtimeClasspath = suite.output + project.sourceSets.main.output + project.configurations.testRuntimeClasspath
-        project.tasks.named(suite.compileJavaTaskName) {
-            options.annotationProcessorPath = project.configurations.testAnnotationProcessor
-            source project.fileTree("${backend('link')}/src/main/java") {
-                include "${base}/tasklink/**/*.java", '**/EndLinkRevoker.java', '**/WorkTokenResolver.java'
+        def decision = project.file(project.property('decisionBackend'))
+        def progress = project.file(project.property('progressBackend'))
+        project.sourceSets.test.java.srcDir 'src/previewStatusIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${decision}/src/main/java") {
+                include "${base}/decision/**/*.java"
+                exclude '**/Decision.java', '**/DecisionAuthorizer.java', '**/DecisionRateLimiter.java', '**/TaskRejectionNotifier.java'
             }
-            source project.fileTree("${backend('rate')}/src/main/java") {
-                include "${base}/ratelimit/*.java"
-                exclude '**/HandoverStartRateLimiter.java'
-            }
-            source project.fileTree("${backend('decision')}/src/main/java") { include "${base}/decision/**/*.java" }
-            source project.fileTree("${backend('progress')}/src/main/java") {
+            source project.fileTree("${progress}/src/main/java") {
                 include "${base}/progress/**/*.java", "${base}/work/**/*.java"
-            }
-            source project.fileTree("${backend('keys')}/src/main/java") {
-                include "${base}/idempotency/**/*.java", "${base}/handover/**/*.java"
-                exclude "${base}/idempotency/web/**"
-            }
-            source project.fileTree("${backend('notification')}/src/main/java") {
-                include "${base}/notification/**/*.java", '**/ExpiryReminderWriter.java', '**/SmsDeliveryFailed.java'
-                exclude "${base}/notification/web/**"
+                exclude '**/ProgressRequest.java', '**/ProgressAuthorizer.java', '**/ProgressException.java',
+                        '**/ProgressIdempotency.java', '**/ProgressRateLimiter.java'
             }
         }
-        project.tasks.named(suite.processResourcesTaskName) {
-            from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql") { into 'preview-status' }
-            ['link', 'keys', 'access', 'notification'].each { name ->
-                from("${backend(name)}/db/pending") {
-                    include 'create_task_access_tokens.sql', 'create_idempotency_keys.sql', 'create_access_logs.sql',
-                            'create_notification_settings.sql', 'create_notifications.sql'
-                    into 'preview-status'
-                }
-            }
-        }
-        def integration = project.tasks.register('previewStatusIntegrationTest', org.gradle.api.tasks.testing.Test) {
-            useJUnitPlatform()
-            testClassesDirs = suite.output.classesDirs
-            classpath = suite.runtimeClasspath
-            shouldRunAfter project.tasks.named('test')
-        }
-        project.tasks.named('check') { dependsOn integration }
     }
 }

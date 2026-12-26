@@ -37,7 +37,7 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///preview_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/preview/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/link/participants.sql")
 class TaskPreviewHttpTest {
 
     private static final String PATH = "/api/v1/guest/request";
@@ -72,13 +72,13 @@ class TaskPreviewHttpTest {
         jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("DELETE FROM handover_tasks");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                VALUES (1, 'rq_a', 1, '첫 업무', 'PENDING', '2027-01-24 15:00:00'),
-                       (2, 'rq_b', 1, '둘째 업무', 'ACCEPTED', '2027-01-24 15:00:00')
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (1, 'rq_a', 1, 1, '첫 업무', 'PENDING', '2027-01-24 15:00:00'),
+                       (2, 'rq_b', 1, 2, '둘째 업무', 'ACCEPTED', '2027-01-24 15:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO task_access_tokens VALUES
-                (31, 1, '2027-01-24 14:50:00', NULL), (32, 2, '2027-01-24 15:00:00', NULL)
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at) VALUES
+                (31, 1, SHA2(UUID(),256), '2027-01-01', '2027-01-24 14:50:00'), (32, 2, SHA2(UUID(),256), '2027-01-01', '2027-01-24 15:00:00')
                 """);
     }
 
