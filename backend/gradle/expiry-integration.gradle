@@ -6,6 +6,9 @@ rootProject { project ->
         project.tasks.named('compileTestJava') {
             source project.fileTree("${sms}/src/main/java") {
                 include 'com/lifekit/backend/sms/**/*.java', 'com/lifekit/backend/tasklink/**/*.java'
+                // #32의 SOLAPI 설정을 컴파일하는 데 필요한 인증 타입만 포함한다.
+                include 'com/lifekit/backend/auth/service/AuthException.java',
+                        'com/lifekit/backend/auth/service/VerificationSmsSender.java'
             }
         }
     }

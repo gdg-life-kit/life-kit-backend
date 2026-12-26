@@ -58,8 +58,12 @@ class ExpiryDeliveryIntegrationTest {
         }
     }
 
-    private void expire(long taskId) {
+    private void moveShareDeadlineToPast(long taskId) {
         jdbc.update("UPDATE handover_tasks SET share_until=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", taskId);
+    }
+
+    private void expire(long taskId) {
+        moveShareDeadlineToPast(taskId);
         processor.expireTasks(expiry.currentPolicy());
     }
 
@@ -121,14 +125,18 @@ class ExpiryDeliveryIntegrationTest {
     @Test
     void dispatchGuardBlocksLateRetryEvenBeforeNextExpirySweep() {
         long id = sms.enqueue(1, "dummy");
-        assertThat(sms.dispatch(id, (attempt, task, phone, token) -> {
-            expire(task);
-            return new SmsSender.Rejected(TEMPORARY);
-        })).isTrue();
-        // 다음 스케줄 실행 전에 재시도 시각이 도래한 경우를 재현한다.
-        jdbc.update("UPDATE sms_messages SET next_retry_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", id);
+        assertThat(sms.dispatch(id, (attempt, task, phone, token) ->
+                new SmsSender.Rejected(TEMPORARY))).isTrue();
+        assertThat(messages.findById(id).orElseThrow().getNextRetryAt()).isNotNull();
+
+        // 재시도 예약 후 공유 기한만 지났다. 만료 처리기보다 발송기가 먼저 실행되는 상황이다.
+        moveShareDeadlineToPast(1);
+        assertThat(jdbc.update("UPDATE sms_messages SET next_retry_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=?", id))
+                .isEqualTo(1);
         assertThat(sms.dispatch(id, (attempt, task, phone, token) -> { throw new AssertionError(); })).isFalse();
-        assertThat(messages.findById(id).orElseThrow().getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);
+        var stopped = messages.findById(id).orElseThrow();
+        assertThat(stopped.getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);
+        assertThat(stopped.getNextRetryAt()).isNull();
         assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
     }
 }
