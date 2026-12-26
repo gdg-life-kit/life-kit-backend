@@ -44,11 +44,11 @@ import org.springframework.web.context.WebApplicationContext;
         """,
         """
         INSERT INTO delegations (id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
-        VALUES (3, 'dl_a', 2, 1, 'delegate', 'PENDING', NOW(), NOW())
+        VALUES (3, 'dl_a', 2, 1, 'delegate', 'PENDING', NOW(), NOW());
         """,
         """
         INSERT INTO handovers (id, public_id, owner_id, initiated_by, handover_type, situation)
-        VALUES (4, 'ho_a', 1, 1, 'SELF', 'EMERGENCY')
+        VALUES (4, 'ho_a', 1, 1, 'SELF', 'EMERGENCY');
         """
 })
 class NotificationHttpTest {
@@ -63,7 +63,7 @@ class NotificationHttpTest {
 
     @BeforeEach
     void setup(@Autowired WebApplicationContext context) {
-        // #14의 서명 검증·세션 필터는 별도로 통합한다. 여기서는 MVC부터 실제 MySQL 저장까지 검증한다.
+        // 실제 JWT와 세션 회수는 NotificationJwtTest에서 검증하고 여기서는 MVC와 DB 동작을 분리해 확인한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
     }
 
