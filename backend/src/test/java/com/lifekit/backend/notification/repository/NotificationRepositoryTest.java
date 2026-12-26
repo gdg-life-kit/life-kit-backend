@@ -3,9 +3,11 @@ package com.lifekit.backend.notification.repository;
 import static com.lifekit.backend.notification.entity.NotificationType.*;
 import static org.assertj.core.api.Assertions.*;
 
+import com.lifekit.backend.notification.NotificationTestCleanup;
 import com.lifekit.backend.notification.dto.Notifications;
 import com.lifekit.backend.notification.entity.Notification;
 import com.lifekit.backend.notification.service.NotificationService;
+import com.lifekit.backend.user.repository.UserRepository;
 import java.time.LocalDateTime;
 import java.util.NoSuchElementException;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,22 @@ class NotificationRepositoryTest {
     @Autowired NotificationRepository repository;
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper mapper;
+
+    @Test
+    void cleanupReleasesDelegationReferenceAndKeepsOtherRecipients(
+            @Autowired UserRepository users) {
+        service.create("invite", 1, DELEGATION_INVITED, "지정 요청", "내용", 3L, null, null);
+        String unrelated = service.create("other", 2, DELIVERY_FAILED, "발송 실패", "내용", null, 4L, 5L);
+        var participant = users.findById(1L).orElseThrow();
+
+        NotificationTestCleanup.deleteFor(jdbc, null, participant);
+        NotificationTestCleanup.deleteFor(jdbc, participant);
+
+        assertThat(jdbc.update("DELETE FROM delegations WHERE id = 3")).isOne();
+        assertThat(service.inbox(1).items()).isEmpty();
+        assertThat(service.inbox(2).items()).extracting(Notifications.Item::notificationId)
+                .containsExactly(unrelated);
+    }
 
     @Test
     void sortsByTimeThenIdAndReturnsOnlyMemberNotifications() {
