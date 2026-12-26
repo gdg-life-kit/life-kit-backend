@@ -48,6 +48,10 @@ public class SecurityConfig {
                         withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations/*/decision"),
                         withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations/*/verify"),
                         withDefaults().matcher(HttpMethod.DELETE, "/api/v1/delegations/*")))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(
+                        withDefaults().matcher(HttpMethod.POST, "/api/v1/me/tasks"),
+                        withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/tasks/*"),
+                        withDefaults().matcher(HttpMethod.DELETE, "/api/v1/me/tasks/*")))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -85,6 +89,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/delegations/*/decision").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/delegations/*/verify").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/delegations/*").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/me/tasks").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/me/tasks").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/me/tasks/*").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/me/tasks/*").authenticated()
                         .anyRequest()
                         .denyAll())
                 .exceptionHandling(exception -> exception
