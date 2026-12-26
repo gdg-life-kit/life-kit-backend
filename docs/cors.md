@@ -106,22 +106,23 @@ const response = await fetch(`${apiBase}/auth/login`, {
 기본 CI는 두 허용 출처에서 NOTI-01과 LINK-01의 Authorization 사전 요청을 확인한다.
 기본 LoginCorsIntegrationTest는 실제 HTTP에서 동일 회원의 두 세션을 발급한다. 비허용 출처의 로그아웃은 403이며 세션을 유지한다. 허용 출처의 로그아웃은 204이고 회수된 JWT의 재사용은 401이다. 다른 세션은 계속 조회할 수 있다.
 
-알림과 문자 링크는 선행 PR을 선택적으로 연결한 아래 테스트에서 확인한다. JDK 25와 Docker가 필요하다.
-각 경로는 해당 브랜치의 backend 폴더로 바꾼다. 기본 빌드와 같은 디렉터리에서 동시에 실행하지 않는다.
+회원 인증, 알림, 문자 토큰과 요청 제한은 현재 브랜치의 구현을 사용한다. 아직 병합되지 않은 업무 API와 멱등성 코드는 아래 테스트 실행 시에만 지정한다.
+JDK 25와 Docker가 필요하다. 각 경로를 해당 브랜치의 backend 폴더로 바꾸고, 기본 빌드와 같은 디렉터리에서는 한 번에 하나씩 실행한다.
 
-| Gradle 속성 | 테스트에서 사용하는 코드 |
+| 검증 범위 | 추가로 필요한 작업 트리 |
 |---|---|
-| securityBackend (#73) | 회원·문자 링크 필터 체인 |
-| notificationBackend (#27) | 회원 알림 조회 |
-| linkBackend (#29) | 업무 토큰 발급·인증 |
-| previewBackend (#52) | 업무 요청 요약 조회 |
-| rateBackend (#46) | 링크별 요청 제한 및 대기 시간 |
+| HAND-02 회원 제한 및 CORS 사전 요청 | #64 시작, #40 멱등성 |
+| LINK-01·02·04 토큰별 제한 및 유효하지 않은 링크의 IP별 제한 | #40 멱등성, #52 요약, #48 결정, #50 진행 |
+| 실제 HTTP에서 JWT·문자 링크 교차 사용과 CORS 응답 | #52 요약 |
 
 ```powershell
-.\gradlew.bat test --tests '*CorsAuthIntegrationTest' -I gradle/cors-auth-integration.gradle '-PsecurityBackend=../../life-kit-backend-security-73/backend' '-PnotificationBackend=../../life-kit-backend-notifications-27/backend' '-PlinkBackend=../../life-kit-backend-task-link-29/backend' '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' '-PrateBackend=../../life-kit-backend-rate-limit-46/backend' --max-workers=2 --console=plain
+.\gradlew.bat test -I gradle/start-rate-integration.gradle '-PstartBackend=../../life-kit-backend-handover-start-64/backend' '-PkeysBackend=../../life-kit-backend-idempotency-40/backend' --tests '*HandoverStartRateIntegrationTest' --max-workers=1 --console=plain
+.\gradlew.bat test -I gradle/link-rate-integration.gradle '-PkeysBackend=../../life-kit-backend-idempotency-40/backend' '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' '-PdecisionBackend=../../life-kit-backend-task-decision-48/backend' '-PprogressBackend=../../life-kit-backend-task-progress-50/backend' --tests '*TaskLinkRateIntegrationTest' --max-workers=1 --console=plain
+.\gradlew.bat test -I gradle/cors-auth-integration.gradle '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' --tests '*CorsAuthIntegrationTest' --max-workers=1 --console=plain
 ```
 
-테스트는 dev 단독 프로필과 127.0.0.1의 임의 포트, MySQL Testcontainers를 사용한다. 정식 Flyway 마이그레이션이 테이블을 만들고 테스트는 가상 회원과 인계 데이터만 추가한다.
+앞의 두 테스트는 MockMvc와 실제 보안 필터를 사용한다. 인계 시작 테스트는 문자 예약을 DB에서 확인하며 발송기는 실행하지 않는다.
+마지막 HTTP 테스트는 dev 단독 프로필과 127.0.0.1의 임의 포트, MySQL Testcontainers를 사용한다. 정식 Flyway 마이그레이션이 테이블을 만들고 테스트는 가상 회원과 인계 데이터만 추가한다.
 실제 로그인 JWT를 #15의 검증기로 확인한다. 로그아웃 후 같은 JWT로 알림을 조회하면 401이며, 업무용 문자 링크는 별도로 유효하다. 실제 문자 발송이나 배포 서버 호출은 없다.
 
 - 허용된 출처에는 인증 성공(200), 토큰 교차 사용(401), 회수된 링크(410), 요청 제한(429) 응답 모두 해당 출처 하나만 반환한다. 쿠키와 자격 증명 허용 헤더는 없다.

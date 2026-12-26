@@ -5,24 +5,10 @@ rootProject { project ->
         def backend = { name -> project.file(project.property(name + 'Backend')) }
         project.sourceSets.test.java.srcDir 'src/corsAuthIntegrationTest/java'
         project.tasks.named('compileTestJava') {
-            source project.fileTree("${backend('security')}/src/main/java") {
-                include "${base}/global/config/HandoverSecurityConfig.java"
-            }
-            source project.fileTree("${backend('notification')}/src/main/java") {
-                include "${base}/notification/**/*.java", '**/TaskRejectionNotifier.java',
-                        '**/ExpiryReminderWriter.java', '**/SmsDeliveryFailed.java'
-            }
-            source project.fileTree("${backend('link')}/src/main/java") {
-                include "${base}/tasklink/**/*.java", '**/WorkTokenResolver.java',
-                        '**/DecisionAuthorizer.java', '**/Decision.java', '**/ProgressAuthorizer.java'
-                exclude '**/HandoverLinkRevoker.java'
-            }
+            // 회원 인증·알림·문자 링크·요청 제한은 현재 브랜치에서 제공한다.
             source project.fileTree("${backend('preview')}/src/main/java") {
                 include "${base}/preview/**/*.java"
-            }
-            source project.fileTree("${backend('rate')}/src/main/java") {
-                include "${base}/ratelimit/*.java", '**/DecisionRateLimiter.java', '**/ProgressRateLimiter.java'
-                exclude '**/HandoverStartRateLimiter.java'
+                exclude '**/PreviewAuthorizer.java', '**/PreviewRateLimiter.java'
             }
         }
     }
