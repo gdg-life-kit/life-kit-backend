@@ -756,6 +756,15 @@ class DelegationControllerTest {
 
     @AfterEach
     void cleanUp() {
+        if (owner != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", owner.getId());
+        }
+        if (delegate != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", delegate.getId());
+        }
+        if (outsider != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", outsider.getId());
+        }
         for (User user : new User[] {delegate, outsider}) {
             if (user != null) {
                 jdbcTemplate.update("DELETE FROM phone_verifications WHERE phone_number = ?", user.getPhoneNumber());

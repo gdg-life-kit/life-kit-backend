@@ -38,6 +38,10 @@ public interface PhoneVerificationRepository
             VerificationPurpose purpose
     );
 
+    @org.springframework.data.jpa.repository.Query(
+            "select v.phoneNumber from PhoneVerification v where v.proofTokenHash = :hash")
+    Optional<String> findPhoneForProof(String hash);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<PhoneVerification> findByProofTokenHash(
             String proofTokenHash
