@@ -12,6 +12,8 @@ import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -48,8 +50,10 @@ public class TaskShareSetting {
     }
 
     public void updateShareUntil(LocalDateTime shareUntil) {
-        this.shareUntil = shareUntil;
-        this.expiryNotifiedAt = null;
+        if (!Objects.equals(this.shareUntil, shareUntil)) {
+            this.shareUntil = shareUntil;
+            this.expiryNotifiedAt = null;
+        }
         this.updatedAt = now();
     }
 

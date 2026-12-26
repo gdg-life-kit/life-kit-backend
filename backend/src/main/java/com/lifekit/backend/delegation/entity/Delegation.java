@@ -82,6 +82,18 @@ public class Delegation {
         this.updatedAt = this.createdAt;
     }
 
+    public void awaitVerification() {
+        respond(DelegationStatus.PENDING_VERIFICATION);
+    }
+
+    public void confirm() {
+        if (status != DelegationStatus.PENDING_VERIFICATION) {
+            throw new IllegalStateException("인증 대기 상태가 아닙니다.");
+        }
+        status = DelegationStatus.ACTIVE;
+        updatedAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+    }
+
     public void accept() {
         respond(DelegationStatus.ACTIVE);
     }

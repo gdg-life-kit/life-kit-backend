@@ -91,10 +91,11 @@ public class DelegateAuthService {
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
+        verification.bind(user.getId(), null);
         saveConsent(user.getId(), "TERMS", termsVersion, now);
         saveConsent(user.getId(), "PRIVACY", privacyVersion, now);
 
-        Jwt jwt = jwtTokenService.issue(user.getPublicId());
+        Jwt jwt = jwtTokenService.issue(user);
 
         ProfileResponse member = new ProfileResponse(
                 user.getPublicId(),

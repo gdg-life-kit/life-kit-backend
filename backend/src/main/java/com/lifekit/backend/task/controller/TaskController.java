@@ -1,6 +1,8 @@
 package com.lifekit.backend.task.controller;
 
 import com.lifekit.backend.task.dto.TaskListResponse;
+import com.lifekit.backend.task.dto.TaskPermissionRequest;
+import com.lifekit.backend.task.dto.TaskPermissionResponse;
 import com.lifekit.backend.task.dto.TaskRequest;
 import com.lifekit.backend.task.dto.TaskResponse;
 import com.lifekit.backend.task.service.TaskService;
@@ -57,6 +59,16 @@ public class TaskController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(taskService.update(jwt.getSubject(), taskId, request));
+    }
+
+    @PutMapping("/{taskId}/delegate-permission")
+    public ResponseEntity<TaskPermissionResponse> setPermission(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String taskId,
+            @Valid @RequestBody TaskPermissionRequest request) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(taskService.setPermission(jwt.getSubject(), taskId, request));
     }
 
     @DeleteMapping("/{taskId}")

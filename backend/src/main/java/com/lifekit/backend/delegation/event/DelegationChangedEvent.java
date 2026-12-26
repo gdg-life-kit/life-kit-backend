@@ -7,4 +7,5 @@ public record DelegationChangedEvent(
         String delegationPublicId,
         Long ownerId,
         Long delegateId,
-        DelegationStatus status) {}
+        DelegationStatus status,
+        Long actorId) {}
