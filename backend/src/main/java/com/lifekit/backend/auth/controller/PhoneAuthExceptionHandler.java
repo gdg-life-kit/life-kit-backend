@@ -4,6 +4,7 @@ package com.lifekit.backend.auth.controller;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.delegation.controller.DelegationController;
 import com.lifekit.backend.task.controller.TaskController;
+import com.lifekit.backend.home.controller.HomeController;
 import com.lifekit.backend.life.controller.LifeEntryController;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +26,7 @@ import org.springframework.web.method.HandlerMethod;
                 DelegateAuthController.class,
                 DelegationController.class,
                 TaskController.class,
+                HomeController.class,
                 LifeEntryController.class,
                 MemberSessionController.class,
                 LoginController.class
