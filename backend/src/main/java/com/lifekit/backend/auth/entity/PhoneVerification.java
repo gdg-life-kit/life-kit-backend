@@ -37,6 +37,14 @@ public class PhoneVerification {
     @Column(nullable = false, length = 20)
     private VerificationPurpose purpose;
 
+    // 대리인 확인(#26)과 독립적으로 회원 관리 증표를 요청한 계정에 귀속한다.
+    @Column(name = "account_user_id")
+    private Long accountUserId;
+
+    public void bindAccount(Long userId) {
+        accountUserId = userId;
+    }
+
     @Column(name = "code_hash")
     private String codeHash;
 

@@ -661,6 +661,15 @@ class TaskControllerTest {
                     WHERE phone_number = ? AND purpose = 'DELEGATION_CONFIRM'
                     """, delegate.getPhoneNumber());
         }
+        if (owner != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", owner.getId());
+        }
+        if (delegate != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", delegate.getId());
+        }
+        if (outsider != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", outsider.getId());
+        }
         cleanUser(owner);
         cleanUser(outsider);
         cleanUser(delegate);

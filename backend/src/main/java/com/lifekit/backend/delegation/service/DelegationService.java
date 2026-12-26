@@ -32,6 +32,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -193,7 +194,7 @@ public class DelegationService {
         return toResponse(delegation, member);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revoke(String userId, String delegationId) {
 
         User member = getActiveMember(userId);
@@ -206,6 +207,9 @@ public class DelegationService {
             return;
         }
 
+        // Lock order matches DEL-06: delegation first, verification second.
+        verifications.invalidateUnusedConfirmation(
+                delegation.getId(), delegation.getDelegate().getId());
         delegation.revoke();
 
         publishEvent(delegation, member.getId());

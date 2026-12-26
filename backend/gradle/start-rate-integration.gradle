@@ -1,0 +1,19 @@
+// #64·#40 병합 전까지 시작과 멱등성 코드만 외부에서 가져온다. 인증·문자·스키마는 현재 브랜치를 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def base = 'com/lifekit/backend'
+        def start = project.file(project.property('startBackend'))
+        def keys = project.file(project.property('keysBackend'))
+        project.sourceSets.test.java.srcDir 'src/startRateIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            source project.fileTree("${start}/src/main/java") {
+                include "${base}/handover/start/**/*.java"
+                exclude '**/StartRateLimiter.java', '**/StartException.java', '**/TaskSmsQueue.java'
+            }
+            source project.fileTree("${keys}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/end/**/*.java", "${base}/progress/**/*.java"
+                exclude "${base}/idempotency/web/**"
+            }
+        }
+    }
+}
