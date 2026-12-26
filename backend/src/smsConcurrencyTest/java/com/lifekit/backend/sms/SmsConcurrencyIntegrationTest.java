@@ -24,8 +24,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///sms_concurrency",
-        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b"
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 class SmsConcurrencyIntegrationTest {
 

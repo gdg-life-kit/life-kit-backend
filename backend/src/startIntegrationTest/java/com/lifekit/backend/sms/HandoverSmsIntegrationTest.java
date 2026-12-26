@@ -29,17 +29,7 @@ import org.springframework.test.context.jdbc.Sql;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///start_sms",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE handover_tasks ADD COLUMN access_revoked_at DATETIME(6)",
-        "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/start/create_idempotency_keys.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
-})
-@Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/start/data.sql")
+@Sql("/sms/start.sql")
 class HandoverSmsIntegrationTest {
 
     @Autowired HandoverStartService handovers;

@@ -4,7 +4,6 @@ import static com.lifekit.backend.sms.entity.SmsMessage.Failure.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.lifekit.backend.handover.end.service.EndLinkRevoker;
 import com.lifekit.backend.handover.end.service.HandoverEndException;
 import com.lifekit.backend.handover.end.service.HandoverEndService;
 import com.lifekit.backend.handover.start.dto.StartInput;
@@ -14,9 +13,7 @@ import com.lifekit.backend.handover.start.service.StartRateLimiter;
 import com.lifekit.backend.sms.sender.SmsSender;
 import com.lifekit.backend.sms.service.SmsDeliveryFailed;
 import com.lifekit.backend.sms.service.SmsMessageService;
-import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,31 +30,16 @@ import org.springframework.test.context.jdbc.Sql;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @RecordApplicationEvents
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE handovers ADD ended_at DATETIME(6), ADD ended_by BIGINT",
-        "ALTER TABLE handover_tasks ADD access_revoked_at DATETIME(6), ADD version BIGINT NOT NULL DEFAULT 0",
-        // #64의 열 목록 없는 INSERT는 세 열만 채운다. #60 전용 열은 명시적으로 조회·갱신한다.
-        "ALTER TABLE task_share_settings ADD expiry_notified_at DATETIME(6) INVISIBLE, ADD updated_at DATETIME(6) INVISIBLE",
-        "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/start/create_idempotency_keys.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
-})
-@Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/start/data.sql")
+@Sql("/sms/start.sql")
 class HandoverEndSmsIntegrationTest {
 
     @Autowired HandoverStartService starts;
     @Autowired HandoverEndService ends;
     @Autowired SmsMessageService sms;
-    @Autowired TaskAccessTokenService tokens;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
     @MockitoBean StartRateLimiter limiter;
     @MockitoBean SnapshotCipher cipher;
-    @MockitoBean EndLinkRevoker links;
 
     private final String key = UUID.randomUUID().toString();
     private String handover;
@@ -67,16 +49,6 @@ class HandoverEndSmsIntegrationTest {
     void prepare() {
         jdbc.update("UPDATE task_share_settings SET share_until = UTC_TIMESTAMP(6) + INTERVAL 1 DAY");
         when(cipher.reencrypt(anyLong(), any(), anyString())).thenReturn(new SnapshotCipher.Encrypted("label", "value"));
-        // #29의 종료 어댑터가 병합되기 전까지 테스트에서 업무 ID를 조회해 실제 회수 서비스를 호출한다.
-        doAnswer(call -> {
-            long id = call.getArgument(0);
-            var tasks = jdbc.queryForList("""
-                    SELECT t.id FROM handover_tasks t JOIN handover_recipients r ON r.id=t.handover_recipient_id
-                    WHERE r.handover_id=?
-                    """, Long.class, id);
-            tokens.revokeForTasks(Set.copyOf(tasks));
-            return null;
-        }).when(links).revokeAll(anyLong(), any());
         handover = starts.start(2, "dl_A", UUID.randomUUID().toString(),
                 new StartInput(3, List.of("tk_31", "tk_32", "tk_33"))).handoverId();
         ids = sms.dueIds(10);
@@ -87,9 +59,19 @@ class HandoverEndSmsIntegrationTest {
     void endStopsOnlyTargetQueueAndPreservesDispatchHistoryOnReplay() {
         sms.dispatch(ids.get(0), (attempt, task, phone, token) -> new SmsSender.Rejected(TEMPORARY));
         sms.dispatch(ids.get(1), (attempt, task, phone, token) -> new SmsSender.Accepted(attempt.providerKey()));
-        jdbc.update("INSERT INTO handovers (public_id, owner_id, initiated_by, status) VALUES ('ho_other', 3, 3, 'ACTIVE')");
-        jdbc.update("INSERT INTO handover_recipients (handover_id) SELECT id FROM handovers WHERE owner_id=3");
-        jdbc.update("INSERT INTO handover_tasks (public_id, handover_recipient_id) SELECT 'rq_other', MAX(id) FROM handover_recipients");
+        jdbc.update("""
+                INSERT INTO handovers (public_id, owner_id, initiated_by, handover_type, situation)
+                VALUES ('ho_other', 3, 3, 'SELF', 'EMERGENCY')
+                """);
+        jdbc.update("""
+                INSERT INTO handover_recipients (handover_id, contact_id, recipient_name, recipient_phone_number)
+                SELECT id, 22, 'other', 'dummy' FROM handovers WHERE owner_id=3
+                """);
+        jdbc.update("""
+                INSERT INTO handover_tasks (public_id, handover_recipient_id, task_template_id, title, share_until)
+                SELECT 'rq_other', id, 34, 'other', UTC_TIMESTAMP(6) + INTERVAL 1 DAY
+                FROM handover_recipients WHERE contact_id=22
+                """);
         long other = sms.enqueue(jdbc.queryForObject("SELECT id FROM handover_tasks WHERE public_id='rq_other'", Long.class), "dummy");
 
         var result = ends.end(1, handover, key);

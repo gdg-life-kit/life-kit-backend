@@ -25,8 +25,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,11 +36,8 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -57,14 +52,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @RecordApplicationEvents
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/sms/references.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
 class SmsMessageServiceTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        // 회원 테스트 DB와 분리된 이 컨테이너는 아래 @Sql로 문자 테이블을 만든다.
-        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///sms");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }
@@ -83,27 +74,16 @@ class SmsMessageServiceTest {
 
     private static final Instant START = Instant.parse("2026-12-20T00:00:00Z");
 
-    private static final FileSystemResource SETTINGS = new FileSystemResource("db/pending/create_notification_settings.sql");
-    private static final FileSystemResource NOTIFICATIONS = new FileSystemResource("db/pending/create_notifications.sql");
-    private static final boolean WITH_NOTIFICATIONS = SETTINGS.exists() || NOTIFICATIONS.exists();
-
-    @BeforeAll
-    static void prepareNotifications(@Autowired DataSource dataSource) {
-        // #32 단독 실행에는 #27이 없다. 통합 시에는 두 DDL을 모두 적용해 누락도 검출한다.
-        if (WITH_NOTIFICATIONS) {
-            new ResourceDatabasePopulator(new ClassPathResource("sms/notification-references.sql"),
-                    SETTINGS, NOTIFICATIONS).execute(dataSource);
-        }
-    }
+    // V15·V16은 항상 적용된다. 알림 저장 검증은 #27 이벤트 처리 코드가 함께 있을 때 수행한다.
+    private static final boolean WITH_NOTIFICATIONS = org.springframework.util.ClassUtils.isPresent(
+            "com.lifekit.backend.notification.service.NotificationEventHandler", SmsMessageServiceTest.class.getClassLoader());
 
     @BeforeEach
     void resetFixtures() {
         when(clock.instant()).thenReturn(START);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
-        if (WITH_NOTIFICATIONS) {
-            jdbc.update("DELETE FROM notifications");
-            jdbc.update("DELETE FROM notification_settings");
-        }
+        jdbc.update("DELETE FROM notifications");
+        jdbc.update("DELETE FROM notification_settings");
         jdbc.update("DELETE FROM sms_messages");
         jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("UPDATE handovers SET status = 'ACTIVE'");

@@ -17,6 +17,26 @@
 
 `SolapiOtpIntegrationTest`는 전용 MySQL 테스트 DB와 루프백 HTTP 서버를 사용한다. 정상 접수부터 `POST /api/v1/auth/verifications`의 증표 발급까지, 공급자 장애 및 재발송 제한을 검증한다. 실발송 키는 필요하지 않다.
 
+## 실발송 없는 통합 테스트
+
+JDK 25와 Docker를 준비하고 `backend`에서 실행한다. 실발송 설정과 인증 정보는 전달하지 않는다.
+기본 빌드는 정식 Flyway 마이그레이션만 사용한다. V12와 V13을 별도 SQL로 중복 적용하지 않는다.
+
+인계 시작·종료와 링크 조회까지 검증하려면 아래 속성에 각 브랜치의 `backend` 폴더를 지정한다.
+#29의 토큰 회수와 #73의 필터 체인을 포함하며 업무 요청은 로컬 모의 발송기를 사용한다.
+
+```powershell
+.\gradlew.bat test -I gradle/start-integration.gradle `
+    "-PstartBackend=<#64 경로>" "-PkeysBackend=<#40 경로>" "-PendBackend=<#60 경로>" `
+    "-PlinkBackend=<#29 경로>" "-PsecurityBackend=<#73 경로>" `
+    "-PpreviewBackend=<#52 경로>" "-PrateBackend=<#46 경로>" `
+    --tests '*SmsIntegrationTest' --tests '*SmsPreviewIntegrationTest'
+```
+
+#42의 만료 처리와 #60의 종료 서비스 및 관련 의존성이 포함된 별도 통합 사본에서
+`./gradlew -I src/smsConcurrencyTest/concurrency.gradle smsConcurrencyTest`로 발송 중 종료와 만료를 검증한다.
+#27의 알림 처리기가 포함되면 `SmsMessageServiceTest`에서 최종 실패 알림의 저장 결과도 확인한다.
+
 ## 수동으로 본인에게 LMS 한 건 보내기
 
 1. #32 작업 공간의 backend를 IntelliJ에서 열고 Gradle 동기화를 마친다.

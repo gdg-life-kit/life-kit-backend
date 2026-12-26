@@ -35,7 +35,6 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testCompileOnly 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
@@ -43,23 +42,4 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
-}
-
-// #21 통합 전에는 회원 테스트의 빈 로컬 DB에도 SMS 엔티티 검증용 스키마가 필요하다.
-// 운영 리소스와 별도 Testcontainers의 @Sql에는 적용하지 않는다.
-def smsTestDb = System.getenv('TEST_DB_URL')
-if (smsTestDb ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):[0-9]+\/life_kit_test(\?.*)?/ &&
-        smsTestDb == System.getenv('DB_URL') && !System.getenv('SPRING_DATASOURCE_URL') &&
-        !System.getenv('SPRING_FLYWAY_URL') && !providers.gradleProperty('backendBPending').isPresent() &&
-        !providers.gradleProperty('handoverMigrations').isPresent()) {
-    tasks.named('processTestResources') {
-        into('db/sms-test') {
-            from('src/test/resources/sms/references.sql') { rename { 'V1300__test_sms_references.sql' } }
-            from('db/pending/create_task_access_tokens.sql') { rename { 'V1301__test_task_access_tokens.sql' } }
-            from('db/pending/create_sms_messages.sql') { rename { 'V1302__test_sms_messages.sql' } }
-        }
-    }
-    tasks.named('test') {
-        systemProperty 'spring.flyway.locations', 'classpath:db/migration,classpath:db/sms-test'
-    }
 }

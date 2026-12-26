@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.web.FilterChainProxy;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -37,14 +38,7 @@ import org.springframework.web.context.WebApplicationContext;
 })
 @Import(SmsTokenTestConfiguration.class)
 @ActiveProfiles("test")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/sms/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"
-}, statements = {
-        "ALTER TABLE handover_tasks ADD public_id VARCHAR(64), ADD title VARCHAR(50)",
-        "INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) "
-                + "VALUES (11, 'owner', '소유자', 'dummy-owner', 'GENERAL', NOW(), NOW())"
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/sms/references.sql")
 class SmsPreviewIntegrationTest {
 
     private static final Instant START = Instant.parse("2027-01-01T00:00:00Z");
@@ -58,8 +52,8 @@ class SmsPreviewIntegrationTest {
     private TaskRequestSmsComposer.Message delivered;
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void prepare(@Autowired WebApplicationContext context, @Autowired FilterChainProxy security) {
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(security).build();
         when(clock.instant()).thenReturn(START);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         jdbc.update("DELETE FROM sms_messages");
@@ -98,6 +92,14 @@ class SmsPreviewIntegrationTest {
     private ResultActions preview(String token) throws Exception {
         return mvc.perform(get("/api/v1/guest/request").header("Authorization", "Bearer " + token))
                 .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void deliveredLinkCannotAuthenticateMemberRequests() throws Exception {
+        String token = send(sms.enqueue(1, "dummy-a"));
+        mvc.perform(get("/api/v1/handovers").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        preview(token).andExpect(status().isOk());
     }
 
     @Test
