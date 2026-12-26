@@ -16,6 +16,22 @@ REQUIRED = {
     "com.lifekit.backend.auth.service.LocalVerificationModeTest": 6,
     "com.lifekit.backend.auth.service.PhoneVerificationServiceTest": 2,
     "com.lifekit.backend.user.repository.UserRepositoryTest": 2,
+    "com.lifekit.backend.accesslog.AccessConcurrencyIntegrationTest": 4,
+    "com.lifekit.backend.expiry.ExpiryLinkIntegrationTest": 1,
+    "com.lifekit.backend.global.config.AccountBoundaryTest": 1,
+    "com.lifekit.backend.global.config.CorsAuthIntegrationTest": 2,
+    "com.lifekit.backend.idempotency.HandoverIdempotencyIntegrationTest": 8,
+    "com.lifekit.backend.progress.StartSnapshotIntegrationTest": 4,
+    "com.lifekit.backend.ratelimit.HandoverStartRateIntegrationTest": 7,
+    "com.lifekit.backend.ratelimit.TaskLinkRateIntegrationTest": 5,
+    "com.lifekit.backend.security.LinkBoundaryTest": 5,
+    "com.lifekit.backend.security.SessionBoundaryIntegrationTest": 6,
+    "com.lifekit.backend.sms.HandoverEndSmsIntegrationTest": 4,
+    "com.lifekit.backend.sms.HandoverSmsIntegrationTest": 4,
+    "com.lifekit.backend.sms.SmsConcurrencyIntegrationTest": 10,
+    "com.lifekit.backend.sms.SmsPreviewIntegrationTest": 5,
+    "com.lifekit.backend.swagger.SwaggerGuestIntegrationTest": 1,
+    "com.lifekit.backend.tasklink.HandoverEndLinkIntegrationTest": 4,
 }
 
 
