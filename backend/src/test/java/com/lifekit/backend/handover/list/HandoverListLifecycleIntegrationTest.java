@@ -27,23 +27,14 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///list_lifecycle",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/list-lifecycle/schema.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE handovers ADD ended_at DATETIME(6), ADD ended_by BIGINT",
-        "ALTER TABLE handover_tasks ADD access_revoked_at DATETIME(6), ADD version BIGINT NOT NULL DEFAULT 0",
-        "ALTER TABLE task_share_settings ADD expiry_notified_at DATETIME(6) INVISIBLE, ADD updated_at DATETIME(6) INVISIBLE",
-        "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/list-lifecycle/create_idempotency_keys.sql", "/list-lifecycle/create_task_access_tokens.sql",
-        "/list-lifecycle/create_sms_messages.sql"
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/participants.sql")
 @Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/list-lifecycle/data.sql")
+@Sql("/start/data.sql")
 class HandoverListLifecycleIntegrationTest {
 
     private static final String ROOT = "/api/v1/handovers";
@@ -60,13 +51,12 @@ class HandoverListLifecycleIntegrationTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(cipher.reencrypt(anyLong(), any(), anyString())).thenReturn(new SnapshotCipher.Encrypted("label", "value"));
         jdbc.update("UPDATE task_share_settings SET share_until = UTC_TIMESTAMP(6) + INTERVAL 1 DAY");
-        // #46의 회원별 한도가 다른 테스트에 영향을 주지 않도록 실행자 ID를 매번 새로 발급한다.
-        jdbc.update("DELETE FROM users");
+        // 매번 새 대리인 ID를 발급해 이전 요청의 제한 횟수와 분리한다.
+        jdbc.update("UPDATE users SET public_id='owner' WHERE id=1");
         jdbc.update("""
-                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) VALUES
-                (1, 'owner', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                (NULL, 'first', '대리인A', 'dummy-b', 'GENERAL', NOW(), NOW()),
-                (NULL, 'second', '대리인B', 'dummy-c', 'GENERAL', NOW(), NOW())
+                INSERT INTO users (public_id, name, phone_number, account_type, created_at, updated_at) VALUES
+                ('first', '대리인A', 'dummy-first', 'GENERAL', NOW(), NOW()),
+                ('second', '대리인B', 'dummy-second', 'GENERAL', NOW(), NOW())
                 """);
         jdbc.update("UPDATE delegations SET delegate_id = (SELECT id FROM users WHERE public_id='first') WHERE id=10");
         jdbc.update("UPDATE delegations SET delegate_id = (SELECT id FROM users WHERE public_id='second') WHERE id=11");
@@ -140,7 +130,9 @@ class HandoverListLifecycleIntegrationTest {
         end("second", old).andExpect(status().isForbidden());
         summary(items("first").get(0), old, "ACTIVE", "DELEGATE");
         end("owner", old).andExpect(status().isOk());
-        // 종료로 초기화된 공유 기한만 재설정하고 두 번째 연결에서 새 인계를 시작한다.
+        // 소유자에게 동시에 하나의 활성 연결만 존재하도록 기존 연결을 해제한다.
+        jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=10");
+        jdbc.update("UPDATE delegations SET status='ACTIVE' WHERE id=11");
         jdbc.update("UPDATE task_share_settings SET share_until=UTC_TIMESTAMP(6) + INTERVAL 2 DAY WHERE task_template_id=31");
         String current = created(start("second", "dl_B", UUID.randomUUID().toString()));
         var history = items("owner");
@@ -159,7 +151,8 @@ class HandoverListLifecycleIntegrationTest {
         jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=10");
         assertThat(items("first").size()).isZero();
         jdbc.update("""
-                INSERT INTO delegations SELECT 12, 'dl_C', owner_id, delegate_id, 'ACTIVE', settings_version
+                INSERT INTO delegations (id, public_id, owner_id, delegate_id, status, settings_version, delegate_name, created_at, updated_at)
+                SELECT 12, 'dl_C', owner_id, delegate_id, 'ACTIVE', settings_version, delegate_name, NOW(), NOW()
                 FROM delegations WHERE id=10
                 """);
         assertThat(items("first").size()).isZero();
