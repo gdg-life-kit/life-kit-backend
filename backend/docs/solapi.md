@@ -11,11 +11,13 @@
 
 회원 인증 API는 local 이외의 환경에서는 `VerificationSmsSender.Live`가 등록되어야 인증번호 요청과 검증을 허용한다. 고정 인증번호는 기존과 같이 local 단독 프로필과 루프백 바인딩에서만 허용한다.
 
-`POST /api/v1/auth/challenges`는 DB 커밋 후 한 번 발송한다. 공급자 오류로 503을 반환해도 이미 요청 기록이 저장되어 있으므로 60초 내 재요청은 429로 차단된다. 번호와 목적별로 첫 요청부터 한 시간에 5회까지 허용한다. 두 제한이 겹치면 더 늦은 시각까지 기다린다.
+`POST /api/v1/auth/challenges`는 대상 번호에 한해 DB 커밋 후 한 번 발송한다. 공급자 오류로 503을 반환해도 이미 요청 기록이 저장되어 있으므로 60초 내 재요청은 429로 차단된다. 번호와 목적별로 첫 요청부터 한 시간에 5회까지 허용한다. 두 제한이 겹치면 더 늦은 시각까지 기다린다.
 
 프론트는 429 또는 503 응답의 `Retry-After` 헤더를 초 단위로 읽고, 그동안 재요청 버튼을 비활성화한다. 자동 재발송은 하지 않는다. 예를 들어 첫 요청 후 4분에 다섯 번째 문자를 요청하면 다음 요청까지 3,360초가 남는다.
 
-`SolapiOtpIntegrationTest`는 전용 MySQL 테스트 DB와 루프백 HTTP 서버를 사용한다. 정상 접수부터 `POST /api/v1/auth/verifications`의 증표 발급까지, 공급자 장애 및 재발송 제한을 검증한다. 실발송 키는 필요하지 않다.
+비밀번호 재설정(`PASSWORD_RESET`)은 활성 일반 회원의 기존 번호로 발송한다. 미가입·비밀번호 미설정 등 대상이 없는 경우에도 202와 동일한 재요청 제한을 적용하고 발송기는 호출하지 않는다. 전화번호 변경(`PHONE_CHANGE`)은 회원 JWT가 필요하며 새 번호가 수신 허용 목록에 있어야 한다.
+
+`SolapiOtpIntegrationTest`는 일회용 MySQL 8.4와 루프백 HTTP 서버를 사용한다. 가입·비밀번호 재설정·번호 변경과 기존 JWT 무효화, 공급자 장애 및 재발송 제한을 검증한다. 실발송 키는 필요하지 않다.
 
 ## 실발송 없는 통합 테스트
 
@@ -23,12 +25,11 @@ JDK 25와 Docker를 준비하고 `backend`에서 실행한다. 실발송 설정�
 기본 빌드는 정식 Flyway 마이그레이션만 사용한다. V12와 V13을 별도 SQL로 중복 적용하지 않는다.
 
 인계 시작·종료와 링크 조회까지 검증하려면 아래 속성에 각 브랜치의 `backend` 폴더를 지정한다.
-#29의 토큰 회수와 #73의 필터 체인을 포함하며 업무 요청은 로컬 모의 발송기를 사용한다.
+main에 반영된 #29의 토큰 회수와 #73의 필터 체인을 사용하며 업무 요청은 로컬 모의 발송기를 사용한다.
 
 ```powershell
 .\gradlew.bat test -I gradle/start-integration.gradle `
     "-PstartBackend=<#64 경로>" "-PkeysBackend=<#40 경로>" "-PendBackend=<#60 경로>" `
-    "-PlinkBackend=<#29 경로>" "-PsecurityBackend=<#73 경로>" `
     "-PpreviewBackend=<#52 경로>" "-PrateBackend=<#46 경로>" `
     --tests '*SmsIntegrationTest' --tests '*SmsPreviewIntegrationTest'
 ```

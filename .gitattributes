@@ -1,0 +1,2 @@
+deploy/dev/*.sh text eol=lf
+deploy/dev/Caddyfile text eol=lf
