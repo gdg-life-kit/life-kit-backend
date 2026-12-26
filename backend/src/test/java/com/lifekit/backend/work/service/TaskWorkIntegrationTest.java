@@ -30,7 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @Import(WorkAccessTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/work/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {"/link/participants.sql", "/work/references.sql"})
 class TaskWorkIntegrationTest {
 
     private static final LocalDateTime END = LocalDateTime.of(2027, 1, 24, 15, 0);
@@ -54,7 +54,7 @@ class TaskWorkIntegrationTest {
     private void saveField(int id, long taskId, Long original, String name) {
         var uid = UUID.randomUUID().toString();
         var prefix = "handover:" + taskId + ":" + uid + ":";
-        jdbc.update("INSERT INTO handover_task_fields VALUES (?, ?, ?, ?, ?, ?)", id, taskId, original, uid,
+        jdbc.update("INSERT INTO handover_task_fields(id, handover_task_id, life_entry_id, snapshot_uid, label_ciphertext, value_ciphertext) VALUES (?, ?, ?, ?, ?, ?)", id, taskId, original, uid,
                 encryption.encrypt("항목-" + name, prefix + "label"), encryption.encrypt("값-" + name, prefix + "value"));
     }
 
@@ -69,18 +69,20 @@ class TaskWorkIntegrationTest {
         jdbc.update("UPDATE handovers SET status='ACTIVE', delegation_id=1, initiated_by=12");
         jdbc.update("UPDATE delegations SET status='ACTIVE', owner_id=11, delegate_id=12");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                VALUES (1, 'task_a', 1, '첫 업무', 'ACCEPTED', ?), (2, 'task_b', 1, '둘째 업무', 'ACCEPTED', ?)
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (1, 'task_a', 1, 1, '첫 업무', 'ACCEPTED', ?), (2, 'task_b', 1, 2, '둘째 업무', 'ACCEPTED', ?)
                 """, END, END);
-        jdbc.update("INSERT INTO task_access_tokens VALUES (31, 1, ?, NULL), (32, 2, ?, NULL)",
-                END.minusMinutes(10), END);
+        jdbc.update("""
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at) VALUES
+                (31, 1, SHA2(UUID(),256), '2027-01-01', ?), (32, 2, SHA2(UUID(),256), '2027-01-01', ?)
+                """, END.minusMinutes(10), END);
         saveField(2, 1, 11L, "b");
         saveField(1, 1, null, "a");
         saveField(3, 2, 12L, "c");
         jdbc.update("""
-                INSERT INTO task_progress_logs VALUES
-                (3, 1, 'NOTE', '둘', ?), (1, 1, 'COMPLETE', NULL, ?),
-                (2, 1, 'NOTE', '하나', ?), (4, 2, 'NOTE', '별도 기록', ?)
+                INSERT INTO task_progress_logs(id, handover_task_id, record_type, content, previous_status, changed_status, created_at) VALUES
+                (3, 1, 'NOTE', '둘', 'ACCEPTED', 'IN_PROGRESS', ?), (1, 1, 'COMPLETE', NULL, 'IN_PROGRESS', 'COMPLETED', ?),
+                (2, 1, 'NOTE', '하나', 'ACCEPTED', 'IN_PROGRESS', ?), (4, 2, 'NOTE', '별도 기록', 'ACCEPTED', 'IN_PROGRESS', ?)
                 """, NOW, NOW.plusMinutes(1), NOW, NOW);
     }
 
@@ -171,8 +173,8 @@ class TaskWorkIntegrationTest {
             "UPDATE handovers SET status='ENDED'",
             "UPDATE handovers SET delegation_id=NULL",
             "UPDATE delegations SET status='REVOKED'",
-            "UPDATE delegations SET owner_id=12",
-            "UPDATE delegations SET delegate_id=11",
+            "UPDATE delegations SET owner_id=99",
+            "UPDATE delegations SET delegate_id=99",
             "UPDATE task_access_tokens SET revoked_at=NOW()",
             "UPDATE task_access_tokens SET expires_at='2027-01-24 14:00:00'",
             "UPDATE handover_tasks SET access_revoked_at=NOW()",

@@ -37,7 +37,7 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Import(WorkAccessTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/work/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {"/link/participants.sql", "/work/references.sql"})
 class TaskWorkHttpTest {
 
     private static final String PATH = "/api/v1/guest/request/work";
@@ -79,21 +79,21 @@ class TaskWorkHttpTest {
         jdbc.update("UPDATE handovers SET status='ACTIVE'");
         jdbc.update("UPDATE delegations SET status='ACTIVE'");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                VALUES (1, 'task_a', 1, '첫 업무', 'ACCEPTED', '2027-01-24 15:00:00'),
-                       (2, 'task_b', 1, '둘째 업무', 'ACCEPTED', '2027-01-24 15:00:00')
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (1, 'task_a', 1, 1, '첫 업무', 'ACCEPTED', '2027-01-24 15:00:00'),
+                       (2, 'task_b', 1, 2, '둘째 업무', 'ACCEPTED', '2027-01-24 15:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO task_access_tokens VALUES
-                (31, 1, '2027-01-24 14:50:00', NULL), (32, 2, '2027-01-24 15:00:00', NULL)
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at) VALUES
+                (31, 1, SHA2(UUID(),256), '2027-01-01', '2027-01-24 14:50:00'), (32, 2, SHA2(UUID(),256), '2027-01-01', '2027-01-24 15:00:00')
                 """);
         jdbc.update("""
-                INSERT INTO handover_task_fields VALUES
+                INSERT INTO handover_task_fields(id, handover_task_id, life_entry_id, snapshot_uid, label_ciphertext, value_ciphertext) VALUES
                 (1, 1, NULL, 'a', 'label-a', 'value-a'), (2, 2, 12, 'b', 'label-b', 'value-b')
                 """);
         jdbc.update("""
-                INSERT INTO task_progress_logs VALUES
-                (1, 1, 'NOTE', '메모', '2027-01-24 13:00:00'), (2, 2, 'NOTE', '별도 기록', '2027-01-24 13:00:00')
+                INSERT INTO task_progress_logs(id, handover_task_id, record_type, content, previous_status, changed_status, created_at) VALUES
+                (1, 1, 'NOTE', '메모', 'ACCEPTED', 'IN_PROGRESS', '2027-01-24 13:00:00'), (2, 2, 'NOTE', '별도 기록', 'ACCEPTED', 'IN_PROGRESS', '2027-01-24 13:00:00')
                 """);
     }
 
