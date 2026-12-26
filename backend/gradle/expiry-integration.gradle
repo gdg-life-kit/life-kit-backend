@@ -5,10 +5,10 @@ rootProject { project ->
         project.sourceSets.test.java.srcDir 'src/expiryIntegrationTest/java'
         project.tasks.named('compileTestJava') {
             source project.fileTree("${sms}/src/main/java") {
-                include 'com/lifekit/backend/sms/**/*.java', 'com/lifekit/backend/tasklink/**/*.java'
-                // #32의 SOLAPI 설정을 컴파일하는 데 필요한 인증 타입만 포함한다.
-                include 'com/lifekit/backend/auth/service/AuthException.java',
-                        'com/lifekit/backend/auth/service/VerificationSmsSender.java'
+                // 발송 결과는 테스트가 주입한다. 외부 제공자 설정과 자동 발송 스케줄러는 로드하지 않는다.
+                include 'com/lifekit/backend/sms/entity/*.java', 'com/lifekit/backend/sms/repository/*.java',
+                        'com/lifekit/backend/sms/service/*.java', 'com/lifekit/backend/sms/sender/Sms*.java',
+                        'com/lifekit/backend/tasklink/**/*.java'
             }
         }
     }

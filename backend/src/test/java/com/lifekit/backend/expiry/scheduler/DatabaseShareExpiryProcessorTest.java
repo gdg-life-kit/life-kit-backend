@@ -18,15 +18,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@DirtiesContext
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry/references.sql", "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/expiry/references.sql")
+// 알림 모듈 없이도 저장 실패 시 같은 트랜잭션에서 롤백되는지 확인하는 테스트 전용 테이블이다.
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = """
+        CREATE TABLE test_reminders (
+            event_key VARCHAR(128) PRIMARY KEY, owner_id BIGINT, task_id BIGINT, message VARCHAR(200)
+        );
+        """)
 class DatabaseShareExpiryProcessorTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2027, 1, 24, 0, 0);
@@ -70,8 +77,13 @@ class DatabaseShareExpiryProcessorTest {
     }
 
     private void task(long id, String status, LocalDateTime deadline) {
-        jdbc.update("INSERT INTO handover_tasks (id, handover_recipient_id, status, share_until) VALUES (?, 1, ?, ?)",
-                id, status, deadline);
+        // 같은 테스트에서 예고 대상 원본과 인계 업무를 독립적으로 구성할 수 있도록 ID를 분리한다.
+        long templateId = 1000 + id;
+        template(templateId, 1);
+        jdbc.update("""
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (?, ?, 1, ?, '업무', ?, ?)
+                """, id, "ht_" + id, templateId, status, deadline);
     }
 
     private void delivery(long taskId) {
@@ -85,9 +97,21 @@ class DatabaseShareExpiryProcessorTest {
                 """, taskId, TODAY_END);
     }
 
+    private void template(long id, long owner) {
+        jdbc.update("""
+                INSERT INTO task_templates (id, public_id, user_id, contact_id, category, title)
+                VALUES (?, ?, ?, ?, 'HOME', '업무')
+                """, id, "tk_" + id, owner, owner);
+    }
+
     private void setting(long id, LocalDateTime deadline) {
-        jdbc.update("INSERT INTO task_templates VALUES (?, ?, NULL)", id, 100 + id);
-        jdbc.update("INSERT INTO task_share_settings VALUES (?, ?, ?, NULL)", id + 10, id, deadline);
+        setting(id, 1, deadline);
+    }
+
+    private void setting(long id, long owner, LocalDateTime deadline) {
+        template(id, owner);
+        jdbc.update("INSERT INTO task_share_settings (id, task_template_id, share_until) VALUES (?, ?, ?)",
+                id + 10, id, deadline);
     }
 
     private List<Long> notified() {
@@ -237,15 +261,16 @@ class DatabaseShareExpiryProcessorTest {
         setting(4, null);
         setting(5, NOW);
         setting(6, TODAY_END);
-        setting(7, TODAY_END);
+        setting(7, 2, TODAY_END);
         jdbc.update("UPDATE task_templates SET deleted_at = ? WHERE id = 6", NOW);
-        jdbc.update("INSERT INTO notification_settings VALUES (107, FALSE), (102, TRUE)");
+        jdbc.update("INSERT INTO notification_settings (user_id, expiry_enabled) VALUES (2, FALSE), (1, TRUE)");
         // #27이 클래스 경로에 있어도 저장 구현이 없는 환경을 명시적으로 검증한다.
         new DatabaseShareExpiryProcessor(repository, service, Optional.empty(), manager, 2).notifyOwners(POLICY);
         assertThat(notified()).isEmpty();
         scheduler.notifyOwners();
         assertThat(notified()).containsExactly(1L, 2L);
-        assertThat(jdbc.queryForObject("SELECT message FROM test_reminders WHERE owner_id = 101", String.class))
+        assertThat(jdbc.queryForObject(
+                "SELECT message FROM test_reminders WHERE owner_id = 1 AND task_id = 1", String.class))
                 .contains("오늘");
         // 같은 종료일을 다시 저장한 경우와 실제로 종료일이 바뀐 경우를 구분한다.
         jdbc.update("UPDATE task_share_settings SET expiry_notified_at = NULL WHERE id = 11");

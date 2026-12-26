@@ -28,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -35,6 +36,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
+@DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///expiry_notifications",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
@@ -42,19 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
         "lifekit.expiry.expire-cron=-", "lifekit.expiry.reminder-cron=-"
 })
 @Import(ExpiryNotificationIntegrationTest.FixedTime.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry-notification/references.sql", "/expiry-notification/create_notification_settings.sql",
-        "/expiry-notification/create_notifications.sql"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        // #42는 공유 설정 ID로 페이지를 넘긴다. 업무 ID와 구분해 공개 참조도 함께 검증한다.
-        "ALTER TABLE task_share_settings ADD id BIGINT NOT NULL UNIQUE",
-        """
-        INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
-        VALUES (1, 'u_a', '회원A', 'dummy-a', 'GENERAL', NOW(), NOW()),
-               (2, 'u_b', '회원B', 'dummy-b', 'GENERAL', NOW(), NOW());
-        """
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/expiry/references.sql")
 @Sql(statements = {"DELETE FROM notifications", "DELETE FROM notification_settings",
         "DELETE FROM task_share_settings", "DELETE FROM task_templates"})
 class ExpiryNotificationIntegrationTest {
@@ -91,7 +81,10 @@ class ExpiryNotificationIntegrationTest {
     }
 
     private void task(long id, long owner, LocalDateTime deadline) {
-        jdbc.update("INSERT INTO task_templates (id, public_id, user_id) VALUES (?, ?, ?)", id, "tk_" + id, owner);
+        jdbc.update("""
+                INSERT INTO task_templates (id, public_id, user_id, contact_id, category, title)
+                VALUES (?, ?, ?, ?, 'HOME', '업무')
+                """, id, "tk_" + id, owner, owner);
         jdbc.update("INSERT INTO task_share_settings (id, task_template_id, share_until) VALUES (?, ?, ?)",
                 id + 100, id, deadline);
     }

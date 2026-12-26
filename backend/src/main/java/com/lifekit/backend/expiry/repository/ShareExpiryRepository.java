@@ -45,7 +45,7 @@ public class ShareExpiryRepository {
                 """, Long.class, taskId).isEmpty();
     }
 
-    // #21 병합 전 HandoverTask.expire와 같은 전이만 수행한다. JPA 변경과 충돌하지 않게 version도 올린다.
+    // 인계 종료와 경합해도 기존 회수 사유와 최종 응답을 유지한다. JPA 변경과 충돌하지 않게 version도 올린다.
     @Transactional
     public void expireIfDue(long taskId, LocalDateTime now) {
         int changed = jdbc.update("""

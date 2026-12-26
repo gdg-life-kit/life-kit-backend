@@ -15,16 +15,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.web.FilterChainProxy;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 // #21의 통합 스키마와 #73의 필터 체인을 사용한다. 업무·토큰·멱등성 저장소는 대체하지 않는다.
+@DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///expiry_link",
-        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b"
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 class ExpiryLinkIntegrationTest {
 

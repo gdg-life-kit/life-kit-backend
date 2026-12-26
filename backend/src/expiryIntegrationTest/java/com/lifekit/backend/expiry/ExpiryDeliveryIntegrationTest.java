@@ -16,25 +16,22 @@ import com.lifekit.backend.tasklink.service.TaskLinkException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.context.jdbc.Sql;
 
+@DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///expiry_delivery",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @RecordApplicationEvents
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/expiry/references.sql", "file:db/pending/create_task_access_tokens.sql", "file:db/pending/create_sms_messages.sql"})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE handovers ADD owner_id BIGINT DEFAULT 1, ADD initiated_by BIGINT DEFAULT 1, ADD delegation_id BIGINT",
-        "ALTER TABLE handover_recipients ADD recipient_phone_number VARCHAR(20) DEFAULT 'dummy'",
-        "CREATE TABLE delegations (id BIGINT PRIMARY KEY, owner_id BIGINT, delegate_id BIGINT, status VARCHAR(20))"
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/expiry/references.sql")
 class ExpiryDeliveryIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
@@ -47,14 +44,20 @@ class ExpiryDeliveryIntegrationTest {
 
     @BeforeEach
     void prepare() {
+        jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM sms_messages");
         jdbc.update("DELETE FROM task_access_tokens");
         jdbc.update("DELETE FROM handover_tasks");
+        jdbc.update("DELETE FROM task_templates");
         for (int id = 1; id <= 3; id++) {
             jdbc.update("""
-                    INSERT INTO handover_tasks (id, handover_recipient_id, status, share_until)
-                    VALUES (?, 1, 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY)
-                    """, id);
+                    INSERT INTO task_templates (id, public_id, user_id, contact_id, category, title)
+                    VALUES (?, ?, 1, 1, 'HOME', '업무')
+                    """, id, "tk_" + id);
+            jdbc.update("""
+                    INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                    VALUES (?, ?, 1, ?, '업무', 'PENDING', UTC_TIMESTAMP(6) + INTERVAL 1 DAY)
+                    """, id, "ht_" + id, id);
         }
     }
 
@@ -103,6 +106,28 @@ class ExpiryDeliveryIntegrationTest {
             assertThat(sms.dispatch(id, (attempt, task, phone, token) -> { throw new AssertionError(); })).isFalse();
         }
         assertThat(events.stream(SmsDeliveryFailed.class)).isEmpty();
+    }
+
+    static boolean notificationsAvailable() {
+        return org.springframework.util.ClassUtils.isPresent("com.lifekit.backend.notification.service.NotificationService",
+                ExpiryDeliveryIntegrationTest.class.getClassLoader());
+    }
+
+    @Test
+    @EnabledIf("notificationsAvailable")
+    void onlyActualFailureNotifiesOwnerWhenAnotherTaskExpires() {
+        long stopped = sms.enqueue(1, "dummy");
+        long failed = sms.enqueue(2, "dummy");
+        expire(1);
+        assertThat(messages.findById(stopped).orElseThrow().getStopReason()).isEqualTo(StopReason.SHARE_EXPIRED);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notifications", Long.class)).isZero();
+
+        // 같은 담당자의 다른 업무는 만료되지 않았으므로 영구 실패 시에만 알림을 남긴다.
+        assertThat(sms.dispatch(failed, (attempt, task, phone, token) -> new SmsSender.Rejected(PERMANENT))).isTrue();
+        assertThat(jdbc.queryForList("""
+                SELECT task_template_id FROM notifications
+                WHERE user_id=1 AND notification_type='DELIVERY_FAILED'
+                """, Long.class)).containsExactly(2L);
     }
 
     @Test
