@@ -31,6 +31,7 @@ public class SecurityConfig {
                         "/api/v1/auth/delegate-sessions",
                         "/api/v1/auth/kakao/start",
                         "/api/v1/auth/kakao/exchange",
+                        "/api/v1/auth/kakao/link",
                         "/api/v1/auth/kakao/signup",
                         "/api/v1/auth/session",
                         "/api/v1/me", "/api/v1/me/password", "/api/v1/me/phone",
@@ -57,6 +58,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/delegate-sessions",
                                 "/api/v1/auth/kakao/start",
                                 "/api/v1/auth/kakao/exchange",
+                                "/api/v1/auth/kakao/link",
                                 "/api/v1/auth/kakao/signup")
                         .permitAll()
                         .requestMatchers(

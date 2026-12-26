@@ -124,7 +124,13 @@ class SwaggerConfigTest {
                 .asInt()).isOne();
         assertThat(spec.at("/paths/~1delegations~1{delegationId}~1tasks/get/responses/200/content/application~1json/example")
                 .has("activeDelegation")).isFalse();
-        assertThat(ids).hasSize(45).contains("changeMyName", "withdrawMember", "changeMyPassword",
+        var link = spec.at("/paths/~1auth~1kakao~1link/post");
+        assertThat(link.get("security").isEmpty()).isTrue();
+        assertThat(link.at("/requestBody/content/application~1json/schema/required").toString())
+                .contains("signupToken", "proofToken", "password", "consent");
+        assertThat(link.at("/responses/200/content/application~1json/schema/$ref").asString())
+                .isEqualTo("#/components/schemas/Session");
+        assertThat(ids).hasSize(46).contains("linkKakao", "changeMyName", "withdrawMember", "changeMyPassword",
                 "changeMyPhone", "resetPassword", "myAccessHistory", "getNotificationSettings", "replaceNotificationSettings");
         assertThat(conditional).isOne();
         assertThat(members).isEqualTo(32);

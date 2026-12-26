@@ -2,11 +2,13 @@ package com.lifekit.backend.auth.kakao.service;
 
 import com.lifekit.backend.auth.dto.LoginResponse;
 import com.lifekit.backend.auth.entity.PhoneVerification;
+import com.lifekit.backend.auth.kakao.dto.KakaoLinkRequest;
 import com.lifekit.backend.auth.kakao.dto.KakaoSignupRequest;
 import com.lifekit.backend.auth.kakao.entity.KakaoAccount;
 import com.lifekit.backend.auth.kakao.entity.KakaoSignupToken;
 import com.lifekit.backend.auth.kakao.repository.KakaoAccountRepository;
 import com.lifekit.backend.auth.kakao.repository.KakaoSignupTokenRepository;
+import com.lifekit.backend.auth.service.AccountService;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.auth.service.PhoneVerificationService;
 import com.lifekit.backend.user.entity.AccountType;
@@ -23,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class KakaoSignupService {
 
+    private final AccountService accounts;
     private final UserRepository userRepository;
     private final KakaoAccountRepository accountRepository;
     private final KakaoSignupTokenRepository tokenRepository;
@@ -33,6 +36,7 @@ public class KakaoSignupService {
     private final String privacyVersion;
 
     public KakaoSignupService(
+            AccountService accounts,
             UserRepository userRepository,
             KakaoAccountRepository accountRepository,
             KakaoSignupTokenRepository tokenRepository,
@@ -42,6 +46,7 @@ public class KakaoSignupService {
             @Value("${LIFE_KIT_TERMS_VERSION:}") String termsVersion,
             @Value("${LIFE_KIT_PRIVACY_VERSION:}") String privacyVersion) {
 
+        this.accounts = accounts;
         this.userRepository = userRepository;
         this.accountRepository = accountRepository;
         this.tokenRepository = tokenRepository;
@@ -118,6 +123,39 @@ public class KakaoSignupService {
         tokenRepository.saveAndFlush(token);
 
         return memberService.issueSession(savedUser);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public LoginResponse link(KakaoLinkRequest request) {
+        if (!request.consent()) {
+            throw new AuthException(400, "INVALID_INPUT", "계정 연결 동의가 필요합니다.");
+        }
+        if (!KakaoTokenUtil.isValidToken(request.signupToken())) throw expiredToken();
+        var token = tokenRepository.findByTokenHash(KakaoTokenUtil.hash(request.signupToken()))
+                .orElseThrow(this::expiredToken);
+        if (!token.isAvailable(KakaoTokenUtil.now())) throw expiredToken();
+
+        // Lock the existing member before consuming the account-bound phone proof.
+        User user = accounts.verifyKakaoLink(request.proofToken(), request.password());
+        Long kakaoId = token.getKakaoUserId();
+        if (accountRepository.existsByUser_Id(user.getId())
+                || accountRepository.existsByKakaoUserId(kakaoId)) throw linkConflict();
+        try {
+            accountRepository.saveAndFlush(new KakaoAccount(user, kakaoId));
+        } catch (DataIntegrityViolationException e) {
+            if (hasConstraint(e, "uk_kakao_accounts_user")
+                    || hasConstraint(e, "uk_kakao_accounts_kakao_user")) throw linkConflict();
+            throw e;
+        }
+        // A unique index or member lock may have blocked until after expiry.
+        var now = KakaoTokenUtil.now();
+        if (!token.isAvailable(now)) throw expiredToken();
+        token.consume(now);
+        return memberService.issueSession(user);
+    }
+
+    private AuthException linkConflict() {
+        return new AuthException(409, "KAKAO_LINK_CONFLICT", "이미 연결된 계정입니다.");
     }
 
     private void validateRequest(KakaoSignupRequest request) {

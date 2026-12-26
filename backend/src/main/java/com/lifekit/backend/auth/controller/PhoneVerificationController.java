@@ -32,7 +32,8 @@ public class PhoneVerificationController {
             @Valid @RequestBody ChallengeRequest request,
             @org.springframework.security.core.annotation.AuthenticationPrincipal
             org.springframework.security.oauth2.jwt.Jwt jwt) {
-        if (request.purpose() == VerificationPurpose.PASSWORD_RESET
+        if (request.purpose() == VerificationPurpose.KAKAO_LINK
+                || request.purpose() == VerificationPurpose.PASSWORD_RESET
                 || request.purpose() == VerificationPurpose.PHONE_CHANGE) {
             return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                     .body(accounts.challenge(request, jwt));

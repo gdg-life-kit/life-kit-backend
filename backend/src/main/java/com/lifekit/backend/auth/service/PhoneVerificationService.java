@@ -76,7 +76,7 @@ public class PhoneVerificationService {
         boolean validBinding = switch (request.purpose()) {
             case DELEGATION_CONFIRM -> userId != null && delegationId != null;
             case PHONE_CHANGE -> userId != null && delegationId == null;
-            case PASSWORD_RESET -> delegationId == null;
+            case PASSWORD_RESET, KAKAO_LINK -> delegationId == null;
             default -> userId == null && delegationId == null;
         };
         if (!validBinding) {
@@ -127,7 +127,8 @@ public class PhoneVerificationService {
                     @Override
                     public void afterCommit() {
                         // 미가입 번호도 같은 응답과 재요청 제한을 적용하되 문자는 보내지 않는다.
-                        if (request.purpose() == VerificationPurpose.PASSWORD_RESET && userId == null) return;
+                        if (userId == null && (request.purpose() == VerificationPurpose.PASSWORD_RESET
+                                || request.purpose() == VerificationPurpose.KAKAO_LINK)) return;
                         try {
                             smsSender.sendCode(request.phone(), code);
                         } catch (AuthException e) {
@@ -239,6 +240,11 @@ public class PhoneVerificationService {
         // 잠금 순서를 회원 → 인증 증표로 통일한다. 증표 자체는 회원 잠금 후 다시 검증한다.
         return repository.findPhoneForProof(hash("proof:" + token))
                 .orElseThrow(() -> new AuthException(400, "INVALID_PROOF", "사용할 수 없는 인증 증표입니다."));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeKakaoLinkProof(String token) {
+        return consumeProof(token, VerificationPurpose.KAKAO_LINK);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

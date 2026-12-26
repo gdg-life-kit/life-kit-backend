@@ -2,6 +2,7 @@ package com.lifekit.backend.auth.kakao.controller;
 
 import com.lifekit.backend.auth.dto.LoginResponse;
 import com.lifekit.backend.auth.kakao.dto.KakaoExchangeRequest;
+import com.lifekit.backend.auth.kakao.dto.KakaoLinkRequest;
 import com.lifekit.backend.auth.kakao.dto.KakaoSignupRequest;
 import com.lifekit.backend.auth.kakao.dto.KakaoStartResponse;
 import com.lifekit.backend.auth.kakao.service.KakaoAuthFlowService;
@@ -89,6 +90,14 @@ public class KakaoAuthController {
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
                 .body(result.pending());
+    }
+
+    @PostMapping("/link")
+    public ResponseEntity<LoginResponse> link(
+            @Valid @RequestBody KakaoLinkRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check("link", servletRequest.getRemoteAddr());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signupService.link(request));
     }
 
     @PostMapping("/signup")

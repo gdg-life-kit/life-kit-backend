@@ -171,6 +171,7 @@ class KakaoAuthControllerTest {
     @Test
     void missingCookieIsRejected() throws Exception {
         mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                 {
@@ -189,6 +190,7 @@ class KakaoAuthControllerTest {
         StartedFlow flow = startFlow();
 
         mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -313,6 +315,7 @@ class KakaoAuthControllerTest {
 
     private void rejectExchange(StartedFlow flow, String body) throws Exception {
         mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -435,6 +438,7 @@ class KakaoAuthControllerTest {
 
         StartedFlow flow = startFlow();
         mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .header("Origin", "https://other.example")
                         .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -459,7 +463,8 @@ class KakaoAuthControllerTest {
     }
 
     private StartedFlow startFlow() throws Exception {
-        MvcResult result = mockMvc.perform(post(BASE_URL + "/start").header("Origin", FRONT))
+        MvcResult result = mockMvc.perform(post(BASE_URL + "/start").header("Origin", FRONT)
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; }))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorizationUrl").isNotEmpty())
                 .andReturn();
@@ -487,6 +492,7 @@ class KakaoAuthControllerTest {
             StartedFlow flow) throws Exception {
 
         return mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                 .header("Origin", FRONT)
                 .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                 .contentType(MediaType.APPLICATION_JSON)
@@ -549,6 +555,191 @@ class KakaoAuthControllerTest {
           "privacyAccepted": true
         }
         """.formatted(signupToken, proofToken);
+    }
+
+    @Autowired
+    private org.springframework.security.crypto.password.PasswordEncoder encoder;
+    @MockitoBean
+    private com.lifekit.backend.auth.service.VerificationSmsSender sms;
+
+    private final String password = UUID.randomUUID().toString();
+
+    private User existing() {
+        return userRepository.saveAndFlush(new User("기존 회원", phone, encoder.encode(password),
+                AccountType.GENERAL, KakaoTokenUtil.now()));
+    }
+
+    private ResultActions send(String path, String body) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/" + path).header("Origin", FRONT)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private String linkProof() throws Exception {
+        String response = send("challenges", """
+                {"phone":"%s","purpose":"KAKAO_LINK"}
+                """.formatted(phone)).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        var code = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(sms).sendCode(org.mockito.ArgumentMatchers.eq(phone), code.capture());
+        String proof = send("verifications", """
+                {"challengeId":"%s","code":"%s"}
+                """.formatted(JsonPath.<String>read(response, "$.challengeId"), code.getValue()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(proof, "$.proofToken");
+    }
+
+    private String linkBody(String signup, String proof) {
+        return """
+                {"signupToken":"%s","proofToken":"%s","password":"%s","consent":true}
+                """.formatted(signup, proof, password);
+    }
+
+    @Test
+    void linkPreservesOwnerAndAllowsBothLogins() throws Exception {
+        User user = existing();
+        String token = issueSignupToken();
+        signup(signupBody(token, createProofToken())).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PHONE_IN_USE"));
+        String body = linkBody(token, linkProof());
+        var id = user.getId();
+        String key = UUID.randomUUID().toString();
+        User other = anotherMember();
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO life_entries(public_id,owner_id,category,label_ciphertext,value_ciphertext,created_at,updated_at)
+                    VALUES(?,?,'HOME',UUID(),UUID(),UTC_TIMESTAMP(),UTC_TIMESTAMP())
+                    """, key, id);
+            jdbcTemplate.update("INSERT INTO contacts(user_id,name,phone_number) VALUES(?,?,?)", id, key, phone);
+            jdbcTemplate.update("""
+                    INSERT INTO task_templates(public_id,user_id,contact_id,category,title)
+                    SELECT ?,user_id,id,'HOME','task' FROM contacts WHERE user_id=? AND name=?
+                    """, key, id, key);
+            jdbcTemplate.update("""
+                    INSERT INTO delegations(public_id,owner_id,delegate_id,status,delegate_name,created_at,updated_at)
+                    VALUES(?,?,?,'ACTIVE','delegate',UTC_TIMESTAMP(),UTC_TIMESTAMP())
+                    """, key, id, other.getId());
+            String jwt = JsonPath.read(send("kakao/link", body).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.member.userId").value(user.getPublicId()))
+                    .andReturn().getResponse().getContentAsString(), "$.accessToken");
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/me")
+                    .header("Authorization", "Bearer " + jwt)).andExpect(status().isOk());
+            send("login", """
+                    {"phone":"%s","password":"%s"}
+                    """.formatted(phone, password)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.member.userId").value(user.getPublicId()));
+            exchange(startFlow()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.member.userId").value(user.getPublicId()));
+            send("kakao/link", body).andExpect(status().isGone());
+            var saved = userRepository.findByPhoneNumber(phone).orElseThrow();
+            assertThat(saved.getId()).isEqualTo(id);
+            assertThat(saved.getPasswordHash()).isEqualTo(user.getPasswordHash());
+            assertThat(saved.getName()).isEqualTo(user.getName());
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM life_entries l JOIN task_templates t ON t.user_id=l.owner_id
+                    JOIN delegations d ON d.owner_id=l.owner_id
+                    WHERE l.owner_id=? AND l.public_id=? AND t.public_id=? AND d.public_id=?
+                    AND d.delegate_id=? AND d.status='ACTIVE' AND t.deleted_at IS NULL
+                    """, Long.class, id, key, key, key, other.getId())).isOne();
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM phone_verifications
+                    WHERE phone_number=? AND purpose='KAKAO_LINK' AND consumed_at IS NOT NULL
+                    """, Long.class, phone)).isOne();
+        } finally {
+            jdbcTemplate.update("DELETE FROM delegations WHERE public_id=?", key);
+            jdbcTemplate.update("DELETE FROM task_templates WHERE public_id=?", key);
+            jdbcTemplate.update("DELETE FROM contacts WHERE user_id=? AND name=?", id, key);
+            jdbcTemplate.update("DELETE FROM life_entries WHERE public_id=?", key);
+            userRepository.deleteById(other.getId());
+        }
+    }
+
+    private User anotherMember() {
+        String number;
+        do {
+            number = String.format(Locale.ROOT, "010%08d", ThreadLocalRandom.current().nextInt(100000000));
+        } while (userRepository.existsByPhoneNumber(number));
+        return userRepository.saveAndFlush(new User("other", number, encoder.encode(password),
+                AccountType.GENERAL, KakaoTokenUtil.now()));
+    }
+
+    @Test
+    void linkRejectsBadInputAndPasswordWithoutBurningTokens() throws Exception {
+        existing();
+        String body = linkBody(issueSignupToken(), linkProof());
+        for (String bad : List.of(body.replace("true", "false"), body.replace("true", "\"true\""),
+                body.replace("}", ",\"userId\":1}"))) {
+            send("kakao/link", bad).andExpect(status().isBadRequest());
+        }
+        send("kakao/link", body.replace(password, "incorrect-password"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_PASSWORD"));
+        send("kakao/link", body).andExpect(status().isOk());
+    }
+
+    @Test
+    void linkRejectsWrongPurposeAccountAndExpiredProof() throws Exception {
+        User user = existing();
+        String signup = issueSignupToken();
+        send("kakao/link", linkBody(signup, createProofToken())).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PROOF"));
+        String body = linkBody(signup, linkProof());
+        String where = " WHERE phone_number=? AND purpose='KAKAO_LINK'";
+        jdbcTemplate.update("UPDATE phone_verifications SET bound_user_id=NULL" + where, phone);
+        send("kakao/link", body).andExpect(status().isBadRequest());
+        jdbcTemplate.update("UPDATE phone_verifications SET bound_user_id=?,proof_expires_at=UTC_TIMESTAMP()" + where,
+                user.getId(), phone);
+        send("kakao/link", body).andExpect(status().isBadRequest());
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM kakao_accounts WHERE user_id=?",
+                Long.class, user.getId())).isZero();
+    }
+
+    @Test
+    void linkRejectsBothDirectionsOfDuplicateOwnership() throws Exception {
+        User user = existing();
+        User other = anotherMember();
+        String body = linkBody(issueSignupToken(), linkProof());
+        try {
+            jdbcTemplate.update("INSERT INTO kakao_accounts(user_id,kakao_user_id,created_at) VALUES(?,?,UTC_TIMESTAMP())",
+                    other.getId(), kakaoUserId);
+            send("kakao/link", body).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("KAKAO_LINK_CONFLICT"));
+            jdbcTemplate.update("DELETE FROM kakao_accounts WHERE user_id=?", other.getId());
+            jdbcTemplate.update("INSERT INTO kakao_accounts(user_id,kakao_user_id,created_at) VALUES(?,?,UTC_TIMESTAMP())",
+                    user.getId(), kakaoUserId - 1);
+            send("kakao/link", body).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("KAKAO_LINK_CONFLICT"));
+            assertThat(jdbcTemplate.queryForObject("SELECT kakao_user_id FROM kakao_accounts WHERE user_id=?",
+                    Long.class, user.getId())).isEqualTo(kakaoUserId - 1);
+        } finally {
+            jdbcTemplate.update("DELETE FROM kakao_accounts WHERE user_id IN (?,?)", user.getId(), other.getId());
+            userRepository.deleteById(other.getId());
+        }
+    }
+
+    @Test
+    void linkSerializesCompetingExchanges() throws Exception {
+        User user = existing();
+        String proof = linkProof();
+        String first = linkBody(issueSignupToken(), proof);
+        String second = linkBody(issueSignupToken(), proof);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var ready = new java.util.concurrent.CyclicBarrier(2);
+            var results = List.of(first, second).stream().map(body -> executor.submit(() -> {
+                ready.await(10, TimeUnit.SECONDS);
+                return send("kakao/link", body).andReturn().getResponse().getStatus();
+            })).toList();
+            assertThat(List.of(results.get(0).get(20, TimeUnit.SECONDS), results.get(1).get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 400);
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM kakao_accounts WHERE user_id=?",
+                Long.class, user.getId())).isOne();
+    }
+
+    @Test
+    void linkChallengeDoesNotSendForUnknownPhone() throws Exception {
+        send("challenges", """
+                {"phone":"%s","purpose":"KAKAO_LINK"}
+                """.formatted(phone)).andExpect(status().isAccepted());
+        verify(sms, never()).sendCode(anyString(), anyString());
     }
 
     private record StartedFlow(String cookieToken, String state) {}

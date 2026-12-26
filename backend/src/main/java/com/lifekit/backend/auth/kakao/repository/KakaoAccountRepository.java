@@ -9,5 +9,7 @@ public interface KakaoAccountRepository
 
     Optional<KakaoAccount> findByKakaoUserId(Long kakaoUserId);
 
+    boolean existsByUser_Id(Long userId);
+
     boolean existsByKakaoUserId(Long kakaoUserId);
 }

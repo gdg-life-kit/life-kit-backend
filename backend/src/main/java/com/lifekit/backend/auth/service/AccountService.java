@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -34,7 +35,8 @@ public class AccountService {
         if (request.delegationId() != null) {
             throw new AuthException(400, "INVALID_INPUT", "연결 번호를 제외해 주세요.");
         }
-        if (request.purpose() == VerificationPurpose.PASSWORD_RESET) {
+        if (request.purpose() == VerificationPurpose.KAKAO_LINK
+                || request.purpose() == VerificationPurpose.PASSWORD_RESET) {
             Long id = users.lockByPhone(request.phone()).filter(this::eligible).map(User::getId).orElse(null);
             return verification.sendBoundCode(request, id, null);
         }
@@ -97,8 +99,23 @@ public class AccountService {
         withdrawal.remove(reauthenticate(jwt, current));
     }
 
+    // 회원 잠금 후 증표의 목적과 발급 당시 회원을 함께 확인해 번호 재사용에 따른 오연결을 막는다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public User verifyKakaoLink(String token, String password) {
+        String phone = verification.resetPhone(token);
+        User user = users.lockByPhone(phone).filter(this::eligible).orElseThrow(this::invalidProof);
+        var proof = verification.consumeKakaoLinkProof(token);
+        if (!phone.equals(proof.getPhoneNumber()) || !user.getId().equals(proof.getBoundUserId())) {
+            throw invalidProof();
+        }
+        return checkPassword(user, password);
+    }
+
     private User reauthenticate(Jwt jwt, String password) {
-        User user = member(jwt);
+        return checkPassword(member(jwt), password);
+    }
+
+    private User checkPassword(User user, String password) {
         attempts.check("account:" + user.getPublicId());
         if (!passwords.matches(password, user.getPasswordHash())) {
             throw new AuthException(403, "INVALID_PASSWORD", "현재 비밀번호를 확인해 주세요.");
