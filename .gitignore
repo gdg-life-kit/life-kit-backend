@@ -1,4 +1,5 @@
 # Server secrets must stay outside version control.
 .env
 .env.*
-!.env.dev.example
+!/.env.example
+!/.env.dev.example

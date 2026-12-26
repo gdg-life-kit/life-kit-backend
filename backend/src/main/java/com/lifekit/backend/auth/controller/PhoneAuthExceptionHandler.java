@@ -2,6 +2,7 @@
 package com.lifekit.backend.auth.controller;
 
 import com.lifekit.backend.auth.service.AuthException;
+import com.lifekit.backend.life.controller.LifeEntryController;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
@@ -16,6 +17,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
         assignableTypes = {
                 PhoneVerificationController.class,
                 SignupController.class,
+                DelegateAuthController.class,
+                LifeEntryController.class,
+                MemberSessionController.class,
                 LoginController.class
         })
 public class PhoneAuthExceptionHandler {
