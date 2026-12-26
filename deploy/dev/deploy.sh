@@ -21,12 +21,51 @@ if [[ "$1" == deploy || "$1" == rollback ]]; then
 fi
 
 "${compose[@]}" config --quiet
+
+# 현재 저장소의 V1__...sql부터 연속된 버전과 DB 이력을 비교한다.
+# deploy만 미적용 버전을 허용한다. 실제 체크섬 검증은 앱 기동 시 Flyway가 수행한다.
+verify_schema() {
+  local mode=$1 dir=backend/src/main/resources/db/migration
+  local tables history index=0 script
+  local -a files=("$dir"/V*__*.sql)
+  local -a mysql=("${compose[@]}" exec -T mysql sh -ec
+    'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -u "$MYSQL_USER" -D "$MYSQL_DATABASE" -BN')
+
+  if [[ ! -f "${files[0]}" ]]; then
+    echo "No Flyway migrations in checkout." >&2
+    return 1
+  fi
+  tables=$("${mysql[@]}" <<< 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE();')
+  if [[ "$tables" == 0 && "$mode" == deploy ]]; then
+    echo "Empty database. Flyway will initialize it."
+    return
+  fi
+
+  # 이력 없는 기존 DB, 실패한 버전, 대상 이미지보다 앞선 DB는 자동 복구하지 않는다.
+  history=$("${mysql[@]}" <<< 'SELECT version, script, success FROM flyway_schema_history ORDER BY installed_rank;')
+  local version success
+  while IFS=$'\t' read -r version script success; do
+    ((index+=1))
+    if [[ "$version" != "$index" || "$success" != 1 || "$script" != V"${index}"__*.sql ||
+          "$script" == */* || ! -f "$dir/$script" ]]; then
+      echo "Unexpected Flyway history at row $index. Check backup and target revision." >&2
+      return 1
+    fi
+  done <<< "$history"
+  if [[ "$mode" != deploy && "$index" != "${#files[@]}" ]]; then
+    echo "Flyway migrations incomplete. Refusing $mode." >&2
+    return 1
+  fi
+  echo "Flyway history checked: $index/${#files[@]}."
+}
+
 # 실행 중인 Caddy만 사용한다. verify는 컨테이너나 설정을 교체하지 않는다.
 verify_https() {
   "${compose[@]}" exec -T caddy sh -eu < deploy/dev/verify-https.sh
 }
 
 if [[ "$1" == verify ]]; then
+  verify_schema verify
   verify_https
   exit 0
 fi
@@ -74,7 +113,9 @@ fi
 
 # 파일 내용만 바뀌어도 Caddy와 앱이 새 설정을 읽도록 한다. DB 볼륨은 유지한다.
 "${compose[@]}" up -d --wait --wait-timeout 180 mysql
+verify_schema "$1"
 "${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 180 app
+verify_schema verify
 "${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate caddy
 
 verify_https
