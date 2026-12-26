@@ -38,15 +38,18 @@ import tools.jackson.databind.json.JsonMapper;
         "lifekit.rate-limit.limits.link-01=2"
 })
 @ActiveProfiles("dev")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/cors-auth/references.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE delegations ADD public_id VARCHAR(64)",
-        "ALTER TABLE handovers ADD public_id VARCHAR(64)",
-        "CREATE TABLE task_templates (id BIGINT PRIMARY KEY, public_id VARCHAR(64))"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/cors-auth/create_task_access_tokens.sql", "/cors-auth/create_notifications.sql"
-})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = """
+        INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
+        VALUES (11, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW()),
+               (12, 'user_b', '대리인', 'dummy-b', 'GENERAL', NOW(), NOW());
+        INSERT INTO delegations (id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
+        VALUES (1, 'dl_a', 11, 12, '대리인', 'ACTIVE', NOW(), NOW());
+        INSERT INTO contacts (id, user_id, name, phone_number) VALUES (1, 11, '담당자', 'dummy');
+        INSERT INTO handovers (id, public_id, owner_id, initiated_by, delegation_id, handover_type, situation)
+        VALUES (1, 'ho_a', 11, 12, 1, 'DELEGATE', 'OTHER');
+        INSERT INTO handover_recipients (id, handover_id, contact_id, recipient_name, recipient_phone_number)
+        VALUES (1, 1, 1, '담당자', 'dummy');
+        """)
 class CorsAuthIntegrationTest {
     private static final String INBOX = "/me/notifications";
     private static final String GUEST = "/guest/request";
@@ -73,9 +76,13 @@ class CorsAuthIntegrationTest {
             long task = origin.startsWith("https") ? 2 : 1;
             var deadline = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).withNano(0);
             jdbc.update("""
-                    INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                    VALUES (?, ?, 1, '테스트', 'PENDING', ?)
-                    """, task, "ht_" + task, deadline);
+                    INSERT INTO task_templates (id, public_id, user_id, contact_id, category, title)
+                    VALUES (?, ?, 11, 1, 'HOME', '테스트')
+                    """, task, "tk_" + task);
+            jdbc.update("""
+                    INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                    VALUES (?, ?, 1, ?, '테스트', 'PENDING', ?)
+                    """, task, "ht_" + task, task, deadline);
             String link = tokens.issue(task, deadline).forDelivery();
 
             for (String path : List.of(INBOX, GUEST)) {
@@ -143,12 +150,22 @@ class CorsAuthIntegrationTest {
                 .isEqualTo(DENIED.equals(origin) ? List.of() : List.of(origin));
         assertThat(response.headers().firstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEmpty();
         assertThat(response.headers().firstValue(SET_COOKIE)).isEmpty();
+        if (DENIED.equals(origin)) {
+            assertThat(response.headers().firstValue(ACCESS_CONTROL_EXPOSE_HEADERS)).isEmpty();
+        }
         return response;
     }
 
     private JsonNode body(HttpClient client, HttpRequest request, String origin, int status) throws Exception {
         var response = send(client, request, origin, status);
         assertThat(response.headers().firstValue(CACHE_CONTROL).orElseThrow()).contains("no-store");
+        if (status == 429) {
+            // 브라우저는 실제 응답에 노출된 헤더만 읽을 수 있다. CORS 설정과 제한기의 값을 함께 확인한다.
+            assertThat(response.headers().allValues(RETRY_AFTER)).hasSize(1);
+            assertThat(Long.parseLong(response.headers().firstValue(RETRY_AFTER).orElseThrow())).isBetween(1L, 60L);
+            assertThat(response.headers().allValues(ACCESS_CONTROL_EXPOSE_HEADERS))
+                    .anyMatch(value -> value.equalsIgnoreCase(RETRY_AFTER));
+        }
         return JSON.readTree(response.body());
     }
 }

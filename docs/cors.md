@@ -115,16 +115,23 @@ const response = await fetch(`${apiBase}/auth/login`, {
 | notificationBackend (#27) | 회원 알림 조회 |
 | linkBackend (#29) | 업무 토큰 발급·인증 |
 | previewBackend (#52) | 업무 요청 요약 조회 |
-| rateBackend (#46) | 링크별 요청 제한과 참조 스키마 |
+| rateBackend (#46) | 링크별 요청 제한 및 대기 시간 |
 
 ```powershell
 .\gradlew.bat test --tests '*CorsAuthIntegrationTest' -I gradle/cors-auth-integration.gradle '-PsecurityBackend=../../life-kit-backend-security-73/backend' '-PnotificationBackend=../../life-kit-backend-notifications-27/backend' '-PlinkBackend=../../life-kit-backend-task-link-29/backend' '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' '-PrateBackend=../../life-kit-backend-rate-limit-46/backend' --max-workers=2 --console=plain
 ```
 
-테스트는 dev 단독 프로필과 127.0.0.1의 임의 포트, MySQL Testcontainers를 사용한다.
+테스트는 dev 단독 프로필과 127.0.0.1의 임의 포트, MySQL Testcontainers를 사용한다. 정식 Flyway 마이그레이션이 테이블을 만들고 테스트는 가상 회원과 인계 데이터만 추가한다.
 실제 로그인 JWT를 #15의 검증기로 확인한다. 로그아웃 후 같은 JWT로 알림을 조회하면 401이며, 업무용 문자 링크는 별도로 유효하다. 실제 문자 발송이나 배포 서버 호출은 없다.
 
 - 허용된 출처에는 인증 성공(200), 토큰 교차 사용(401), 회수된 링크(410), 요청 제한(429) 응답 모두 해당 출처 하나만 반환한다. 쿠키와 자격 증명 허용 헤더는 없다.
 - 비허용 출처의 사전 요청과 실제 요청은 403이며 허용 출처 헤더가 없다. 정상 토큰을 보내도 마찬가지다.
-- LINK-01 한도는 테스트에서만 토큰당 2회로 줄였다. 사전 요청과 비허용 출처 요청 후에도 두 번 조회할 수 있어야 한다.
+- LINK-01 한도는 테스트에서만 토큰당 2회로 줄였다. 사전 요청과 비허용 출처 요청 후에도 두 번 조회할 수 있어야 한다. 세 번째 응답에서 429와 함께 Retry-After 값(1~60초) 및 노출 설정을 검사한다.
 - HTTP 테스트는 두 프론트 주소를 Origin 헤더로 전달한다. 배포 후 실제 브라우저와 프록시를 거치는 확인은 별도다.
+
+### #71 로컬 HTTPS 통합 확인
+
+1. CORS와 상태 확인 경로를 모두 포함한 사본에서 개발 서버 실행 가이드(`deploy/dev/README.md`)를 따른다. Caddy는 localhost에만 바인딩하고 앞서 안내한 두 출처를 명시한다. API와 브라우저는 같은 PC에서 실행한다.
+2. 각 출처의 사전 요청에서 허용 출처가 하나만 반환되는지 확인한다. 가상 회원으로 로그인한 후 JWT로 본인 정보를 조회하면 200, 로그아웃 후 재사용하면 401이다. 허용 목록 밖의 출처는 사전 요청과 JWT를 포함한 실제 요청 모두 403이며 허용 출처 헤더가 없어야 한다.
+3. #46과 문자 링크 인증·요약 조회가 포함된 일회용 환경에서만 요청 제한을 검증한다. 브라우저에서 `http://localhost:5173`을 열고 신뢰하는 테스트용 HTTPS API를 호출한다. 유효하지 않은 링크의 기본 제한은 IP당 1분에 30회다. 같은 IP의 기존 기록이 없는 상태에서 인증 없이 LINK-01을 30회 호출하면 401, 다음 요청은 429가 된다.
+4. 429 응답에서 `response.headers.get("Retry-After")`가 초 단위 정수 문자열을 반환해야 한다. 개발자 도구에 헤더가 보이는 것만으로는 브라우저 스크립트의 읽기 권한을 확인할 수 없다. 이 검증은 문자 발송 API를 사용하지 않는다.

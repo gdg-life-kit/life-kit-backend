@@ -191,6 +191,7 @@ class LoginCorsIntegrationTest {
     private void assertCors(HttpResponse<?> response, String origin, int status) {
         assertThat(response.statusCode()).isEqualTo(status);
         assertThat(response.headers().allValues(ACCESS_CONTROL_ALLOW_ORIGIN)).containsExactly(origin);
+        assertThat(response.headers().allValues(ACCESS_CONTROL_EXPOSE_HEADERS)).containsExactly(RETRY_AFTER);
         assertThat(response.headers().firstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEmpty();
         assertThat(response.headers().firstValue(SET_COOKIE)).isEmpty();
     }

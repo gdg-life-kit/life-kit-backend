@@ -3,7 +3,6 @@ rootProject { project ->
     project.plugins.withId('java') {
         def base = 'com/lifekit/backend'
         def backend = { name -> project.file(project.property(name + 'Backend')) }
-        project.dependencies.add('testRuntimeOnly', 'org.testcontainers:testcontainers-mysql')
         project.sourceSets.test.java.srcDir 'src/corsAuthIntegrationTest/java'
         project.tasks.named('compileTestJava') {
             source project.fileTree("${backend('security')}/src/main/java") {
@@ -24,13 +23,6 @@ rootProject { project ->
             source project.fileTree("${backend('rate')}/src/main/java") {
                 include "${base}/ratelimit/*.java", '**/DecisionRateLimiter.java', '**/ProgressRateLimiter.java'
                 exclude '**/HandoverStartRateLimiter.java'
-            }
-        }
-        project.tasks.named('processTestResources') {
-            into('cors-auth') {
-                from("${backend('rate')}/src/linkRateIntegrationTest/resources/link-rate/references.sql")
-                from("${backend('link')}/db/pending/create_task_access_tokens.sql")
-                from("${backend('notification')}/db/pending/create_notifications.sql")
             }
         }
     }
