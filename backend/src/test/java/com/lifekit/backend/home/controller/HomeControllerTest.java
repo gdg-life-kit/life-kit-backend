@@ -7,6 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.auth.service.VerificationSmsSender;
+import com.lifekit.backend.delegation.DelegationVerificationSupport;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
@@ -50,6 +53,9 @@ class HomeControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private VerificationSmsSender sms;
 
     @Autowired
     private UserRepository userRepository;
@@ -132,7 +138,15 @@ class HomeControllerTest {
                                 .content("""
                     {"decision": "ACCEPT"}
                     """))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+
+        getHome().andExpect(status().isOk())
+                .andExpect(jsonPath("$.delegateConnected").value(false))
+                .andExpect(jsonPath("$.emergencyReady").value(false));
+
+        DelegationVerificationSupport.confirm(mockMvc, sms, bearer(delegateToken),
+                delegate.getPhoneNumber(), delegationId);
 
         getHome()
                 .andExpect(jsonPath("$.delegateConnected").value(true))
@@ -217,6 +231,14 @@ class HomeControllerTest {
 
     @AfterEach
     void cleanUp() {
+        if (delegate != null) {
+            jdbcTemplate.update("DELETE FROM phone_verifications WHERE bound_user_id = ? AND purpose = 'DELEGATION_CONFIRM'",
+                    delegate.getId());
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", delegate.getId());
+        }
+        if (owner != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", owner.getId());
+        }
 
         if (owner != null) {
             Long userId = owner.getId();

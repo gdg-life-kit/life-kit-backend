@@ -10,6 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.lifekit.backend.auth.service.JwtTokenService;
+import com.lifekit.backend.auth.service.VerificationSmsSender;
+import com.lifekit.backend.delegation.DelegationVerificationSupport;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.repository.UserRepository;
@@ -53,6 +56,9 @@ class LifeEntryTaskSyncTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private VerificationSmsSender sms;
 
     @Autowired
     private UserRepository userRepository;
@@ -123,7 +129,11 @@ class LifeEntryTaskSyncTest {
                                 .content("""
                     {"decision": "ACCEPT"}
                     """))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+
+        DelegationVerificationSupport.confirm(mockMvc, sms, bearer(delegateToken),
+                delegate.getPhoneNumber(), delegationId);
 
         LocalDate shareEndDate =
                 LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(30);
@@ -392,6 +402,14 @@ class LifeEntryTaskSyncTest {
 
     @AfterEach
     void cleanUp() {
+        if (delegate != null) {
+            jdbcTemplate.update("DELETE FROM phone_verifications WHERE bound_user_id = ? AND purpose = 'DELEGATION_CONFIRM'",
+                    delegate.getId());
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", delegate.getId());
+        }
+        if (owner != null) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE user_id = ?", owner.getId());
+        }
         removeHandover();
 
         if (owner != null) {

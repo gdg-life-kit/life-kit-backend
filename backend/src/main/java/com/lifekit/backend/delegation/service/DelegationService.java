@@ -1,6 +1,11 @@
 package com.lifekit.backend.delegation.service;
 
+import com.lifekit.backend.auth.dto.ChallengeRequest;
+import com.lifekit.backend.auth.dto.ChallengeResponse;
+import com.lifekit.backend.auth.entity.VerificationPurpose;
+import com.lifekit.backend.auth.repository.PhoneVerificationRepository;
 import com.lifekit.backend.auth.service.AuthException;
+import com.lifekit.backend.auth.service.PhoneVerificationService;
 import com.lifekit.backend.delegation.dto.DelegationDecisionRequest;
 import com.lifekit.backend.delegation.dto.DelegationInviteRequest;
 import com.lifekit.backend.delegation.dto.DelegationListResponse;
@@ -9,19 +14,25 @@ import com.lifekit.backend.delegation.entity.Delegation;
 import com.lifekit.backend.delegation.entity.DelegationStatus;
 import com.lifekit.backend.delegation.event.DelegationChangedEvent;
 import com.lifekit.backend.delegation.repository.DelegationRepository;
+import com.lifekit.backend.notification.event.NotificationEvent;
 import com.lifekit.backend.user.entity.AccountType;
 import com.lifekit.backend.user.entity.User;
 import com.lifekit.backend.user.entity.UserStatus;
 import com.lifekit.backend.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -32,11 +43,25 @@ public class DelegationService {
     private final ApplicationEventPublisher eventPublisher;
     private final DelegationInviteRateLimiter rateLimiter;
 
+    private final PhoneVerificationService proofs;
+    private final PhoneVerificationRepository verifications;
+    private final Clock clock;
+    private final Duration preAuthTtl;
+
     public DelegationService(
             DelegationRepository delegationRepository,
             UserRepository userRepository,
             ApplicationEventPublisher eventPublisher,
-            DelegationInviteRateLimiter rateLimiter) {
+            DelegationInviteRateLimiter rateLimiter,
+            PhoneVerificationService proofs,
+            PhoneVerificationRepository verifications,
+            @Qualifier("verificationClock") Clock clock,
+            @Value("${LIFE_KIT_DELEGATE_PREAUTH_MINUTES:10}") long minutes) {
+        if (minutes < 0) throw new IllegalArgumentException("Negative pre-auth lifetime");
+        this.preAuthTtl = Duration.ofMinutes(minutes);
+        this.clock = clock;
+        this.proofs = proofs;
+        this.verifications = verifications;
         this.delegationRepository = delegationRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
@@ -63,7 +88,7 @@ public class DelegationService {
 
         if (delegationRepository.existsByOwnerIdAndStatusIn(
                 owner.getId(),
-                List.of(DelegationStatus.PENDING, DelegationStatus.ACTIVE))) {
+                List.of(DelegationStatus.PENDING, DelegationStatus.PENDING_VERIFICATION, DelegationStatus.ACTIVE))) {
             throw delegationExists();
         }
 
@@ -88,7 +113,7 @@ public class DelegationService {
             throw exception;
         }
 
-        publishEvent(delegation);
+        publishEvent(delegation, owner.getId());
 
         return toResponse(delegation, owner);
     }
@@ -136,12 +161,11 @@ public class DelegationService {
                     403, "FORBIDDEN", "초대받은 회원만 응답할 수 있습니다.");
         }
 
-        DelegationStatus targetStatus =
-                request.decision() == DelegationDecisionRequest.Decision.ACCEPT
-                        ? DelegationStatus.ACTIVE
-                        : DelegationStatus.REJECTED;
-
-        if (delegation.getStatus() == targetStatus) {
+        boolean accepting = request.decision() == DelegationDecisionRequest.Decision.ACCEPT;
+        DelegationStatus current = delegation.getStatus();
+        if ((accepting && (current == DelegationStatus.ACTIVE
+                || current == DelegationStatus.PENDING_VERIFICATION))
+                || (!accepting && current == DelegationStatus.REJECTED)) {
             return toResponse(delegation, member);
         }
 
@@ -150,23 +174,27 @@ public class DelegationService {
                     409, "DELEGATION_DECIDED", "이미 처리한 연결 요청입니다.");
         }
 
-        if (targetStatus == DelegationStatus.ACTIVE) {
+        if (accepting) {
             if (delegation.getOwner().getStatus() != UserStatus.ACTIVE) {
                 throw new AuthException(
                         403, "FORBIDDEN", "현재 수락할 수 없는 연결 요청입니다.");
             }
 
-            delegation.accept();
+            if (hasRecentDelegateAuth(member)) {
+                delegation.accept();
+            } else {
+                delegation.awaitVerification();
+            }
         } else {
             delegation.reject();
         }
 
-        publishEvent(delegation);
+        publishEvent(delegation, member.getId());
 
         return toResponse(delegation, member);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revoke(String userId, String delegationId) {
 
         User member = getActiveMember(userId);
@@ -179,9 +207,70 @@ public class DelegationService {
             return;
         }
 
+        // Lock order matches DEL-06: delegation first, verification second.
+        verifications.invalidateUnusedConfirmation(
+                delegation.getId(), delegation.getDelegate().getId());
         delegation.revoke();
 
-        publishEvent(delegation);
+        publishEvent(delegation, member.getId());
+    }
+
+    private boolean hasRecentDelegateAuth(User member) {
+        var recent = verifications.findByPhoneNumberAndPurpose(
+                member.getPhoneNumber(), VerificationPurpose.DELEGATE_AUTH);
+        LocalDateTime now = LocalDateTime.now(clock);
+        return recent.filter(v -> member.getId().equals(v.getBoundUserId())
+                && member.getPhoneNumber().equals(v.getPhoneNumber())
+                && v.getVerifiedAt() != null && v.getConsumedAt() != null
+                && !v.getConsumedAt().isBefore(v.getVerifiedAt())
+                && !v.getConsumedAt().isAfter(now)
+                && v.getVerifiedAt().isAfter(now.minus(preAuthTtl))).isPresent();
+    }
+
+    private Delegation pending(User member, String id, String conflictCode) {
+        Delegation d = findParticipantDelegation(member, id, true);
+        if (!member.getId().equals(d.getDelegate().getId())
+                || d.getOwner().getStatus() != UserStatus.ACTIVE) {
+            throw new AuthException(403, "FORBIDDEN", "수신자만 인증할 수 있습니다.");
+        }
+        if (d.getStatus() != DelegationStatus.PENDING_VERIFICATION) {
+            throw new AuthException(409, conflictCode, "인증 대기 상태가 아닙니다.");
+        }
+        return d;
+    }
+
+    @Transactional
+    public ChallengeResponse challenge(String subject, ChallengeRequest request) {
+        User member = getActiveMember(subject);
+        Delegation d = pending(member, request.delegationId(), "DELEGATION_DECIDED");
+        if (!member.getPhoneNumber().equals(request.phone())) {
+            throw new AuthException(403, "FORBIDDEN", "등록된 번호를 확인해 주세요.");
+        }
+        return proofs.sendBoundCode(request, member.getId(), d.getId());
+    }
+
+    @Transactional
+    public DelegationResponse confirm(String subject, String id, String token) {
+        User member = getActiveMember(subject);
+        Delegation d = pending(member, id, "DELEGATION_NOT_VERIFYING");
+        try {
+            var proof = proofs.consumeConfirmation(token);
+            if (!d.getId().equals(proof.getBoundDelegationId())
+                    || !member.getId().equals(proof.getBoundUserId())
+                    || !member.getPhoneNumber().equals(proof.getPhoneNumber())) {
+                throw invalidProof();
+            }
+        } catch (AuthException e) {
+            if ("INVALID_PROOF".equals(e.getCode())) throw invalidProof();
+            throw e;
+        }
+        d.confirm();
+        publishEvent(d, member.getId());
+        return toResponse(d, member);
+    }
+
+    private AuthException invalidProof() {
+        return new AuthException(400, "INVALID_DELEGATION_PROOF", "유효하지 않은 연결 인증 증표입니다.");
     }
 
     private User getActiveMember(String userId) {
@@ -247,14 +336,23 @@ public class DelegationService {
                 .withOffsetSameInstant(ZoneOffset.ofHours(9));
     }
 
-    private void publishEvent(Delegation delegation) {
+    private void publishEvent(Delegation delegation, Long actorId) {
 
+        // 동기 알림 처리기가 DB에서 전환된 상태를 조회한다.
+        delegationRepository.flush();
+        switch (delegation.getStatus()) {
+            case PENDING -> eventPublisher.publishEvent(new NotificationEvent.DelegationInvited(delegation.getId()));
+            case ACTIVE -> eventPublisher.publishEvent(new NotificationEvent.DelegationAccepted(delegation.getId()));
+            case REJECTED -> eventPublisher.publishEvent(new NotificationEvent.DelegationRejected(delegation.getId()));
+            default -> { }
+        }
         eventPublisher.publishEvent(new DelegationChangedEvent(
                 delegation.getId(),
                 delegation.getPublicId(),
                 delegation.getOwner().getId(),
                 delegation.getDelegate().getId(),
-                delegation.getStatus()));
+                delegation.getStatus(),
+                actorId));
     }
 
     private AuthException delegationExists() {

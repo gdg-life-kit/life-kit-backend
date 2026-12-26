@@ -35,8 +35,12 @@ public class TaskUsageGuard {
                 """,
                 Integer.class);
 
-        if (Integer.valueOf(0).equals(tableCount)
-                && environment.matchesProfiles("local")) {
+        String[] activeProfiles = environment.getActiveProfiles();
+
+        boolean localOnly = activeProfiles.length == 1
+                && "local".equals(activeProfiles[0]);
+
+        if (Integer.valueOf(0).equals(tableCount) && localOnly) {
             return;
         }
 

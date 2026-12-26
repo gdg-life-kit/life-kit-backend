@@ -1,0 +1,17 @@
+{
+	# 프록시 오류에 원본 URI와 요청 헤더가 포함될 수 있다.
+	log default {
+		exclude http.log.error
+	}
+}
+
+{$API_DOMAIN} {
+	# Caddy가 직접 TLS를 종료하고 HTTP를 HTTPS로 전환한다.
+	reverse_proxy app:8080 {
+		# 직접 TLS를 종료한다. 외부에서 보낸 주소 목록 대신 소켓 상대 IP 하나만 전달한다.
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up -Forwarded
+		header_up -X-Real-IP
+		header_up -X-Forwarded-Prefix
+	}
+}

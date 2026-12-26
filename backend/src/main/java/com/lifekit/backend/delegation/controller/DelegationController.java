@@ -1,11 +1,14 @@
 package com.lifekit.backend.delegation.controller;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.lifekit.backend.delegation.dto.DelegationDecisionRequest;
 import com.lifekit.backend.delegation.dto.DelegationInviteRequest;
 import com.lifekit.backend.delegation.dto.DelegationListResponse;
 import com.lifekit.backend.delegation.dto.DelegationResponse;
 import com.lifekit.backend.delegation.service.DelegationService;
 import jakarta.validation.Valid;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -69,6 +72,27 @@ public class DelegationController {
                 .cacheControl(CacheControl.noStore())
                 .body(delegationService.answer(
                         jwt.getSubject(), delegationId, request));
+    }
+
+    public record Confirmation(String proofToken) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static Confirmation fromJson(Map<String, Object> body) {
+            if (!body.keySet().equals(Set.of("proofToken"))
+                    || !(body.get("proofToken") instanceof String token)
+                    || token.isBlank() || token.length() > 512) {
+                throw new IllegalArgumentException("Invalid confirmation");
+            }
+            return new Confirmation(token);
+        }
+    }
+
+    @PostMapping("/{delegationId}/verify")
+    public ResponseEntity<DelegationResponse> confirm(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String delegationId,
+            @RequestBody Confirmation request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(delegationService.confirm(jwt.getSubject(), delegationId, request.proofToken()));
     }
 
     @DeleteMapping("/{delegationId}")

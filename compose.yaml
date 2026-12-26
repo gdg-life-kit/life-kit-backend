@@ -1,0 +1,51 @@
+name: life-kit-dev
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-life_kit}
+      MYSQL_USER: ${DB_USERNAME:-lifekit}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${DB_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e 'SELECT 1' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 3m
+
+  backend:
+    build: ./backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_APPLICATION_NAME: backend
+      SPRING_PROFILES_ACTIVE: local
+      # 고정 인증번호는 격리된 compose.auth-test.yaml에서만 활성화한다.
+      AUTH_LOCAL_TEST_ENABLED: "false"
+      AUTH_OTP_SECRET: ${AUTH_OTP_SECRET:?Set AUTH_OTP_SECRET (at least 32 characters)}
+      # OTP 키와 분리한 회원 JWT 서명 키를 백엔드에만 전달한다.
+      LIFE_KIT_JWT_SECRET: ${LIFE_KIT_JWT_SECRET:?Set LIFE_KIT_JWT_SECRET (Base64 of at least 32 random bytes)}
+      LIFE_KIT_DATA_KEY: ${LIFE_KIT_DATA_KEY:?Set LIFE_KIT_DATA_KEY (Base64 of exactly 32 random bytes)}
+      LIFE_KIT_TERMS_VERSION: ${LIFE_KIT_TERMS_VERSION:-local-terms-v1}
+      LIFE_KIT_PRIVACY_VERSION: ${LIFE_KIT_PRIVACY_VERSION:-local-privacy-v1}
+      SPRING_CONFIG_IMPORT: optional:classpath:application-common.yaml
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${DB_NAME:-life_kit}
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:-lifekit}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: none
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+
+volumes:
+  mysql-data:
