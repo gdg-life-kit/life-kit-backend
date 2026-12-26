@@ -83,6 +83,7 @@ public class SecurityConfig {
                                 writeForbidden(response)))
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(Customizer.withDefaults())
+                        .authenticationConverter(MemberBearerConverter.create())
                         .authenticationEntryPoint((request, response, error) ->
                                 writeUnauthorized(response))
                         .accessDeniedHandler((request, response, error) ->
