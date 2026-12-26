@@ -1,0 +1,22 @@
+// 선행 PR 병합 전 전용 검증. 지정한 작업 트리의 업무 코드만 테스트에 포함한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def base = 'com/lifekit/backend'
+        def keys = project.file(project.property('keysBackend'))
+        project.sourceSets.test.java.srcDir 'src/linkRateIntegrationTest/java'
+        project.sourceSets.test.resources.srcDir 'src/linkRateIntegrationTest/resources'
+        project.tasks.named('compileTestJava') {
+            ['preview', 'decision', 'progress'].each { api ->
+                def backend = project.file(project.property(api + 'Backend'))
+                source project.fileTree("${backend}/src/main/java") {
+                    include "${base}/${api}/**/*.java"
+                    exclude '**/*RateLimiter.java', '**/*Authorizer.java', '**/Decision.java', '**/TaskRejectionNotifier.java'
+                }
+            }
+            source project.fileTree("${keys}/src/main/java") {
+                include "${base}/idempotency/**/*.java", "${base}/handover/**/*.java"
+                exclude "${base}/idempotency/web/**", "${base}/handover/start/service/StartException.java"
+            }
+        }
+    }
+}
