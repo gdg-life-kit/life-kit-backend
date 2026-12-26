@@ -16,8 +16,7 @@ class AccountWithdrawal {
     @Transactional(propagation = Propagation.MANDATORY)
     public void remove(User user) {
         long id = user.getId();
-        // main 단독 DB에는 회원 테이블만 있다. 관련 스키마가 일부만 배포됐다면
-        // 중간 데이터를 남기지 않도록 전체 탈퇴 트랜잭션을 실패시킨다.
+        // 정식 스키마가 불완전하면 연관 데이터를 남기지 않도록 탈퇴 전체를 차단한다.
         var tables = jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()
                 AND table_name IN ('handovers','delegations','life_entries','task_templates',
@@ -25,12 +24,10 @@ class AccountWithdrawal {
                                    'delegation_permissions','handover_tasks','handover_recipients',
                                    'task_access_tokens','sms_messages','contacts','task_share_settings','task_share_fields')
                 """, String.class);
-        if (!tables.isEmpty()) {
-            if (tables.size() != 15) {
-                throw new AuthException(503, "WITHDRAWAL_UNAVAILABLE", "연관 서비스 준비 후 다시 시도해 주세요.");
-            }
-            removeRelatedData(id);
+        if (tables.size() != 15) {
+            throw new AuthException(503, "WITHDRAWAL_UNAVAILABLE", "연관 서비스 준비 후 다시 시도해 주세요.");
         }
+        removeRelatedData(id);
         jdbc.update("DELETE FROM phone_verifications WHERE account_user_id=? OR phone_number=?", id, user.getPhoneNumber());
         jdbc.update("""
                 UPDATE users SET status='WITHDRAWN', name='탈퇴 회원', phone_number=CONCAT('x',id),

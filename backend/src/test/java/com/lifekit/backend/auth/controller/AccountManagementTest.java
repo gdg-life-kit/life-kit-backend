@@ -1,6 +1,7 @@
 package com.lifekit.backend.auth.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
@@ -33,7 +34,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 @SpringBootTest(properties = {
         // CI와 로컬 모두 외부 발송 키 없이 테스트 컨텍스트마다 독립적인 인증 키를 사용한다.
         "AUTH_OTP_SECRET=${random.uuid}",
-        "spring.flyway.locations=classpath:db/migration,classpath:account-test-migrations",
         "spring.datasource.username=test", "spring.datasource.password=test",
         "spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
         "spring.datasource.url=jdbc:tc:mysql:8.4:///account_management",
@@ -57,7 +57,7 @@ class AccountManagementTest {
     void resetRequiresSingleUseProofAndInvalidatesAllSessions() throws Exception {
         String phone = "01000000601";
         User user = member(phone);
-        String first = bearer(user);
+        String first = "Bearer " + tokens.issue(user.getPublicId()).getTokenValue();
         String second = login(phone, current);
         String proof = proof(phone, "PASSWORD_RESET", null);
         String body = resetBody(proof);
@@ -65,8 +65,18 @@ class AccountManagementTest {
         send(post(AUTH + "password-reset"), body, 400);
         rejected(first);
         rejected(second);
+        var refreshed = tokens.issue(user.getPublicId());
+        assertThat(refreshed.getClaimAsString("memberVersion")).isNotEqualTo(user.sessionVersion());
+        mvc.perform(get(ME).header(AUTHORIZATION, "Bearer " + refreshed.getTokenValue()))
+                .andExpect(status().isOk());
         login(phone, next);
         send(post(AUTH + "login"), loginBody(phone, current), 401);
+    }
+
+    @Test
+    void unknownPublicIdCannotIssueJwt() {
+        assertThatThrownBy(() -> tokens.issue(UUID.randomUUID().toString()))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -122,26 +132,17 @@ class AccountManagementTest {
 
     @Test
     void partialSchemaCannotLeaveHalfDeletedAccount() throws Exception {
-        boolean hasRelatedData = hasRelatedSchema();
         String phone = "01000000613";
         User user = member(phone);
         String session = bearer(user);
-        if (hasRelatedData) {
-            jdbc.execute("RENAME TABLE notification_settings TO unavailable_settings");
-        } else {
-            jdbc.execute("CREATE TABLE notification_settings(user_id BIGINT)");
-        }
+        jdbc.execute("RENAME TABLE notification_settings TO unavailable_settings");
         try {
             String response = send(delete(ME).header(AUTHORIZATION, session), credentials(), 503);
             assertThat(JsonPath.<String>read(response, "$.code")).isEqualTo("WITHDRAWAL_UNAVAILABLE");
             assertThat(users.findByPhoneNumber(phone)).isPresent();
             mvc.perform(get(ME).header(AUTHORIZATION, session)).andExpect(status().isOk());
         } finally {
-            if (hasRelatedData) {
-                jdbc.execute("RENAME TABLE unavailable_settings TO notification_settings");
-            } else {
-                jdbc.execute("DROP TABLE notification_settings");
-            }
+            jdbc.execute("RENAME TABLE unavailable_settings TO notification_settings");
         }
     }
 
@@ -162,16 +163,6 @@ class AccountManagementTest {
         User owner = member(phone);
         User delegate = member("01000000612");
         String session = bearer(owner);
-        if (!hasRelatedSchema()) {
-            // 기본 브랜치의 빈 DB에서 회원 단독 탈퇴와 번호 재사용도 확인한다.
-            assertThat(count("information_schema.tables WHERE table_schema=DATABASE() AND table_name='handovers'")).isZero();
-            send(delete(ME).header(AUTHORIZATION, session), credentials(), 204);
-            rejected(session);
-            assertThat(users.findByPhoneNumber(phone)).isEmpty();
-            assertThat(users.findById(owner.getId()).orElseThrow().getPasswordHash()).isNull();
-            member(phone);
-            return;
-        }
         seed(owner.getId(), delegate.getId());
         jdbc.update("INSERT INTO notification_settings(user_id) VALUES(?),(?)", owner.getId(), delegate.getId());
         jdbc.update("""
@@ -196,6 +187,8 @@ class AccountManagementTest {
         rejected(session);
         assertThat(users.findByPhoneNumber(phone)).isEmpty();
         assertThat(users.findById(owner.getId()).orElseThrow().getPasswordHash()).isNull();
+        assertThatThrownBy(() -> tokens.issue(owner.getPublicId()))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(count("delegations WHERE status='REVOKED'")).isOne();
         assertThat(count("task_access_tokens WHERE revoked_at IS NOT NULL")).isOne();
         assertThat(count("sms_messages WHERE status='FAILED' AND next_retry_at IS NULL")).isOne();
@@ -211,14 +204,6 @@ class AccountManagementTest {
         send(post(AUTH + "password-reset"), resetBody(reset), 400);
         assertThat(count("task_templates WHERE deleted_at IS NOT NULL")).isOne();
         mvc.perform(get(ME).header(AUTHORIZATION, bearer(delegate))).andExpect(status().isOk());
-    }
-
-    private boolean hasRelatedSchema() {
-        boolean available = count("information_schema.tables WHERE table_schema=DATABASE() AND table_name='handovers'") == 1;
-        if (Boolean.getBoolean("account.fullSchema")) {
-            assertThat(available).as("V5~V17 테스트 마이그레이션 적용").isTrue();
-        }
-        return available;
     }
 
     private int count(String clause) {

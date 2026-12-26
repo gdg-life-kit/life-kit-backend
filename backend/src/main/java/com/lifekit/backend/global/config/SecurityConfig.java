@@ -8,18 +8,21 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
+@Import(CorsConfig.class)
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http)
-            throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http, UrlBasedCorsConfigurationSource corsConfigurationSource) throws Exception {
 
         // 쿠키로 인증하지 않는 변경 요청만 HTTP 메서드와 경로를 함께 지정한다.
         var reset = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/password-reset");
@@ -29,17 +32,21 @@ public class SecurityConfig {
         var withdraw = withDefaults().matcher(HttpMethod.DELETE, "/api/v1/me");
 
         return http
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/v1/auth/challenges",
                         "/api/v1/auth/verifications",
                         "/api/v1/auth/signup",
                         "/api/v1/auth/login",
                         "/api/v1/auth/delegate-sessions",
+                        "/api/v1/me/life-entries",
+                        "/api/v1/me/life-entries/*",
                         "/api/v1/auth/session")
                         .ignoringRequestMatchers(reset, name, phone, password, withdraw))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/health").permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/challenges",
@@ -54,6 +61,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/me")
                         .authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/session")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.PUT, "/api/v1/me/life-entries/*")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.DELETE, "/api/v1/me/life-entries/*")
                         .authenticated()
                         .anyRequest()
                         .denyAll())

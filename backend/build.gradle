@@ -35,30 +35,11 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testCompileOnly 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
 tasks.named('test') {
 	useJUnitPlatform()
-}
-
-// 정식 연관 테이블이 병합되기 전 #78의 V5~V17을 회원 관리 전용 Testcontainers DB에만 추가한다.
-if (providers.gradleProperty('accountMigrations').isPresent()) {
-    def migrations = file(providers.gradleProperty('accountMigrations').get())
-    (5..17).each { version ->
-        if (fileTree(migrations).matching { include "V${version}__*.sql" }.files.size() != 1) {
-            throw new GradleException("Expected one account test migration for V${version}")
-        }
-    }
-    tasks.named('processTestResources') {
-        from(migrations) {
-            include((5..17).collect { version -> "V${version}__*.sql" })
-            into 'account-test-migrations'
-        }
-    }
-    tasks.named('test') {
-        systemProperty 'account.fullSchema', 'true'
-    }
 }
