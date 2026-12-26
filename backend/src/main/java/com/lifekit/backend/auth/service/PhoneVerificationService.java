@@ -76,6 +76,23 @@ public class PhoneVerificationService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public ChallengeResponse issueCode(ChallengeRequest request, Long accountId) {
+        if (request.purpose() == VerificationPurpose.DELEGATION_CONFIRM || request.delegationId() != null) {
+            throw new AuthException(400, "INVALID_INPUT", "연결 요청을 확인해 주세요.");
+        }
+        return issueCode(request, accountId, null, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ChallengeResponse sendBoundCode(ChallengeRequest request, Long userId, Long delegationId) {
+        if (request.purpose() != VerificationPurpose.DELEGATION_CONFIRM
+                || userId == null || delegationId == null || request.delegationId() == null) {
+            throw new AuthException(400, "INVALID_INPUT", "연결 요청을 확인해 주세요.");
+        }
+        return issueCode(request, null, userId, delegationId);
+    }
+
+    private ChallengeResponse issueCode(ChallengeRequest request, Long accountId,
+                                        Long boundUserId, Long boundDelegationId) {
 
         requireVerificationSender();
 
@@ -112,6 +129,7 @@ public class PhoneVerificationService {
         }
 
         verification.bindAccount(accountId);
+        verification.bind(boundUserId, boundDelegationId);
         repository.saveAndFlush(verification);
 
         // 커밋 이후 발송이 실패해도 요청 횟수와 재전송 제한은 이미 저장됐다.
@@ -149,8 +167,6 @@ public class PhoneVerificationService {
             validateLocalTestConfiguration();
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
-
         PhoneVerification verification = repository
                 .findByChallengeId(request.challengeId())
                 .orElseThrow(() -> new AuthException(
@@ -158,6 +174,7 @@ public class PhoneVerificationService {
                         "INVALID_VERIFICATION_CODE",
                         "유효하지 않은 인증번호입니다."));
 
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!now.isBefore(verification.getExpiresAt())
                 || verification.getVerifiedAt() != null
                 || verification.getCodeHash() == null) {
@@ -240,6 +257,11 @@ public class PhoneVerificationService {
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumePhoneChangeProof(String token) {
         return consumeProof(token, VerificationPurpose.PHONE_CHANGE);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeConfirmation(String token) {
+        return consumeProof(token, VerificationPurpose.DELEGATION_CONFIRM);
     }
 
     private PhoneVerification consumeProof(String proofToken, VerificationPurpose purpose) {

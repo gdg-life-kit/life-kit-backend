@@ -43,6 +43,11 @@ public class SecurityConfig {
                         "/api/v1/me/life-entries/*",
                         "/api/v1/auth/session")
                         .ignoringRequestMatchers(reset, name, phone, password, withdraw))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(
+                        withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations"),
+                        withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations/*/decision"),
+                        withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations/*/verify"),
+                        withDefaults().matcher(HttpMethod.DELETE, "/api/v1/delegations/*")))
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -74,6 +79,12 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.DELETE, "/api/v1/me/life-entries/*")
                         .authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/delegations").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/delegations/*").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/delegations").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/delegations/*/decision").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/delegations/*/verify").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/delegations/*").authenticated()
                         .anyRequest()
                         .denyAll())
                 .exceptionHandling(exception -> exception

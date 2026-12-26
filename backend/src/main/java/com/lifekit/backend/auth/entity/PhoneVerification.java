@@ -17,6 +17,14 @@ public class PhoneVerification {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    private Long boundUserId;
+    private Long boundDelegationId;
+
+    public void bind(Long userId, Long delegationId) {
+        boundUserId = userId;
+        boundDelegationId = delegationId;
+    }
+
     @Column(name = "challenge_id",
             nullable = false, unique = true, length = 64)
     private String challengeId;
