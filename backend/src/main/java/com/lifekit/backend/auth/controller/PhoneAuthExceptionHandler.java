@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice(
         assignableTypes = {
+                AccountController.class,
                 PhoneVerificationController.class,
                 SignupController.class,
                 DelegateAuthController.class,

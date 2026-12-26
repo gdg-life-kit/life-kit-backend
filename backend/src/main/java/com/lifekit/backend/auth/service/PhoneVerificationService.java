@@ -64,6 +64,15 @@ public class PhoneVerificationService {
 
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
+        if (request.purpose() == VerificationPurpose.PASSWORD_RESET
+                || request.purpose() == VerificationPurpose.PHONE_CHANGE) {
+            throw new AuthException(400, "INVALID_INPUT", "회원 인증 절차를 확인해 주세요.");
+        }
+        return issueCode(request, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ChallengeResponse issueCode(ChallengeRequest request, Long accountId) {
 
         requireLocalProfile();
 
@@ -112,12 +121,15 @@ public class PhoneVerificationService {
             verification.resend(challengeId, codeHash, now, expiresAt);
         }
 
+        verification.bindAccount(accountId);
         repository.saveAndFlush(verification);
 
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
+                        // 미가입 번호도 같은 응답과 요청 제한을 적용하되 발송하지 않는다.
+                        if (request.purpose() == VerificationPurpose.PASSWORD_RESET && accountId == null) return;
                         smsSender.sendCode(request.phone(), code);
                     }
                 });
@@ -209,6 +221,23 @@ public class PhoneVerificationService {
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumeDelegateProof(String proofToken) {
         return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String resetPhone(String token) {
+        // 잠금 순서를 회원 → 인증 증표로 통일한다. 증표 자체는 회원 잠금 후 다시 검증한다.
+        return repository.findPhoneForProof(hash("proof:" + token))
+                .orElseThrow(() -> new AuthException(400, "INVALID_PROOF", "사용할 수 없는 인증 증표입니다."));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeResetProof(String token) {
+        return consumeProof(token, VerificationPurpose.PASSWORD_RESET);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumePhoneChangeProof(String token) {
+        return consumeProof(token, VerificationPurpose.PHONE_CHANGE);
     }
 
     private PhoneVerification consumeProof(String proofToken, VerificationPurpose purpose) {
