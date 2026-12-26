@@ -34,21 +34,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+@DirtiesContext
 @SpringBootTest(properties = "lifekit.idempotency.batch-size=1")
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/idempotency/references.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_idempotency_keys.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = "CREATE TABLE test_reservations (id BIGINT PRIMARY KEY)")
 class IdempotencyServiceTest {
 
     // 동시 요청마다 별도 트랜잭션을 사용하므로 테스트 클래스에 @Transactional을 적용하지 않는다.
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.flyway.locations", () -> "classpath:db/migration");
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///idempotency");
         properties.add("spring.datasource.driver-class-name", () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
     }

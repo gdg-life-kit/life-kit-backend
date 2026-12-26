@@ -1,19 +1,18 @@
 # LINK-04 진행 기록 멱등성 통합 테스트
 
-API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`로 저장한다. 일반 #40 빌드는 멱등성 구성 요소를 검사한다. 여기서는 별도 통합 사본에서 실제 Spring Security 필터, 업무 토큰, 요청 제한, 진행 기록과 공유 사본 복호화를 함께 검사한다.
+API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`로 저장한다. 일반 #40 빌드는 멱등성 구성 요소를 검사한다. 여기서는 별도 통합 테스트에서 실제 Spring Security 필터, 업무 토큰, 요청 제한, 진행 기록과 공유 사본 복호화를 함께 검사한다.
 
 ## 실행 조건
 
-- JDK 25, Docker, 통합 사본의 Gradle Wrapper를 사용한다. #21의 `prepareHandoverSchema`와 백엔드 B 대기 SQL, #33의 V1~V8 마이그레이션이 필요하다.
-- 통합 사본에 검증 대상 #40 소스와 #29·#46·#50·#54·#73 및 생활 정보 암복호화 구현을 준비한다. 실행 스크립트는 #40의 테스트만 추가하므로 변경한 서비스 코드가 통합 사본에도 반영됐는지 확인한다.
-- 별도 Flyway URL을 해제한다. 테스트는 임시 키와 Testcontainers MySQL 8.4를 사용한다. 문자 발송 없이 업무별 토큰을 발급하고 수락 상태를 준비한다.
+JDK 25, Docker, Gradle Wrapper를 사용한다. 정식 Flyway V14가 멱등성 테이블을 생성한다. 기존 개발 DB와 분리된 Testcontainers MySQL 8.4에서만 실행하며 별도 Flyway URL을 설정하지 않는다.
 
-통합 사본의 `backend`에서 두 경로를 실제 경로로 바꿔 실행한다.
+- #50의 진행 기록과 공유 정보 복호화 코드, #46의 요청 제한 구현을 테스트 범위에만 연결한다. 인증, 문자 토큰, 생활 정보 암호화와 멱등성은 현재 브랜치의 코드를 사용한다.
+- 실제 문자 발송 없이 업무별 토큰을 발급하고 수락 상태를 준비한다. 테스트 키는 실행할 때마다 생성한다.
+
+#40의 `backend`에서 두 작업 트리 경로를 환경에 맞게 바꿔 실행한다.
 
 ```powershell
-$idempotencyBackend = '<#40 작업 트리의 backend 경로>'
-$migrations = '<#33의 src/main/resources/db/migration 경로>'
-.\gradlew.bat -I "$idempotencyBackend/src/progressIdempotencyTest/progress.gradle" "-PhandoverMigrations=$migrations" "-PbackendBPending=db/pending" progressIdempotencyTest
+.\gradlew.bat -I src/progressIdempotencyTest/progress.gradle '-PprogressBackend=../../life-kit-backend-task-progress-50/backend' '-PrateBackend=../../life-kit-backend-rate-limit-46/backend' progressIdempotencyTest --max-workers=1
 ```
 
 ## 확인할 결과
