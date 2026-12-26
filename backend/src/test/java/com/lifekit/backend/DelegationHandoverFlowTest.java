@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -23,12 +22,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-// Run only in the isolated A+B copy, which contains HAND-01/02 and V1-V17.
+// 업무 등록부터 인계 예약까지 전체 행 수를 검증하므로 다른 테스트와 DB를 공유하지 않는다.
 @SpringBootTest(properties = {"LIFE_KIT_TERMS_VERSION=test", "LIFE_KIT_PRIVACY_VERSION=test",
+        "spring.datasource.url=jdbc:tc:mysql:8.4:///delegation_task_flow",
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+        "AUTH_OTP_SECRET=isolated-delegation-flow-test-only",
+        "lifekit.sms.enabled=false", "lifekit.sms.confirmation-enabled=false",
         "spring.jpa.hibernate.ddl-auto=validate", "spring.test.mockmvc.print=NONE"})
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
-@EnabledIfEnvironmentVariable(named = "PR26_ISOLATED_AB", matches = "true")
 class DelegationHandoverFlowTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
