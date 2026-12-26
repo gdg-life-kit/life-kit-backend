@@ -10,10 +10,10 @@ JDK 25와 Docker, 테스트용 키를 준비하고 backend에서 실행한다. �
 .\gradlew.bat test --tests '*ProgressIdempotencyIntegrationTest' --tests '*PreviewStatusIntegrationTest' --tests '*ProgressWorkIntegrationTest'
 ```
 
-#64 원본 재암호화까지 추가로 검증하려면 startBackend에 해당 작업 트리의 backend 경로를 지정한다.
+원본 재암호화 검증도 기본 빌드에 포함한다.
 
 ```powershell
-.\gradlew.bat -I gradle/progress-work-integration.gradle '-PstartBackend=<#64 backend>' test --tests '*StartSnapshotIntegrationTest'
+.\gradlew.bat test --tests '*StartSnapshotIntegrationTest' --max-workers=1
 ```
 
 ## 확인할 결과

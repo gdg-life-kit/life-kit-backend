@@ -6,7 +6,7 @@
 
 ## 실행 환경
 
-- Ubuntu 24.04, Temurin JDK 25, 저장소의 Gradle Wrapper, MySQL 8.4를 사용합니다. 작업 제한 시간은 20분입니다.
+- Ubuntu 24.04, Temurin JDK 25, 저장소의 Gradle Wrapper, MySQL 8.4를 사용합니다. 작업 제한 시간은 35분입니다.
 - 매 실행마다 빈 `life_kit_test` 데이터베이스를 만들고 임시 사용자로 연결합니다. 저장소 시크릿, 로컬 환경 파일, 운영 DB가 필요하지 않습니다.
 - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`는 앱 기동에 사용합니다. 빌드 단계에서 같은 값을 각각 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`로 전달합니다. 휴대폰 인증 및 회원가입 테스트는 JDBC URL의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
 - #75의 잠금 대기 확인을 위해 일회용 MySQL 내부에서만 관리자로 접속해 `lk_ci`에 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 SELECT 권한을 추가합니다. 로컬에서 같은 테스트를 실행할 때도 격리된 테스트 계정에만 두 권한을 부여합니다. 조회가 거부되면 워크플로의 GRANT 단계와 실제 테스트 계정을 확인하세요.
@@ -16,12 +16,19 @@
 - Testcontainers를 사용하는 테스트는 자체 컨테이너에서 참조 테이블을 준비합니다. 공통 워크플로는 Docker 사용 가능 여부를 확인합니다. 실제 문자 발송기나 외부 API 대신 테스트 대역을 사용하세요.
 - Gradle 캐시는 `main`에서 갱신하고 PR에서는 읽기만 합니다. Action을 교체할 때는 공식 릴리스의 커밋 SHA와 버전 주석을 함께 갱신하세요.
 
+## 백엔드 B 통합 테스트
+
+- 기본 빌드에서 인계 시작·종료, 멱등성, 문자 예약·재시도, 링크·회원 인증, CORS, 요청 제한, 만료 및 열람 경합 등 15개 클래스 70건을 실행합니다. 이전 브랜치의 소스나 추가 SQL은 필요하지 않습니다.
+- Gradle 테스트 JVM을 하나만 실행하고 Spring 컨텍스트를 최대 두 개 캐시합니다. 캐시에서 제거된 컨텍스트가 연결 풀을 닫으면 JDBC Testcontainers가 사용하던 DB를 반환할 수 있습니다. 명시적으로 시작한 컨테이너와 CI 공용 DB는 별도입니다. 메모리가 적은 환경에서는 여러 빌드를 동시에 실행하지 마세요.
+- CI는 [Swagger 브라우저 설정](../backend/docs/swagger.md)을 준비하고 아래 빌드에 `-PwithSwaggerBrowser`를 추가합니다. 로컬에서도 같은 옵션을 사용해야 검사 스크립트가 요구하는 브라우저 테스트 1건까지 실행됩니다.
+- DEL-04 구현 후에는 `./gradlew test -PwithDelegationTests --tests '*DelegationAccessConcurrencyTest' --tests '*RevocationIntegrationTest' --tests '*HistoryTest'`로 연결 해제와 열람·자동 종료·이력 보존을 검증합니다. 이 그룹은 현재 기본 빌드와 필수 집계에서 제외하며 #26 반영 후 편입합니다.
+
 ## 결과 확인
 
 1. PR의 **Checks → Backend build and test**에서 실패한 단계를 확인합니다.
 2. **Build and test**에서 실패하면 컴파일 오류와 DB 연결 상태를 먼저 확인합니다. Hibernate가 테이블 누락을 보고하면 해당 기능의 정식 마이그레이션과 테스트 전용 참조 스키마를 확인합니다. 현재 CI는 미병합 기능의 대기 SQL을 대신 적용하지 않습니다.
 3. **Verify Flyway migrations**에서 실패하면 해당 DB의 `flyway_schema_history`에서 V1~V3 적용 상태와 실패 이력을 확인합니다.
-4. **Verify test execution and summarize results**는 Gradle XML을 집계합니다. 테스트 실패·오류·건너뜀, 보고서 손상, 필수 테스트 누락은 CI 실패로 처리합니다. 필수 5개 클래스의 최소 실행 건수는 앱 기동 1개, 로컬 인증 모드 6개, 휴대폰 인증 2개, 회원가입 6개, 회원 저장소 2개로 총 17개입니다. 새 테스트도 모두 집계합니다. 클래스를 이동하거나 테스트를 통합할 때는 [검사 스크립트](../.github/scripts/check_tests.py)의 `REQUIRED`를 함께 검토하세요.
+4. **Verify test execution and summarize results**는 Gradle XML을 집계합니다. 테스트 실패·오류·건너뜀, 보고서 손상, 필수 테스트 누락은 CI 실패로 처리합니다. 회원·인증 등 기존 필수 5개 클래스 17건과 백엔드 B 통합 테스트 16개 클래스 71건의 최소 실행 건수를 확인합니다. 새 테스트도 모두 집계합니다. 클래스를 이동하거나 테스트를 통합할 때는 [검사 스크립트](../.github/scripts/check_tests.py)의 `REQUIRED`를 함께 검토하세요.
 5. 실행 요약에는 클래스별 건수와 회원가입 잠금 경합 테스트 통과 여부를 표시합니다. 빌드 단계 이후 실패 시 생성된 `backend-test-summary-*` 아티팩트는 7일간 보관합니다. 준비 단계에서 실패하면 요약이 없을 수 있습니다. 예외 원문·표준 출력이 담긴 XML과 HTML은 업로드하지 않습니다.
 
 ## 회원가입 잠금 경합 확인

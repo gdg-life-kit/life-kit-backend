@@ -24,18 +24,12 @@
 JDK 25와 Docker를 준비하고 `backend`에서 실행한다. 실발송 설정과 인증 정보는 전달하지 않는다.
 기본 빌드는 정식 Flyway 마이그레이션만 사용한다. V12와 V13을 별도 SQL로 중복 적용하지 않는다.
 
-인계 시작·종료와 링크 조회까지 검증하려면 아래 속성에 각 브랜치의 `backend` 폴더를 지정한다.
-main에 반영된 #29의 토큰 회수와 #73의 필터 체인을 사용하며 업무 요청은 로컬 모의 발송기를 사용한다.
+인계 시작·종료, 링크 조회, 만료와 재시도 경합은 기본 빌드에서 가상 데이터와 모의 발송기로 검증한다.
 
 ```powershell
-.\gradlew.bat test -I gradle/start-integration.gradle `
-    "-PstartBackend=<#64 경로>" "-PkeysBackend=<#40 경로>" "-PendBackend=<#60 경로>" `
-    "-PpreviewBackend=<#52 경로>" "-PrateBackend=<#46 경로>" `
-    --tests '*SmsIntegrationTest' --tests '*SmsPreviewIntegrationTest'
+.\gradlew.bat test --tests '*HandoverSmsIntegrationTest' --tests '*HandoverEndSmsIntegrationTest' --tests '*SmsPreviewIntegrationTest' --tests '*SmsConcurrencyIntegrationTest' --max-workers=1
 ```
 
-#42의 만료 처리와 #60의 종료 서비스 및 관련 의존성이 포함된 별도 통합 사본에서
-`./gradlew -I src/smsConcurrencyTest/concurrency.gradle smsConcurrencyTest`로 발송 중 종료와 만료를 검증한다.
 #27의 알림 처리기가 포함되면 `SmsMessageServiceTest`에서 최종 실패 알림의 저장 결과도 확인한다.
 
 ## 수동으로 본인에게 LMS 한 건 보내기

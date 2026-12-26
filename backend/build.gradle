@@ -41,9 +41,8 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testCompileOnly 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
+	testImplementation 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
@@ -56,6 +55,20 @@ tasks.named('processResources') {
 	}
 }
 
+// DEL-04 구현이 포함된 통합본에서만 -PwithDelegationTests로 실행한다.
+if (providers.gradleProperty('withDelegationTests').isPresent()) {
+	sourceSets.test.java.srcDir 'src/delegationTest/java'
+}
+
+if (providers.gradleProperty('withSwaggerBrowser').isPresent()) {
+	sourceSets.test.java.srcDir 'src/browserTest/java'
+}
+
 tasks.named('test') {
+	systemProperty 'swagger.script', file('scripts/swagger-auth.cjs').absolutePath
+	// 각 캐시된 Spring 컨텍스트가 Hikari 풀을 통해 일회용 MySQL을 유지한다.
+	// 테스트 JVM을 하나로 제한하고 캐시에서 밀려난 풀은 즉시 닫아 컨테이너를 반환한다.
+	maxParallelForks = 1
+	systemProperty 'spring.test.context.cache.maxSize', '2'
 	useJUnitPlatform()
 }
