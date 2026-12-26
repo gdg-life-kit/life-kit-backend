@@ -14,13 +14,10 @@ DEL-04가 연결을 변경하고 발행하는 DelegationChangedEvent를 같은 �
 
 ## 통합 테스트
 
-JDK 25와 Docker를 사용한다. #21의 통합 스키마와 #33 마이그레이션, #26 대리인 서비스와 보안 설정 및 예외 매핑, #29·#32·#40·#60·#73을 포함한 별도 통합 사본의 backend에서 실행한다. 테스트는 일회용 MySQL에만 제약 조건을 추가해 문자 갱신 실패를 재현한다. 실제 문자 발송과 외부 DB 연결은 사용하지 않는다.
+DEL-04가 구현된 환경에서 JDK 25와 Docker를 준비하고 backend에서 실행한다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
 
 ```powershell
-.\gradlew.bat -I '<#60 backend>/src/revocationTest/revocation.gradle' '-PhandoverMigrations=<#33 backend>/src/main/resources/db/migration' '-PbackendBPending=db/pending' revocationTest --max-workers=2
+.\gradlew.bat test -PwithDelegationTests --tests '*RevocationIntegrationTest' --max-workers=1
 ```
 
 소유자와 대리인의 반복 해제, 수동 종료와 해제 경합, 무관한 본인 인계 보존, 문자 중단 실패 후 롤백과 재시도를 확인한다. 추가로 #44의 accessConcurrencyTest를 실행해 열람과 해제 경합을 확인한다.
-
-
-이미 V1~V17 마이그레이션이 포함된 통합 사본에서는 스키마를 중복 생성하지 않는다. #26의 최신 컨트롤러·서비스·이벤트·상태와 #60의 리스너를 적용한 뒤 사본의 테스트 소스에 `RevocationIntegrationTest`를 추가하고 MySQL Testcontainers를 테스트 컴파일 의존성에 포함한다. 외부 DB 설정과 문자 발송을 끄고 테스트용 키를 설정한 뒤 `./gradlew test --tests '*RevocationIntegrationTest'`로 실행한다.

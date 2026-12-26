@@ -106,19 +106,12 @@ const response = await fetch(`${apiBase}/auth/login`, {
 기본 CI는 두 허용 출처에서 NOTI-01과 LINK-01의 Authorization 사전 요청을 확인한다.
 기본 LoginCorsIntegrationTest는 실제 HTTP에서 동일 회원의 두 세션을 발급한다. 비허용 출처의 로그아웃은 403이며 세션을 유지한다. 허용 출처의 로그아웃은 204이고 회수된 JWT의 재사용은 401이다. 다른 세션은 계속 조회할 수 있다.
 
-회원 인증, 알림, 문자 토큰과 요청 제한은 현재 브랜치의 구현을 사용한다. 아직 병합되지 않은 업무 API와 멱등성 코드는 아래 테스트 실행 시에만 지정한다.
-JDK 25와 Docker가 필요하다. 각 경로를 해당 브랜치의 backend 폴더로 바꾸고, 기본 빌드와 같은 디렉터리에서는 한 번에 하나씩 실행한다.
-
-| 검증 범위 | 추가로 필요한 작업 트리 |
-|---|---|
-| HAND-02 회원 제한 및 CORS 사전 요청 | #64 시작, #40 멱등성 |
-| LINK-01·02·04 토큰별 제한 및 유효하지 않은 링크의 IP별 제한 | #40 멱등성, #52 요약, #48 결정, #50 진행 |
-| 실제 HTTP에서 JWT·문자 링크 교차 사용과 CORS 응답 | #52 요약 |
+JDK 25와 Docker를 준비하고 backend에서 실행한다. 세 클래스 모두 기본 빌드에 포함한다.
 
 ```powershell
-.\gradlew.bat test -I gradle/start-rate-integration.gradle '-PstartBackend=../../life-kit-backend-handover-start-64/backend' '-PkeysBackend=../../life-kit-backend-idempotency-40/backend' --tests '*HandoverStartRateIntegrationTest' --max-workers=1 --console=plain
-.\gradlew.bat test -I gradle/link-rate-integration.gradle '-PkeysBackend=../../life-kit-backend-idempotency-40/backend' '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' '-PdecisionBackend=../../life-kit-backend-task-decision-48/backend' '-PprogressBackend=../../life-kit-backend-task-progress-50/backend' --tests '*TaskLinkRateIntegrationTest' --max-workers=1 --console=plain
-.\gradlew.bat test -I gradle/cors-auth-integration.gradle '-PpreviewBackend=../../life-kit-backend-task-preview-52/backend' --tests '*CorsAuthIntegrationTest' --max-workers=1 --console=plain
+.\gradlew.bat test --tests '*HandoverStartRateIntegrationTest' --max-workers=1
+.\gradlew.bat test --tests '*TaskLinkRateIntegrationTest' --max-workers=1
+.\gradlew.bat test --tests '*CorsAuthIntegrationTest' --max-workers=1
 ```
 
 앞의 두 테스트는 MockMvc와 실제 보안 필터를 사용한다. 인계 시작 테스트는 문자 예약을 DB에서 확인하며 발송기는 실행하지 않는다.
