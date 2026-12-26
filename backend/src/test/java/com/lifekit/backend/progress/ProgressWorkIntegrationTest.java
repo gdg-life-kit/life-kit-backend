@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.lifekit.backend.decision.service.TaskRejectionNotifier;
-import com.lifekit.backend.handover.start.repository.StartSourceRepository.SourceField;
-import com.lifekit.backend.handover.start.service.SnapshotCipher;
 import com.lifekit.backend.life.service.LifeEncryptionService;
+import com.lifekit.backend.snapshot.SnapshotContext;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService.IssuedToken;
 import java.time.LocalDateTime;
@@ -17,14 +15,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -32,13 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///progress_work",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/progress-work/references.sql", "/progress-work/create_task_access_tokens.sql",
-        "/progress-work/create_idempotency_keys.sql", "/progress-work/create_access_logs.sql"
-}, statements = """
-        CREATE TABLE handover_task_fields (id BIGINT PRIMARY KEY, handover_task_id BIGINT NOT NULL,
-            life_entry_id BIGINT, snapshot_uid CHAR(36) UNIQUE, label_ciphertext VARCHAR(512), value_ciphertext TEXT);
-        """)
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/link/participants.sql")
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Sql(statements = {
         "DELETE FROM access_logs", "DELETE FROM idempotency_keys", "DELETE FROM task_progress_logs",
         "DELETE FROM task_access_tokens", "DELETE FROM handover_task_fields", "DELETE FROM handover_tasks",
@@ -56,35 +48,38 @@ class ProgressWorkIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper json;
     @Autowired TaskAccessTokenService tokens;
-    @MockitoBean TaskRejectionNotifier notifier;
     @Autowired LifeEncryptionService encryption;
-    @Autowired SnapshotCipher cipher;
-    private MockMvc mvc;
+    @Autowired MockMvc mvc;
     private IssuedToken first;
     private IssuedToken second;
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        first = issue(11);
-        second = issue(12);
+    void prepare() {
+        first = issue(11, 1);
+        second = issue(12, 2);
     }
 
-    private IssuedToken issue(long id) {
+    private IssuedToken issue(long id, long templateId) {
         var until = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).withNano(0);
         jdbc.update("""
-                INSERT INTO handover_tasks (id, handover_recipient_id, public_id, title, status, share_until)
-                VALUES (?, 1, ?, '업무', 'PENDING', ?)
-                """, id, "rq_" + id, until);
+                INSERT INTO handover_tasks (id, handover_recipient_id, task_template_id, public_id, title, status, share_until)
+                VALUES (?, 1, ?, ?, '업무', 'PENDING', ?)
+                """, id, templateId, "rq_" + id, until);
         String uid = UUID.randomUUID().toString();
-        var source = new SourceField(id, 7, 11, "le_A",
-                encryption.encrypt("field-" + id, "user_a:le_A:label"),
-                encryption.encrypt("value-field-" + id, "user_a:le_A:value"));
-        var snapshot = cipher.reencrypt(id, source, uid);
+        var snapshot = encryptSnapshot(id, uid);
         // 원본 삭제 후에는 인계 당시 사본만으로 응답할 수 있어야 한다.
-        jdbc.update("INSERT INTO handover_task_fields VALUES (?, ?, NULL, ?, ?, ?)",
+        jdbc.update("INSERT INTO handover_task_fields(id, handover_task_id, life_entry_id, snapshot_uid, label_ciphertext, value_ciphertext) VALUES (?, ?, NULL, ?, ?, ?)",
                 id, id, uid, snapshot.label(), snapshot.value());
         return tokens.issue(id, until);
+    }
+
+    // 기본 빌드에서는 저장된 사본부터 검증하고, 인계 시작 연동에서는 원본 재암호화까지 수행한다.
+    record EncryptedField(String label, String value) {}
+
+    EncryptedField encryptSnapshot(long id, String uid) {
+        var context = new SnapshotContext(id, uid);
+        return new EncryptedField(encryption.encrypt("field-" + id, context.label()),
+                encryption.encrypt("value-field-" + id, context.value()));
     }
 
     private MockHttpServletRequestBuilder guest(IssuedToken token, String path) {

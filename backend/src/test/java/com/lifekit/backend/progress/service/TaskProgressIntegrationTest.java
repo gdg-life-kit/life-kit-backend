@@ -35,7 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @Import(ProgressTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/progress/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {"/link/participants.sql", "/progress/references.sql"})
 class TaskProgressIntegrationTest {
 
     private static final LocalDateTime END = LocalDateTime.of(2027, 1, 24, 15, 0);
@@ -65,10 +65,14 @@ class TaskProgressIntegrationTest {
         jdbc.update("UPDATE delegations SET status = 'ACTIVE'");
         jdbc.update("UPDATE handovers SET status = 'ACTIVE'");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, title, handover_recipient_id, status, share_until)
-                VALUES (3, 'rq_a', '업무 A', 1, 'ACCEPTED', ?), (4, 'rq_b', '업무 B', 1, 'ACCEPTED', ?)
+                INSERT INTO handover_tasks (id, public_id, title, handover_recipient_id, task_template_id, status, share_until)
+                VALUES (3, 'rq_a', '업무 A', 1, 1, 'ACCEPTED', ?), (4, 'rq_b', '업무 B', 1, 2, 'ACCEPTED', ?)
                 """, END, END);
-        jdbc.update("INSERT INTO task_access_tokens VALUES (7, 3, ?, NULL), (8, 4, ?, NULL)", END.plusDays(1), END);
+        jdbc.update("""
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at)
+                VALUES (7, 3, SHA2(UUID(),256), '2026-01-01', ?),
+                       (8, 4, SHA2(UUID(),256), '2026-01-01', ?)
+                """, END.plusDays(1), END);
     }
 
     private void at(LocalDateTime utc) {
