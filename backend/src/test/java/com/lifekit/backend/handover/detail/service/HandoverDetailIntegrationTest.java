@@ -23,10 +23,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-detail/participants.sql")
 class HandoverDetailIntegrationTest {
 
     @DynamicPropertySource
@@ -50,21 +49,21 @@ class HandoverDetailIntegrationTest {
         jdbc.update("DELETE FROM handover_recipients");
         jdbc.update("DELETE FROM handovers");
         jdbc.update("DELETE FROM delegations");
-        jdbc.update("INSERT INTO delegations VALUES (10, 1, 2, 'ACTIVE')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (10, 1, 2, 'ACTIVE', 'dl_10', '대리인', NOW(), NOW())");
         jdbc.update("""
-                INSERT INTO handovers VALUES
-                (1, 'ho_A', 1, 2, 10, 'ACTIVE', '2027-01-01 15:00:00'),
-                (2, 'ho_B', 3, 3, NULL, 'ACTIVE', '2027-01-02 15:00:00')
+                INSERT INTO handovers (id, public_id, owner_id, initiated_by, delegation_id, status, started_at, handover_type, situation) VALUES
+                (1, 'ho_A', 1, 2, 10, 'ACTIVE', '2027-01-01 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (2, 'ho_B', 3, 3, NULL, 'ACTIVE', '2027-01-02 15:00:00', 'SELF', 'EMERGENCY')
                 """);
         jdbc.update("""
-                INSERT INTO handover_recipients VALUES (1, 1, '담당A'), (2, 1, '담당B'), (3, 2, '담당C')
+                INSERT INTO handover_recipients (id, handover_id, recipient_name, contact_id, recipient_phone_number) VALUES (1, 1, '담당A', 1, 'dummy-phone'), (2, 1, '담당B', 2, 'dummy-phone'), (3, 2, '담당C', 3, 'dummy-phone')
                 """);
         jdbc.update("""
-                INSERT INTO handover_tasks VALUES
-                (12, 1, 'rq_b', '업무B', 'PENDING', '2027-01-03 15:00:00'),
-                (11, 1, 'rq_a', '업무A', 'COMPLETED', '2027-01-02 15:00:00'),
-                (13, 2, 'rq_c', '업무C', 'PENDING', '2027-01-04 15:00:00'),
-                (14, 3, 'rq_d', '업무D', 'IN_PROGRESS', '2027-01-05 15:00:00')
+                INSERT INTO handover_tasks (id, handover_recipient_id, public_id, title, status, share_until, task_template_id) VALUES
+                (12, 1, 'rq_b', '업무B', 'PENDING', '2027-01-03 15:00:00', 12),
+                (11, 1, 'rq_a', '업무A', 'COMPLETED', '2027-01-02 15:00:00', 11),
+                (13, 2, 'rq_c', '업무C', 'PENDING', '2027-01-04 15:00:00', 13),
+                (14, 3, 'rq_d', '업무D', 'IN_PROGRESS', '2027-01-05 15:00:00', 14)
                 """);
         jdbc.update("""
                 INSERT INTO sms_messages (handover_task_id, message_type, recipient_phone_number, status)
@@ -72,11 +71,11 @@ class HandoverDetailIntegrationTest {
                 (13, 'TASK_REQUEST', 'dummy', 'QUEUED'), (14, 'TASK_REQUEST', 'dummy', 'SENT'), (11, 'OTHER', 'dummy', 'FAILED')
                 """);
         jdbc.update("""
-                INSERT INTO task_progress_logs VALUES
-                (3, 11, 'NOTE', '둘', '2027-01-01 16:00:00'),
-                (2, 11, 'NOTE', '하나', '2027-01-01 16:00:00'),
-                (1, 11, 'COMPLETE', NULL, '2027-01-01 17:00:00'),
-                (4, 14, 'NOTE', '다른 인계', '2027-01-02 16:00:00')
+                INSERT INTO task_progress_logs (id, handover_task_id, record_type, content, created_at, previous_status, changed_status) VALUES
+                (3, 11, 'NOTE', '둘', '2027-01-01 16:00:00', 'IN_PROGRESS', 'IN_PROGRESS'),
+                (2, 11, 'NOTE', '하나', '2027-01-01 16:00:00', 'IN_PROGRESS', 'IN_PROGRESS'),
+                (1, 11, 'COMPLETE', NULL, '2027-01-01 17:00:00', 'IN_PROGRESS', 'COMPLETED'),
+                (4, 14, 'NOTE', '다른 인계', '2027-01-02 16:00:00', 'IN_PROGRESS', 'IN_PROGRESS')
                 """);
     }
 
@@ -142,7 +141,7 @@ class HandoverDetailIntegrationTest {
     @Test
     void reconnectDoesNotRestorePreviousAccess() {
         jdbc.update("UPDATE delegations SET status='REVOKED'");
-        jdbc.update("INSERT INTO delegations VALUES (11, 1, 2, 'ACTIVE')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (11, 1, 2, 'ACTIVE', 'dl_11', '대리인', NOW(), NOW())");
         assertThatThrownBy(() -> service.detail(2, "ho_A")).hasMessage("FORBIDDEN");
     }
 
@@ -167,7 +166,7 @@ class HandoverDetailIntegrationTest {
             "DELETE FROM sms_messages WHERE handover_task_id=11 AND message_type='TASK_REQUEST'",
             "UPDATE handovers SET started_at=NULL WHERE id=1",
             "UPDATE handover_tasks SET title=REPEAT('x',51) WHERE id=11",
-            "UPDATE task_progress_logs SET content=NULL WHERE id=2"
+            "UPDATE task_progress_logs SET content=REPEAT('x',501) WHERE id=2"
     })
     void rejectsIncompleteDetailWithoutPartialResults(String change) {
         jdbc.update(change);
@@ -206,7 +205,7 @@ class HandoverDetailIntegrationTest {
                     } else {
                         jdbc.update("UPDATE handover_tasks SET status=? WHERE id=12", change);
                         if ("COMPLETED".equals(change)) {
-                            jdbc.update("INSERT INTO task_progress_logs VALUES (5,12,'COMPLETE',NULL,NOW())");
+                            jdbc.update("INSERT INTO task_progress_logs (id, handover_task_id, record_type, content, created_at, previous_status, changed_status) VALUES (5,12,'COMPLETE',NULL,NOW(), 'IN_PROGRESS', 'COMPLETED')");
                         }
                     }
                 }));

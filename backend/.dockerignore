@@ -1,0 +1,15 @@
+**
+!gradlew
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!build.gradle
+!settings.gradle
+!src/main/java/**
+!src/main/resources/**
+# Never copy a locally edited datasource or profile into an image.
+src/main/resources/application*.yaml
+src/main/resources/application*.yml
+src/main/resources/application*.properties
+# Only reviewed, non-secret shared defaults are imported by Compose.
+!src/main/resources/application-common.yaml
+**/.env*

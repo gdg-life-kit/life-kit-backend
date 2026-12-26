@@ -23,14 +23,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///handover_detail_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/handover-detail/references.sql", "file:db/pending/create_task_access_tokens.sql",
-        "file:db/pending/create_sms_messages.sql"})
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-detail/participants.sql")
 class HandoverDetailHttpTest {
 
     private static final String ROOT = "/api/v1/handovers/ho_A";
@@ -42,22 +41,22 @@ class HandoverDetailHttpTest {
     void prepare() {
         // #14 보안 필터 이후의 MVC 계약만 검증한다. 실제 JWT 검증은 통합 단계에서 확인한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        jdbc.update("INSERT INTO delegations VALUES (10, 1, 2, 'ACTIVE')");
-        jdbc.update("INSERT INTO handovers VALUES (1, 'ho_A', 1, 2, 10, 'ACTIVE', '2027-01-01 15:00:00')");
-        jdbc.update("INSERT INTO handover_recipients VALUES (1, 1, '담당A')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (10, 1, 2, 'ACTIVE', 'dl_10', '대리인', NOW(), NOW())");
+        jdbc.update("INSERT INTO handovers (id, public_id, owner_id, initiated_by, delegation_id, status, started_at, handover_type, situation) VALUES (1, 'ho_A', 1, 2, 10, 'ACTIVE', '2027-01-01 15:00:00', 'DELEGATE', 'EMERGENCY')");
+        jdbc.update("INSERT INTO handover_recipients (id, handover_id, recipient_name, contact_id, recipient_phone_number) VALUES (1, 1, '담당A', 1, 'dummy-phone')");
         jdbc.update("""
-                INSERT INTO handover_tasks VALUES
-                (11, 1, 'rq_a', '업무A', 'COMPLETED', '2027-01-02 15:00:00'),
-                (12, 1, 'rq_b', '업무B', 'PENDING', '2027-01-03 15:00:00')
+                INSERT INTO handover_tasks (id, handover_recipient_id, public_id, title, status, share_until, task_template_id) VALUES
+                (11, 1, 'rq_a', '업무A', 'COMPLETED', '2027-01-02 15:00:00', 11),
+                (12, 1, 'rq_b', '업무B', 'PENDING', '2027-01-03 15:00:00', 12)
                 """);
         jdbc.update("""
                 INSERT INTO sms_messages (handover_task_id, message_type, recipient_phone_number, status)
                 VALUES (11, 'TASK_REQUEST', 'dummy', 'SENT'), (12, 'TASK_REQUEST', 'dummy', 'FAILED')
                 """);
         jdbc.update("""
-                INSERT INTO task_progress_logs VALUES
-                (1, 11, 'NOTE', 'private-marker', '2027-01-01 16:00:00'),
-                (2, 11, 'COMPLETE', NULL, '2027-01-01 17:00:00')
+                INSERT INTO task_progress_logs (id, handover_task_id, record_type, content, created_at, previous_status, changed_status) VALUES
+                (1, 11, 'NOTE', 'private-marker', '2027-01-01 16:00:00', 'IN_PROGRESS', 'IN_PROGRESS'),
+                (2, 11, 'COMPLETE', NULL, '2027-01-01 17:00:00', 'IN_PROGRESS', 'COMPLETED')
                 """);
     }
 
