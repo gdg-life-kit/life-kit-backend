@@ -9,7 +9,7 @@
 | 문자 링크 | POST | `/guest/request/decision`, `/guest/request/records` |
 | 회원 JWT | GET | `/delegations/{delegationId}/tasks`, `/handovers`, `/handovers/{handoverId}`, `/me/notifications`, `/me/notifications/settings`, `/me/access-logs` |
 | 회원 JWT | POST | `/delegations/{delegationId}/handovers`, `/handovers/{handoverId}/end` |
-| 회원 JWT | PUT | `/me/notifications/{notificationId}/read`, `/me/notifications/settings` |
+| 회원 JWT | PUT | `/me/tasks/{taskId}/delegate-permission`, `/me/notifications/{notificationId}/read`, `/me/notifications/settings` |
 
 알림 설정 조회·변경(#27)과 본인 열람 기록 조회(#44)는 v0.4 확장이다. 회원 인증 이후에도 각 API가 JWT의 회원을 기준으로 접근 범위를 확인한다. 대리인 자격으로 다른 회원의 열람 기록을 조회할 수 없다.
 
@@ -31,9 +31,9 @@
 
 다음 두 종류의 테스트를 구분한다.
 
-- 필터 단위 테스트에서만 검증기 대역을 사용한다. 14개 메서드·경로 조합의 분리, 중복 헤더 거절, 문자 링크 인증 미연동 시 차단을 확인한다.
+- 필터 단위 테스트에서만 검증기 대역을 사용한다. 15개 메서드·경로 조합의 분리, 중복 헤더 거절, 문자 링크 인증 미연동 시 차단을 확인한다.
 - 로그인 통합 테스트는 격리 MySQL의 `life_kit_test`를 가리키는 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`가 필요하다. URL 조건이 맞지 않으면 건너뛰므로 결과에서 실행 여부를 확인한다.
-- `LoginJwtSecurityTest`는 격리된 DB에서 가상 회원으로 실제 로그인한 뒤 회원용 10개 경로에서 인증 주체를 확인한다. 업무 컨트롤러만 테스트용으로 대체한다. 잘못된 발급자·대상, 만료, 인증 헤더 누락은 401이어야 한다.
+- `LoginJwtSecurityTest`는 격리된 DB에서 가상 회원으로 실제 로그인한 뒤 인계·알림 등 11개와 기본 회원 변경 4개 경로에서 인증 주체를 확인한다. 업무 컨트롤러만 테스트용으로 대체한다. 잘못된 발급자·대상, 만료, 인증 헤더 누락은 401이어야 한다.
 - 같은 회원이 두 번 로그인한 뒤 `DELETE /api/v1/auth/session`으로 한 세션을 회수하면 해당 JWT만 401로 차단되고 다른 세션은 유지된다. 회원 상태가 `WITHDRAWN`이면 기존 JWT도 거절한다. 문자 링크에 회원 JWT를 보내면 #29 미연동 시 403, 실제 링크 인증과 업무 API를 연결하면 401이어야 한다.
 
 실제 연동 시에는 격리 DB, 임시 키와 대체 발송기를 사용한다. 모의 회원 주체를 직접 주입하지 않고 전체 Spring Security 필터를 거쳐 다음을 확인한다.
@@ -42,6 +42,19 @@
 2. 발급한 업무 토큰으로 요약 조회·수락·상세 열람·기록을 실행한다. 종료 후 링크 접근은 차단돼야 한다.
 3. JWT를 문자 링크에 보내면 401 INVALID_LINK, 문자 토큰을 회원 API에 보내면 401 AUTH_REQUIRED가 반환돼야 한다. #46 요청 제한을 초과한 경우에는 429가 우선할 수 있다.
 4. 허용 출처의 사전 요청과 실제 요청, 비허용 출처 차단, 상태 확인 API를 함께 검사한다.
+
+## #79 회원 관리와 회원 세션 회수
+
+#73과 #79를 함께 반영한 격리 사본의 `backend`에서 실행한다. 두 브랜치의 공통 회원 관리 경로는 한 번만 등록하며 기본 체인의 중복 인증 헤더 검사도 유지한다.
+
+```powershell
+.\gradlew.bat -I src/sessionBoundaryTest/session.gradle -PaccountBoundary sessionBoundaryTest
+```
+
+- 이 모드는 #29의 링크 구현 없이 MySQL Testcontainers와 정식 Flyway V1~V18을 사용한다. 문자 발송을 호출하지 않는다.
+- 실제 로그인·비밀번호 변경·로그아웃·탈퇴 API를 사용한다. 인증 결과만 확인하는 내 정보·인계·알림·열람 기록 조회는 테스트 전용 컨트롤러로 처리한다.
+- 비밀번호를 변경하면 이전 두 세션이 모두 401로 거절된다. 다시 로그인한 두 세션 중 하나를 로그아웃하면 나머지 세션은 유효하며 탈퇴 직후 거절된다.
+- 회원 버전 발급 및 검증은 #79가 제공한다. #73 단독 빌드에서는 로그인과 개별 세션 회수, 회원 상태 및 중복 헤더 거절을 검증한다.
 
 ## 회원 세션과 문자 링크 회수 통합 테스트
 

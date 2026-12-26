@@ -70,6 +70,7 @@ class HandoverSecurityTest {
             "GET,/api/v1/handovers",
             "GET,/api/v1/handovers/ho_a",
             "POST,/api/v1/handovers/ho_a/end",
+            "PUT,/api/v1/me/tasks/tk_test/delegate-permission",
             "GET,/api/v1/me/access-logs",
             "GET,/api/v1/me/notifications",
             "GET,/api/v1/me/notifications/settings",

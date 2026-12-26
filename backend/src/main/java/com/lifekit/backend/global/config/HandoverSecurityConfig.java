@@ -14,8 +14,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
-import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationConverter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
@@ -32,6 +30,7 @@ public class HandoverSecurityConfig {
             withDefaults().matcher(GET, "/api/v1/handovers"),
             withDefaults().matcher(GET, "/api/v1/handovers/{handoverId}"),
             withDefaults().matcher(POST, "/api/v1/handovers/{handoverId}/end"),
+            withDefaults().matcher(PUT, "/api/v1/me/tasks/{taskId}/delegate-permission"),
             withDefaults().matcher(GET, "/api/v1/me/access-logs"),
             withDefaults().matcher(GET, "/api/v1/me/notifications"),
             withDefaults().matcher(GET, "/api/v1/me/notifications/settings"),
@@ -75,20 +74,10 @@ public class HandoverSecurityConfig {
         http.exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized));
 
         // 기본 체인과 같은 검증기를 사용해 로그아웃과 회원 상태 변경을 각 요청에 반영한다.
-        var bearer = new BearerTokenAuthenticationConverter();
         return http.oauth2ResourceServer(server -> server
                         .jwt(jwt -> jwt.decoder(memberDecoder))
                         .authenticationEntryPoint(unauthorized)
-                        .authenticationConverter(request -> {
-                            var headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
-                            if (headers.hasMoreElements()) {
-                                headers.nextElement();
-                                if (headers.hasMoreElements()) {
-                                    throw new InvalidBearerTokenException("Multiple authorization headers");
-                                }
-                            }
-                            return bearer.convert(request);
-                        }))
+                        .authenticationConverter(MemberBearerConverter.create()))
                 .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
                 .build();
     }

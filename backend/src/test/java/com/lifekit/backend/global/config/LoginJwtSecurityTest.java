@@ -112,12 +112,17 @@ class LoginJwtSecurityTest {
     @ParameterizedTest
     @CsvSource({"other-service,life-kit-member,3600", "life-kit,other-client,3600", "life-kit,life-kit-member,-600"})
     void rejectsSignedTokenWithInvalidIssuerAudienceOrExpiry(String issuer, String audience, long expiresIn,
-            @Autowired JwtEncoder signer) throws Exception {
+            @Autowired JwtEncoder signer, @Autowired JwtDecoder decoder) throws Exception {
+        String password = UUID.randomUUID() + "Aa1!";
         String userId = users.saveAndFlush(new User("인증 테스트", "01000000732",
-                encoder.encode(UUID.randomUUID().toString()), AccountType.GENERAL,
+                encoder.encode(password), AccountType.GENERAL,
                 LocalDateTime.now(ZoneOffset.UTC))).getPublicId();
         Instant now = Instant.now();
-        var claims = JwtClaimsSet.builder().issuer(issuer).subject(userId).audience(List.of(audience))
+        // 정상 로그인에서 회원 버전을 포함한 나머지 클레임을 유지해 검증 원인을 분리한다.
+        String bearer = login("01000000732", password, userId);
+        var valid = decoder.decode(bearer.substring("Bearer ".length()));
+        var claims = JwtClaimsSet.builder().claims(values -> values.putAll(valid.getClaims()))
+                .issuer(issuer).audience(List.of(audience))
                 .id(UUID.randomUUID().toString()).issuedAt(now.minusSeconds(900))
                 .expiresAt(now.plusSeconds(expiresIn)).build();
         var token = signer.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims));
@@ -137,6 +142,10 @@ class LoginJwtSecurityTest {
         String first = login(phone, password, user.getPublicId());
         String second = login(phone, password, user.getPublicId());
         assertMemberRoutes(first, user.getPublicId());
+        for (var request : memberRoutes()) {
+            mvc.perform(request.param("securityProbe", "").header(AUTHORIZATION, first, second))
+                    .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        }
         // 같은 경로라도 명세에 없는 조회 메서드는 정상 회원에게도 허용하지 않는다.
         mvc.perform(get("/api/v1/me/tasks/tk_test/delegate-permission")
                         .param("securityProbe", "").header(AUTHORIZATION, first))
