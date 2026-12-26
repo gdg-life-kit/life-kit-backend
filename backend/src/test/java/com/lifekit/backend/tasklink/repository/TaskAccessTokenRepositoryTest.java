@@ -31,25 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        statements = {
-                "CREATE TABLE delegations (id BIGINT PRIMARY KEY, owner_id BIGINT, delegate_id BIGINT, status VARCHAR(20))",
-                "CREATE TABLE handovers (id BIGINT PRIMARY KEY, status VARCHAR(20), owner_id BIGINT, "
-                        + "initiated_by BIGINT, delegation_id BIGINT)",
-                "CREATE TABLE handover_recipients (id BIGINT PRIMARY KEY, handover_id BIGINT)",
-                "CREATE TABLE handover_tasks (id BIGINT PRIMARY KEY, handover_recipient_id BIGINT NOT NULL, "
-                        + "status VARCHAR(20) DEFAULT 'PENDING', share_until DATETIME(6), access_revoked_at DATETIME(6))"
-        })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "file:db/pending/create_task_access_tokens.sql")
-@Sql(statements = {
-        "INSERT INTO delegations VALUES (5, 11, 12, 'ACTIVE')",
-        "INSERT INTO handovers VALUES (1, 'ACTIVE', 11, 12, 5)",
-        "INSERT INTO handover_recipients VALUES (10, 1), (20, 1)",
-        "INSERT INTO handover_tasks (id, handover_recipient_id) VALUES (1, 10), (2, 10), (3, 20)"
-})
+@Sql("/tasklink/tasks.sql")
 class TaskAccessTokenRepositoryTest {
 
-    // #21 병합 전에도 같은 담당자가 맡은 두 업무를 별도의 요청으로 검증한다.
+    // 동시성 테스트에서 커밋한 데이터는 전용 MySQL 안에서만 정리한다.
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.url", () -> "jdbc:tc:mysql:8.4:///tasklink");
@@ -303,9 +288,16 @@ class TaskAccessTokenRepositoryTest {
     void revokesOnlyTargetHandoverAndKeepsFirstTimestamp(@Autowired EndLinkRevoker links) {
         var first = service.issue(1, deadline);
         var second = service.issue(3, deadline);
-        jdbc.update("INSERT INTO handovers VALUES (2, 'ACTIVE', 11, 11, NULL)");
-        jdbc.update("INSERT INTO handover_recipients VALUES (30, 2)");
-        jdbc.update("UPDATE handover_tasks SET handover_recipient_id = 30 WHERE id = 2");
+        // 소유자별 활성 인계는 한 건이므로 별도 소유자의 인계로 격리한다.
+        jdbc.update("""
+                INSERT INTO handovers (id, public_id, owner_id, initiated_by, handover_type, situation)
+                VALUES (2, 'ho_other', 99, 99, 'SELF', 'OTHER')
+                """);
+        jdbc.update("""
+                INSERT INTO handover_recipients (id, handover_id, contact_id, recipient_name, recipient_phone_number)
+                VALUES (30, 2, 30, 'other', 'dummy-other')
+                """);
+        jdbc.update("UPDATE handover_tasks SET handover_recipient_id = 30, task_template_id = 4 WHERE id = 2");
         var other = service.issue(2, deadline);
         jdbc.update("UPDATE handover_tasks SET status = 'COMPLETED' WHERE id = 3");
         jdbc.update("UPDATE handovers SET status = 'ENDED' WHERE id = 1");
@@ -335,6 +327,9 @@ class TaskAccessTokenRepositoryTest {
         jdbc.update("DELETE FROM handover_recipients");
         jdbc.update("DELETE FROM handovers");
         jdbc.update("DELETE FROM delegations");
+        jdbc.update("DELETE FROM task_templates");
+        jdbc.update("DELETE FROM contacts");
+        jdbc.update("DELETE FROM users");
     }
 
     private LocalDateTime revokedAt() {
