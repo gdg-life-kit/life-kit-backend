@@ -25,6 +25,10 @@ public class SecurityConfig {
             HttpSecurity http, UrlBasedCorsConfigurationSource corsConfigurationSource) throws Exception {
 
         // 쿠키로 인증하지 않는 변경 요청만 HTTP 메서드와 경로를 함께 지정한다.
+        var kakaoStart = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/kakao/start");
+        var kakaoExchange = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/kakao/exchange");
+        var kakaoSignup = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/kakao/signup");
+        var kakaoLink = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/kakao/link");
         var reset = withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/password-reset");
         var name = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me");
         var phone = withDefaults().matcher(HttpMethod.PUT, "/api/v1/me/phone");
@@ -42,6 +46,7 @@ public class SecurityConfig {
                         "/api/v1/me/life-entries",
                         "/api/v1/me/life-entries/*",
                         "/api/v1/auth/session")
+                        .ignoringRequestMatchers(kakaoStart, kakaoExchange, kakaoSignup, kakaoLink)
                         .ignoringRequestMatchers(reset, name, phone, password, withdraw))
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         withDefaults().matcher(HttpMethod.POST, "/api/v1/delegations"),
@@ -55,6 +60,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(kakaoStart, kakaoExchange, kakaoSignup, kakaoLink).permitAll()
                         .requestMatchers(HttpMethod.GET, "/health").permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,

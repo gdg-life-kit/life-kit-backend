@@ -1,6 +1,7 @@
 
 package com.lifekit.backend.auth.controller;
 
+import com.lifekit.backend.auth.kakao.controller.KakaoAuthController;
 import com.lifekit.backend.auth.service.AuthException;
 import com.lifekit.backend.delegation.controller.DelegationController;
 import com.lifekit.backend.task.controller.TaskController;
@@ -20,6 +21,7 @@ import org.springframework.web.method.HandlerMethod;
 
 @RestControllerAdvice(
         assignableTypes = {
+                KakaoAuthController.class,
                 AccountController.class,
                 PhoneVerificationController.class,
                 SignupController.class,
@@ -46,6 +48,10 @@ public class PhoneAuthExceptionHandler {
     })
     public ResponseEntity<Map<String, Object>> handleValidation(
             Exception e, HandlerMethod handler) {
+        if (handler.getBeanType() == KakaoAuthController.class
+                && handler.getMethod().getName().equals("exchange")) {
+            return error(400, "KAKAO_INVALID_FLOW", "유효하지 않은 카카오 인증 요청입니다.");
+        }
         if (handler.getBeanType() == DelegationController.class
                 && handler.getMethod().getName().equals("confirm")) {
             return error(400, "INVALID_DELEGATION_PROOF", "유효하지 않은 연결 인증 증표입니다.");

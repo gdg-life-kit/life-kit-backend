@@ -40,7 +40,8 @@ public class PhoneVerificationController {
             return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                     .body(delegations.challenge(jwt.getSubject(), request));
         }
-        if (request.purpose() == VerificationPurpose.PASSWORD_RESET
+        if (request.purpose() == VerificationPurpose.KAKAO_LINK
+                || request.purpose() == VerificationPurpose.PASSWORD_RESET
                 || request.purpose() == VerificationPurpose.PHONE_CHANGE) {
             return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                     .body(accounts.challenge(request, jwt));

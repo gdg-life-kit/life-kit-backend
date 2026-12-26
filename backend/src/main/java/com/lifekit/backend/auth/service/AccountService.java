@@ -31,7 +31,8 @@ public class AccountService {
             "updated_at=GREATEST(UTC_TIMESTAMP(6),TIMESTAMPADD(MICROSECOND,1,updated_at)) WHERE id=?";
 
     public ChallengeResponse challenge(ChallengeRequest request, Jwt jwt) {
-        if (request.purpose() == VerificationPurpose.PASSWORD_RESET) {
+        if (request.purpose() == VerificationPurpose.KAKAO_LINK
+                || request.purpose() == VerificationPurpose.PASSWORD_RESET) {
             Long id = users.lockByPhone(request.phone()).filter(this::eligible).map(User::getId).orElse(null);
             return verification.issueCode(request, id);
         }
@@ -94,8 +95,22 @@ public class AccountService {
         withdrawal.remove(reauthenticate(jwt, current));
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public User verifyKakaoLink(String token, String password) {
+        String phone = verification.resetPhone(token);
+        User user = users.lockByPhone(phone).filter(this::eligible).orElseThrow(this::invalidProof);
+        var proof = verification.consumeKakaoLinkProof(token);
+        if (!phone.equals(proof.getPhoneNumber()) || !user.getId().equals(proof.getAccountUserId())) {
+            throw invalidProof();
+        }
+        return checkPassword(user, password);
+    }
+
     private User reauthenticate(Jwt jwt, String password) {
-        User user = member(jwt);
+        return checkPassword(member(jwt), password);
+    }
+
+    private User checkPassword(User user, String password) {
         attempts.check("account:" + user.getPublicId());
         if (!passwords.matches(password, user.getPasswordHash())) {
             throw new AuthException(403, "INVALID_PASSWORD", "현재 비밀번호를 확인해 주세요.");

@@ -67,7 +67,8 @@ public class PhoneVerificationService {
 
     @Transactional
     public ChallengeResponse sendCode(ChallengeRequest request) {
-        if (request.purpose() == VerificationPurpose.PASSWORD_RESET
+        if (request.purpose() == VerificationPurpose.KAKAO_LINK
+                || request.purpose() == VerificationPurpose.PASSWORD_RESET
                 || request.purpose() == VerificationPurpose.PHONE_CHANGE) {
             throw new AuthException(400, "INVALID_INPUT", "회원 인증 절차를 확인해 주세요.");
         }
@@ -139,7 +140,8 @@ public class PhoneVerificationService {
                     @Override
                     public void afterCommit() {
                         // 재설정 대상이 없어도 동일한 요청 제한을 적용하되 발송기는 호출하지 않는다.
-                        if (request.purpose() == VerificationPurpose.PASSWORD_RESET && accountId == null) {
+                        if (accountId == null && (request.purpose() == VerificationPurpose.KAKAO_LINK
+                                || request.purpose() == VerificationPurpose.PASSWORD_RESET)) {
                             return;
                         }
                         try {
@@ -240,6 +242,11 @@ public class PhoneVerificationService {
     @Transactional(propagation = Propagation.MANDATORY)
     public PhoneVerification consumeDelegateProof(String proofToken) {
         return consumeProof(proofToken, VerificationPurpose.DELEGATE_AUTH);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PhoneVerification consumeKakaoLinkProof(String token) {
+        return consumeProof(token, VerificationPurpose.KAKAO_LINK);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
