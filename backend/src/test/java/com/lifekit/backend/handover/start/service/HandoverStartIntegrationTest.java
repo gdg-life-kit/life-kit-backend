@@ -29,9 +29,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import tools.jackson.databind.json.JsonMapper;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest
 @Import(StartTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/participants.sql")
 @Sql("/start/data.sql")
 class HandoverStartIntegrationTest {
 
@@ -56,13 +57,6 @@ class HandoverStartIntegrationTest {
     void prepare() {
         StartTestConfig.encryptSource(jdbc, encryption);
         when(clock.instant()).thenReturn(DEADLINE.minusSeconds(30));
-        jdbc.update("DELETE FROM users");
-        jdbc.update("""
-                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at)
-                VALUES (1, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                       (2, 'user_b', '대리인 A', 'dummy-b', 'GENERAL', NOW(), NOW()),
-                       (3, 'user_c', '대리인 B', 'dummy-c', 'GENERAL', NOW(), NOW())
-                """);
     }
 
     @Test
@@ -142,22 +136,38 @@ class HandoverStartIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "UPDATE delegations SET status='REVOKED'",
-            "UPDATE delegations SET status='PENDING'",
-            "UPDATE delegations SET status='PENDING_VERIFICATION'",
+            "UPDATE delegations SET status='PENDING' WHERE id=10",
+            "UPDATE delegations SET status='PENDING_VERIFICATION' WHERE id=10",
             "UPDATE delegations SET status='REJECTED'",
             "DELETE FROM delegation_permissions WHERE delegation_id=10 AND task_template_id=31",
             "UPDATE delegation_permissions SET revoked_at=NOW() WHERE task_template_id=31",
             "UPDATE task_templates SET deleted_at=NOW() WHERE id=31",
             "UPDATE task_templates SET user_id=9 WHERE id=31",
             "UPDATE task_templates SET public_id='TK_31' WHERE id=31",
-            "DELETE FROM task_templates WHERE id=31",
             "UPDATE contacts SET user_id=9 WHERE id=21",
-            "UPDATE life_entries SET owner_id=9 WHERE id=51",
-            "DELETE FROM life_entries WHERE id=51"
+            "UPDATE life_entries SET owner_id=9 WHERE id=51"
     })
     void rejectsWholeSelection(String sql) {
         jdbc.update(sql);
         reject(TASK_NOT_ALLOWED, this::start);
+        assertEmpty();
+    }
+
+    @Test
+    void rejectsDeletedTemplateAfterRemovingItsReferences() {
+        jdbc.update("DELETE FROM task_share_fields WHERE share_setting_id=41");
+        jdbc.update("DELETE FROM task_share_settings WHERE id=41");
+        jdbc.update("DELETE FROM delegation_permissions WHERE task_template_id=31");
+        jdbc.update("DELETE FROM task_templates WHERE id=31");
+        reject(TASK_NOT_ALLOWED, this::start);
+        assertEmpty();
+    }
+
+    @Test
+    void preventsDeletingReferencedLifeEntry() {
+        // V8은 공유 항목이 참조하는 생활 정보의 삭제를 DB에서 차단한다.
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM life_entries WHERE id=51"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         assertEmpty();
     }
 
@@ -182,7 +192,7 @@ class HandoverStartIntegrationTest {
             "handovers status <> 'ACTIVE'",
             "handover_recipients recipient_name <> 'nameB'",
             "handover_tasks title <> 'three'",
-            "handover_task_fields life_entry_id <> 51",
+            "handover_task_fields label_ciphertext IS NULL",
             "test_sms destination <> 'dummyB'",
             "test_keys result_id IS NULL"
     })
@@ -208,14 +218,14 @@ class HandoverStartIntegrationTest {
 
     @Test
     void cipherFailureDoesNotLeavePartialData() {
-        jdbc.update("UPDATE life_entries SET value_ciphertext=NULL WHERE id=51");
+        jdbc.update("UPDATE life_entries SET value_ciphertext='invalid-ciphertext' WHERE id=51");
         reject(INTERNAL_ERROR, this::start);
         assertEmpty();
     }
 
     @RepeatedTest(10)
-    void concurrentStartsAcrossDelegations() throws Exception {
-        assertConcurrentStarts("otherLink");
+    void revokedDelegateCannotWinConcurrentStart() throws Exception {
+        assertConcurrentStarts("revokedLink");
     }
 
     @ParameterizedTest
@@ -244,7 +254,12 @@ class HandoverStartIntegrationTest {
             var a = first.get(15, TimeUnit.SECONDS);
             var b = second.get(15, TimeUnit.SECONDS);
             String id = jdbc.queryForObject("SELECT public_id FROM handovers", String.class);
-            assertThat(List.of(a, b)).containsExactlyInAnyOrder(id, scenario.equals("sameKey") ? id : "HANDOVER_ACTIVE");
+            if (scenario.equals("revokedLink")) {
+                assertThat(a).isEqualTo(id);
+                assertThat(b).isEqualTo("TASK_NOT_ALLOWED");
+            } else {
+                assertThat(List.of(a, b)).containsExactlyInAnyOrder(id, scenario.equals("sameKey") ? id : "HANDOVER_ACTIVE");
+            }
         }
         assertThat(count("handover_tasks")).isOne();
         assertThat(count("test_keys")).isOne();

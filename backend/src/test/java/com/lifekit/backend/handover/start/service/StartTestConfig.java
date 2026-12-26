@@ -23,6 +23,7 @@ class StartTestConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     StartIdempotency idempotency(JdbcTemplate jdbc, JsonMapper json) {
         // 테스트 전용 키 선점 대역이다. 실제 키 보호와 만료 정책은 #40이 담당한다.
         return (actor, resource, key, input, first, replay) -> {

@@ -28,12 +28,13 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///handover_start_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Import(StartTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start/participants.sql")
 @Sql("/start/data.sql")
 class HandoverStartHttpTest {
 
@@ -58,13 +59,6 @@ class HandoverStartHttpTest {
         // 보안 필터 이후의 인증 주체를 주입한다. 요청별 서비스 트랜잭션은 실제로 커밋하거나 롤백한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         when(clock.instant()).thenReturn(Instant.parse("2027-01-01T14:59:30Z"));
-        jdbc.update("DELETE FROM users");
-        jdbc.update("""
-                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) VALUES
-                (1, 'user_a', '소유자', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                (2, 'user_b', '대리인', 'dummy-b', 'GENERAL', NOW(), NOW()),
-                (3, 'user_c', '회원', 'dummy-c', 'GENERAL', NOW(), NOW())
-                """);
     }
 
     @Test

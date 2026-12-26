@@ -17,11 +17,18 @@ repositories {
 	mavenCentral()
 }
 
+configurations {
+	swaggerUi
+}
+
 dependencies {
+	implementation 'tools.jackson.dataformat:jackson-dataformat-yaml'
+	swaggerUi 'org.webjars:swagger-ui:5.35.1'
+	implementation 'org.springframework.security:spring-security-oauth2-resource-server'
+	implementation 'org.springframework.security:spring-security-oauth2-jose'
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
 	implementation 'org.springframework.boot:spring-boot-starter-security'
-	implementation 'org.springframework.security:spring-security-oauth2-jose'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 	implementation 'org.flywaydb:flyway-mysql'
@@ -36,18 +43,19 @@ dependencies {
 	testCompileOnly 'org.projectlombok:lombok'
 	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
+}
+
+// WebJar 전체가 정적 경로에 노출되지 않도록 화면에 필요한 자원만 별도로 패키징한다.
+tasks.named('processResources') {
+	from({ zipTree(configurations.swaggerUi.singleFile) }) {
+		include '**/swagger-ui.css', '**/swagger-ui-bundle.js', '**/swagger-ui-bundle.js.LICENSE.txt'
+		eachFile { path = "swagger/${name}" }
+		includeEmptyDirs = false
+	}
 }
 
 tasks.named('test') {
 	useJUnitPlatform()
-}
-
-// #19의 실제 암호화 서비스에는 테스트 실행마다 별도 키를 주입한다.
-tasks.withType(Test).configureEach {
-    doFirst {
-        def key = new byte[32]
-        new java.security.SecureRandom().nextBytes(key)
-        environment 'LIFE_KIT_DATA_KEY', key.encodeBase64().toString()
-    }
 }
