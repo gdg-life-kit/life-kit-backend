@@ -36,6 +36,8 @@ public class SecurityConfig {
                         "/api/v1/auth/signup",
                         "/api/v1/auth/login",
                         "/api/v1/auth/delegate-sessions",
+                        "/api/v1/me/life-entries",
+                        "/api/v1/me/life-entries/*",
                         "/api/v1/auth/session")
                         .ignoringRequestMatchers(reset, name, phone, password, withdraw, permission))
                 .sessionManagement(session -> session.sessionCreationPolicy(
@@ -55,6 +57,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/me")
                         .authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/session")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.PUT, "/api/v1/me/life-entries/*")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.DELETE, "/api/v1/me/life-entries/*")
                         .authenticated()
                         .anyRequest()
                         .denyAll())
