@@ -45,41 +45,35 @@
 
 ## #79 회원 관리와 회원 세션 회수
 
-#73과 #79를 함께 반영한 격리 사본의 `backend`에서 실행한다. 두 브랜치의 공통 회원 관리 경로는 한 번만 등록하며 기본 체인의 중복 인증 헤더 검사도 유지한다.
+JDK 25와 Docker를 준비하고 backend에서 실행한다.
 
 ```powershell
-.\gradlew.bat -I src/sessionBoundaryTest/session.gradle -PaccountBoundary sessionBoundaryTest
+.\gradlew.bat test --tests '*AccountBoundaryTest' --max-workers=1
 ```
 
-- 이 모드는 #29의 링크 구현 없이 MySQL Testcontainers와 정식 Flyway V1~V18을 사용한다. 문자 발송을 호출하지 않는다.
-- 실제 로그인·비밀번호 변경·로그아웃·탈퇴 API를 사용한다. 인증 결과만 확인하는 내 정보·인계·알림·열람 기록 조회는 테스트 전용 컨트롤러로 처리한다.
+- 일회용 MySQL에서 실제 로그인·비밀번호 변경·로그아웃·탈퇴 API를 검증한다.
 - 비밀번호를 변경하면 이전 두 세션이 모두 401로 거절된다. 다시 로그인한 두 세션 중 하나를 로그아웃하면 나머지 세션은 유효하며 탈퇴 직후 거절된다.
-- 회원 버전 발급 및 검증은 #79가 제공한다. #73 단독 빌드에서는 로그인과 개별 세션 회수, 회원 상태 및 중복 헤더 거절을 검증한다.
 
 ## 회원 세션과 문자 링크 회수 통합 테스트
 
 ### #29 문자 링크 인증과 필터 체인
 
-Docker와 JDK 25를 준비하고 #73의 `backend`에서 아래 명령을 실행한다. #29의 `backend` 경로를 지정한다.
+회원과 담당자의 인증 경계를 다음과 같이 확인한다.
 
 ```powershell
-$taskLinkBackend = '<#29 작업 트리의 backend 경로>'
-.\gradlew.bat -I src/sessionBoundaryTest/session.gradle "-PtaskLinkBackend=$taskLinkBackend" sessionBoundaryTest
+.\gradlew.bat test --tests '*LinkBoundaryTest' --max-workers=1
 ```
 
-#29 작업 트리에서 문자 링크 구현과 연동 인터페이스, `tasklink/tasks.sql`만 테스트 범위로 가져온다. #29 소스가 이미 포함된 작업 폴더와 중복되지 않도록 별도 #73 브랜치에서 실행한다. 실제 로그인 JWT, Spring Security 필터, MVC 인터셉터, 토큰 저장소와 권한 서비스를 사용한다. 업무 컨트롤러는 테스트용이며, 수락 이후 상태는 SQL로 준비한다. 이 테스트에서는 실제 업무 처리 결과를 검증하지 않는다.
+실제 로그인 JWT, 보안 필터, 업무 API를 사용한다. 수락과 진행 기록을 HTTP로 요청한다.
 
 - 두 인증 수단의 교차 사용, 존재하지 않는 토큰, 두 순서의 중복 헤더를 거부한다.
 - 수락 전 상세 조회를 차단하고, 수락 후 상세 조회와 기록 권한을 확인한다.
 - 회원 로그아웃 후에도 해당 업무 링크는 유효하다. 업무 토큰을 회수하면 네 링크 경로는 410을 반환하고 회원 세션은 유지된다.
 
-### 실제 업무 API가 모두 포함된 통합 사본
-
-#29와 인계·알림·열람 기록·담당자 업무 컨트롤러가 모두 들어 있는 통합 사본의 `backend`에서 실행한다. `taskLinkBackend`를 생략하면 실제 컨트롤러를 사용하는 `SessionBoundaryIntegrationTest`를 선택한다.
+### 실제 업무 API와 세션 회수
 
 ```powershell
-$securityBackend = '<#73 작업 트리의 backend 경로>'
-.\gradlew.bat -I "$securityBackend/src/sessionBoundaryTest/session.gradle" sessionBoundaryTest
+.\gradlew.bat test --tests '*SessionBoundaryIntegrationTest' --max-workers=1
 ```
 
 두 모드 모두 일회용 MySQL 8.4와 임시 키를 사용한다. 정식 Flyway 마이그레이션을 그대로 적용하므로 별도의 SQL 또는 외부 Flyway URL을 지정하지 않는다. 문자 발송 없이 테스트용 토큰을 발급한다.

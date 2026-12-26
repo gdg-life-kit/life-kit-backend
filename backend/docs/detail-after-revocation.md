@@ -4,10 +4,10 @@
 
 ## 실행
 
-#56의 HistoryScenario와 history.gradle을 재사용하는 별도 통합 테스트다. #56의 목록 검증 문서에 명시한 JDK 25, Docker 및 통합 사본에 #58 상세 조회 구현을 포함하고 backend에서 실행한다.
+DEL-04가 구현된 환경에서 JDK 25와 Docker를 준비하고 backend에서 실행한다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
 
 ```powershell
-.\gradlew.bat -I '<#56 backend>/src/listHistoryTest/history.gradle' '-PdetailHistory=<#58 backend>/src/detailHistoryTest/java' '-PhandoverMigrations=<#33 backend>/src/main/resources/db/migration' '-PbackendBPending=db/pending' historyTest --max-workers=2
+.\gradlew.bat test -PwithDelegationTests --tests '*DetailHistoryTest' --max-workers=1
 ```
 
 초기 업무·진행 기록·문자 상태 및 재연결은 일회용 MySQL에 SQL로 준비한다. 해제는 회원 JWT로 DEL-04를 호출하며 #60의 실제 자동 종료와 #32 발송 중단이 실행된다. 외부 문자 발송은 수행하지 않는다.
