@@ -1,18 +1,19 @@
 # LINK-04 진행 기록 멱등성 통합 테스트
 
-API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`로 저장한다. 일반 #40 빌드는 멱등성 구성 요소를 검사한다. 여기서는 별도 통합 테스트에서 실제 Spring Security 필터, 업무 토큰, 요청 제한, 진행 기록과 공유 사본 복호화를 함께 검사한다.
+API v0.4에서 진행 메모와 완료는 `POST /api/v1/guest/request/records`로 저장한다. 기본 빌드에서 실제 인증 필터, 요청 제한, 진행 기록, 암호화 사본과 열람 기록을 검증한다.
 
 ## 실행 조건
 
-JDK 25, Docker, Gradle Wrapper를 사용한다. 정식 Flyway V14가 멱등성 테이블을 생성한다. 기존 개발 DB와 분리된 Testcontainers MySQL 8.4에서만 실행하며 별도 Flyway URL을 설정하지 않는다.
-
-- #50의 진행 기록과 공유 정보 복호화 코드, #46의 요청 제한 구현을 테스트 범위에만 연결한다. 인증, 문자 토큰, 생활 정보 암호화와 멱등성은 현재 브랜치의 코드를 사용한다.
-- 실제 문자 발송 없이 업무별 토큰을 발급하고 수락 상태를 준비한다. 테스트 키는 실행할 때마다 생성한다.
-
-#40의 `backend`에서 두 작업 트리 경로를 환경에 맞게 바꿔 실행한다.
+JDK 25와 Docker, 테스트용 키를 준비하고 backend에서 실행한다. 정식 Flyway가 스키마를 생성하며 외부 Flyway URL은 설정하지 않는다.
 
 ```powershell
-.\gradlew.bat -I src/progressIdempotencyTest/progress.gradle '-PprogressBackend=../../life-kit-backend-task-progress-50/backend' '-PrateBackend=../../life-kit-backend-rate-limit-46/backend' progressIdempotencyTest --max-workers=1
+.\gradlew.bat test --tests '*ProgressIdempotencyIntegrationTest' --tests '*PreviewStatusIntegrationTest' --tests '*ProgressWorkIntegrationTest'
+```
+
+#64 원본 재암호화까지 추가로 검증하려면 startBackend에 해당 작업 트리의 backend 경로를 지정한다.
+
+```powershell
+.\gradlew.bat -I gradle/progress-work-integration.gradle '-PstartBackend=<#64 backend>' test --tests '*StartSnapshotIntegrationTest'
 ```
 
 ## 확인할 결과
