@@ -17,7 +17,13 @@ repositories {
 	mavenCentral()
 }
 
+configurations {
+	swaggerUi
+}
+
 dependencies {
+	implementation 'tools.jackson.dataformat:jackson-dataformat-yaml'
+	swaggerUi 'org.webjars:swagger-ui:5.35.1'
 	implementation 'org.springframework.security:spring-security-oauth2-resource-server'
 	implementation 'org.springframework.security:spring-security-oauth2-jose'
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
@@ -39,6 +45,15 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
+}
+
+// WebJar 전체가 정적 경로에 노출되지 않도록 화면에 필요한 자원만 별도로 패키징한다.
+tasks.named('processResources') {
+	from({ zipTree(configurations.swaggerUi.singleFile) }) {
+		include '**/swagger-ui.css', '**/swagger-ui-bundle.js', '**/swagger-ui-bundle.js.LICENSE.txt'
+		eachFile { path = "swagger/${name}" }
+		includeEmptyDirs = false
+	}
 }
 
 tasks.named('test') {
