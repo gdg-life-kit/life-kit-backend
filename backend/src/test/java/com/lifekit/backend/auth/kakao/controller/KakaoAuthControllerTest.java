@@ -6,6 +6,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -72,6 +73,7 @@ import org.springframework.test.web.servlet.ResultActions;
         matches = "^jdbc:mysql://(?:localhost|127[.]0[.]0[.]1):[0-9]{1,5}/life_kit_test(?:\\?.*)?$")
 class KakaoAuthControllerTest {
 
+    private static final String FRONT = "https://life-kit-front.vercel.app";
     private static final String BASE_URL = "/api/v1/auth/kakao";
 
     private static final String OTP_SECRET =
@@ -169,7 +171,7 @@ class KakaoAuthControllerTest {
     @Test
     void missingCookieIsRejected() throws Exception {
         mockMvc.perform(post(BASE_URL + "/exchange")
-                .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                 {
@@ -188,7 +190,7 @@ class KakaoAuthControllerTest {
         StartedFlow flow = startFlow();
 
         mockMvc.perform(post(BASE_URL + "/exchange")
-                .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -313,7 +315,7 @@ class KakaoAuthControllerTest {
 
     private void rejectExchange(StartedFlow flow, String body) throws Exception {
         mockMvc.perform(post(BASE_URL + "/exchange")
-                .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
                         .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -427,8 +429,32 @@ class KakaoAuthControllerTest {
         }
     }
 
+    @Test
+    void untrustedOriginCannotStartOrExchange() throws Exception {
+        mockMvc.perform(post(BASE_URL + "/start").header("Origin", "https://other.example"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        verify(kakaoClient, never()).authorizationUrl(anyString());
+
+        StartedFlow flow = startFlow();
+        mockMvc.perform(post(BASE_URL + "/exchange")
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                        .header("Origin", "https://other.example")
+                        .cookie(new Cookie("lk_kakao", flow.cookieToken()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code":"test-code","state":"%s"}
+                                """.formatted(flow.state())))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+        verify(kakaoClient, never()).exchangeUserId(anyString());
+        exchange(flow).andExpect(status().isAccepted());
+    }
+
     private void assertFlowCookie(MvcResult result, int maxAge) {
         var response = result.getResponse();
+        assertThat(response.getHeader("Access-Control-Allow-Origin")).isEqualTo(FRONT);
+        assertThat(response.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
         assertThat(response.getHeader("Set-Cookie"))
                 .startsWith(maxAge == 0 ? "lk_kakao=;" : "lk_kakao=")
                 .contains("Path=/api/v1/auth/kakao;", "HttpOnly", "Secure", "SameSite=None",
@@ -437,8 +463,8 @@ class KakaoAuthControllerTest {
     }
 
     private StartedFlow startFlow() throws Exception {
-        MvcResult result = mockMvc.perform(post(BASE_URL + "/start")
-                .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; }))
+        MvcResult result = mockMvc.perform(post(BASE_URL + "/start").header("Origin", FRONT)
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; }))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorizationUrl").isNotEmpty())
                 .andReturn();
@@ -466,7 +492,8 @@ class KakaoAuthControllerTest {
             StartedFlow flow) throws Exception {
 
         return mockMvc.perform(post(BASE_URL + "/exchange")
-                .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                        .with(r -> { r.setRemoteAddr("test-" + kakaoUserId); return r; })
+                .header("Origin", FRONT)
                 .cookie(new Cookie("lk_kakao", flow.cookieToken()))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -488,6 +515,48 @@ class KakaoAuthControllerTest {
                 "$.signupToken");
     }
 
+    private String createProofToken() throws Exception {
+        String proofToken = KakaoTokenUtil.randomToken();
+        LocalDateTime now = KakaoTokenUtil.now();
+
+        PhoneVerification verification = new PhoneVerification(
+                "ch_" + UUID.randomUUID(),
+                phone,
+                VerificationPurpose.SIGNUP,
+                "test-code-hash",
+                now,
+                now.plusMinutes(3));
+
+        Mac mac = Mac.getInstance("HmacSHA256");
+
+        mac.init(new SecretKeySpec(
+                OTP_SECRET.getBytes(StandardCharsets.UTF_8),
+                "HmacSHA256"));
+
+        String proofHash = HexFormat.of().formatHex(
+                mac.doFinal(
+                        ("proof:" + proofToken)
+                                .getBytes(StandardCharsets.UTF_8)));
+
+        verification.verify(proofHash, now.plusMinutes(5), now);
+
+        verificationRepository.saveAndFlush(verification);
+
+        return proofToken;
+    }
+
+    private String signupBody(String signupToken, String proofToken) {
+        return """
+        {
+          "signupToken": "%s",
+          "name": "카카오 테스트",
+          "proofToken": "%s",
+          "termsAccepted": true,
+          "privacyAccepted": true
+        }
+        """.formatted(signupToken, proofToken);
+    }
+
     @Autowired
     private org.springframework.security.crypto.password.PasswordEncoder encoder;
     @MockitoBean
@@ -501,7 +570,7 @@ class KakaoAuthControllerTest {
     }
 
     private ResultActions send(String path, String body) throws Exception {
-        return mockMvc.perform(post("/api/v1/auth/" + path)
+        return mockMvc.perform(post("/api/v1/auth/" + path).header("Origin", FRONT)
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
@@ -671,48 +740,6 @@ class KakaoAuthControllerTest {
                 {"phone":"%s","purpose":"KAKAO_LINK"}
                 """.formatted(phone)).andExpect(status().isAccepted());
         verify(sms, never()).sendCode(anyString(), anyString());
-    }
-
-    private String createProofToken() throws Exception {
-        String proofToken = KakaoTokenUtil.randomToken();
-        LocalDateTime now = KakaoTokenUtil.now();
-
-        PhoneVerification verification = new PhoneVerification(
-                "ch_" + UUID.randomUUID(),
-                phone,
-                VerificationPurpose.SIGNUP,
-                "test-code-hash",
-                now,
-                now.plusMinutes(3));
-
-        Mac mac = Mac.getInstance("HmacSHA256");
-
-        mac.init(new SecretKeySpec(
-                OTP_SECRET.getBytes(StandardCharsets.UTF_8),
-                "HmacSHA256"));
-
-        String proofHash = HexFormat.of().formatHex(
-                mac.doFinal(
-                        ("proof:" + proofToken)
-                                .getBytes(StandardCharsets.UTF_8)));
-
-        verification.verify(proofHash, now.plusMinutes(5), now);
-
-        verificationRepository.saveAndFlush(verification);
-
-        return proofToken;
-    }
-
-    private String signupBody(String signupToken, String proofToken) {
-        return """
-        {
-          "signupToken": "%s",
-          "name": "카카오 테스트",
-          "proofToken": "%s",
-          "termsAccepted": true,
-          "privacyAccepted": true
-        }
-        """.formatted(signupToken, proofToken);
     }
 
     private record StartedFlow(String cookieToken, String state) {}

@@ -20,7 +20,7 @@ jobs:
   build:
     name: Backend build and test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: backend
@@ -102,7 +102,11 @@ jobs:
           LIFE_KIT_DATA_KEY="$(openssl rand -base64 32)"
           echo "::add-mask::$LIFE_KIT_DATA_KEY"
           export LIFE_KIT_DATA_KEY
-          ./gradlew build --no-daemon --max-workers=2 --console=plain
+          npm install --prefix "$RUNNER_TEMP/swagger" --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/swagger/node_modules"
+          CHROME_PATH=$(command -v google-chrome)
+          export CHROME_PATH
+          ./gradlew build -PwithSwaggerBrowser --no-daemon --max-workers=2 --console=plain
 
       - name: Verify Flyway migrations
         env:

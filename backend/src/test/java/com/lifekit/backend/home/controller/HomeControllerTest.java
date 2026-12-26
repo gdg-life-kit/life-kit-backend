@@ -191,6 +191,45 @@ class HomeControllerTest {
     }
 
     @Test
+    void homeTracksOnlyOwnersActiveHandoverAndUnreadNotifications() throws Exception {
+        User another = createUser("다른 회원", AccountType.GENERAL);
+        String handover = "ho_" + owner.getPublicId();
+        String other = "ho_" + another.getPublicId();
+        try {
+            // 동일한 DB에서 다른 회원의 인계와 알림이 섞이지 않는지 확인한다.
+            jdbcTemplate.update("""
+                    INSERT INTO handovers(public_id, owner_id, initiated_by, handover_type, situation, started_at)
+                    VALUES (?, ?, ?, 'SELF', 'OTHER', UTC_TIMESTAMP(6)),
+                           (?, ?, ?, 'SELF', 'OTHER', UTC_TIMESTAMP(6))
+                    """, handover, owner.getId(), owner.getId(), other, another.getId(), another.getId());
+            jdbcTemplate.update("""
+                    INSERT INTO notifications(public_id, user_id, event_key, handover_id, notification_type, title, message)
+                    SELECT CONCAT('nt_', public_id), owner_id, public_id, id, 'DELIVERY_FAILED', '문자', '발송 실패'
+                    FROM handovers WHERE public_id IN (?, ?)
+                    """, handover, other);
+
+            getHome().andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeHandoverIds.length()").value(1))
+                    .andExpect(jsonPath("$.activeHandoverIds[0]").value(handover))
+                    .andExpect(jsonPath("$.unreadCount").value(1));
+
+            jdbcTemplate.update("UPDATE notifications SET is_read=TRUE WHERE public_id=?", "nt_" + handover);
+            jdbcTemplate.update("""
+                    UPDATE handovers SET status='ENDED', ended_at=UTC_TIMESTAMP(6), ended_by=owner_id
+                    WHERE public_id=?
+                    """, handover);
+            getHome().andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeHandoverIds").isEmpty())
+                    .andExpect(jsonPath("$.unreadCount").value(0));
+        } finally {
+            jdbcTemplate.update("DELETE FROM notifications WHERE public_id IN (?, ?)", "nt_" + handover, "nt_" + other);
+            jdbcTemplate.update("DELETE FROM handovers WHERE public_id IN (?, ?)", handover, other);
+            userRepository.deleteById(another.getId());
+        }
+    }
+
+
+    @Test
     void onlyAuthenticatedGeneralMembersCanReadHome()
             throws Exception {
 
