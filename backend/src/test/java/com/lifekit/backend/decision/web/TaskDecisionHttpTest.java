@@ -40,7 +40,7 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///decision_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/decision/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {"/link/participants.sql", "/decision/references.sql"})
 class TaskDecisionHttpTest {
 
     private static final String PATH = "/api/v1/guest/request/decision";
@@ -77,11 +77,15 @@ class TaskDecisionHttpTest {
         jdbc.update("DELETE FROM handover_tasks");
         jdbc.update("UPDATE handovers SET status='ACTIVE'");
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, status, share_until)
-                VALUES (3, 'rq_a', 1, 'PENDING', '2027-01-24 15:00:00'),
-                       (4, 'rq_b', 1, 'PENDING', '2027-01-24 15:00:00')
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (3, 'rq_a', 1, 1, 'first', 'PENDING', '2027-01-24 15:00:00'),
+                       (4, 'rq_b', 1, 2, 'second', 'PENDING', '2027-01-24 15:00:00')
                 """);
-        jdbc.update("INSERT INTO task_access_tokens VALUES (7,3,'2027-01-25',NULL),(8,4,'2027-01-25',NULL)");
+        jdbc.update("""
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at)
+                VALUES (7, 3, SHA2(UUID(),256), '2026-01-01', '2027-01-25'),
+                       (8, 4, SHA2(UUID(),256), '2026-01-01', '2027-01-25')
+                """);
         doAnswer(call -> {
             jdbc.update("INSERT INTO test_rejections VALUES (?)", call.<Long>getArgument(0));
             return null;
