@@ -72,16 +72,12 @@ async function getAccessHistory(page = 0, size = 20, signal?: AbortSignal) {
 
 시연 계정에서 `size=1`로 첫 페이지와 다음 페이지를 확인한 뒤 기본값으로 복원하세요. 다른 회원으로 전환했을 때 이전 목록이 순간적으로도 보이지 않는지 확인합니다. 기록 목록을 읽는 것만으로 새 열람 기록이 생기지 않아야 합니다.
 
-## 독립 브랜치에서 검증
+## 검증 방법
 
-#44 단독 빌드는 테스트 인증 주체로 소유자 범위와 페이지 경계를 확인합니다. 실제 로그인과 세션 회수는 아래 선택 테스트로 확인합니다. #69의 로그인 및 CORS 설정과 #73의 회원 인증 필터, #44의 조회 코드를 테스트 클래스 경로에서 조합합니다. 임시 MySQL 컨테이너와 테스트용 참조 테이블을 사용하므로 Docker가 필요합니다.
-
-#69의 backend 폴더에서 두 경로를 각 작업 공간에 맞춰 실행하세요.
+#44의 기본 빌드는 정식 Flyway 마이그레이션을 적용한 MySQL 8.4에서 검증합니다. Docker와 테스트용 DB·인증 환경변수를 준비한 뒤 backend 폴더에서 실행하세요.
 
 ```powershell
-$accessBackend = (Resolve-Path '../../life-kit-backend-access-log-44/backend').Path
-$securityBackend = (Resolve-Path '../../life-kit-backend-security-73/backend').Path
-.\gradlew.bat -I "$accessBackend/src/accessHistoryTest/history.gradle" "-PsecurityBackend=$securityBackend" accessHistoryBrowserTest
+.\gradlew.bat test --tests 'com.lifekit.backend.accesslog.*'
 ```
 
-MockMvc로 배포·로컬 프론트 출처의 사전 요청과 마지막 페이지 이후의 빈 목록, 로그아웃한 JWT 재사용 차단을 검사합니다. 실제 브라우저와 정식 통합 스키마에서의 검증은 별도로 진행합니다.
+AccessHistoryBrowserTest는 MockMvc로 로그인 JWT 발급, 배포·로컬 프론트 출처의 사전 요청, 마지막 페이지 이후 빈 목록, 로그아웃 후 JWT 재사용 차단을 검사합니다. 실제 브라우저에서 페이지 이동과 로그아웃 후 목록 초기화도 확인하세요.

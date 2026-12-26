@@ -39,11 +39,11 @@ import org.springframework.transaction.support.TransactionTemplate;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "spring.datasource.username=test",
         "spring.datasource.password=test",
-        "spring.jpa.hibernate.ddl-auto=none",
+        "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=true"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/accesslog/references.sql", "file:db/pending/create_access_logs.sql"})
+        scripts = "/accesslog/references.sql")
 class AccessLogServiceTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 19, 15, 0);
@@ -61,15 +61,33 @@ class AccessLogServiceTest {
         jdbc.update("DELETE FROM handover_recipients");
         jdbc.update("DELETE FROM handovers");
         jdbc.update("DELETE FROM delegations");
-        jdbc.update("INSERT INTO delegations VALUES (7, 11, 12, 'ACTIVE')");
-        jdbc.update("INSERT INTO handovers VALUES (1, 'ACTIVE', 11, 12, 7)");
-        jdbc.update("INSERT INTO handover_recipients VALUES (2, 1)");
         jdbc.update("""
-                INSERT INTO handover_tasks VALUES
-                (3, 2, 'ACCEPTED', ?, NULL), (4, 2, 'COMPLETED', ?, NULL)
+                INSERT INTO delegations(id, public_id, owner_id, delegate_id, delegate_name, status, created_at, updated_at)
+                VALUES (7, 'dg_test', 11, 12, 'delegate', 'ACTIVE', NOW(), NOW())
+                """);
+        jdbc.update("""
+                INSERT INTO handovers(id, public_id, owner_id, initiated_by, delegation_id, handover_type, situation)
+                VALUES (1, 'ho_test', 11, 12, 7, 'DELEGATE', 'EMERGENCY')
+                """);
+        jdbc.update("""
+                INSERT INTO handover_recipients(id, handover_id, contact_id, recipient_name, recipient_phone_number)
+                VALUES (2, 1, 1, 'recipient', 'dummy')
+                """);
+        jdbc.update("""
+                INSERT INTO handover_tasks(id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (3, 'rq_a', 2, 1, 'first', 'ACCEPTED', ?), (4, 'rq_b', 2, 2, 'second', 'COMPLETED', ?)
                 """, NOW.plusDays(1), NOW.plusDays(1));
-        jdbc.update("INSERT INTO task_access_tokens VALUES (5, 3, ?, NULL), (6, 4, ?, NULL)",
-                NOW.plusDays(1), NOW.plusDays(1));
+        jdbc.update("""
+                INSERT INTO task_access_tokens(id, handover_task_id, token_hash, created_at, expires_at)
+                VALUES (5, 3, SHA2(UUID(),256), ?, ?), (6, 4, SHA2(UUID(),256), ?, ?)
+                """, NOW.minusDays(1), NOW.plusDays(1), NOW.minusDays(1), NOW.plusDays(1));
+    }
+
+    @Test
+    void referencedDelegationCannotDisappear() {
+        // V11에서는 연결 삭제로 참조가 끊기기 전에 DB가 요청을 거절한다.
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM delegations WHERE id=7"))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @ParameterizedTest
@@ -193,7 +211,6 @@ class AccessLogServiceTest {
             "UPDATE delegations SET status='REVOKED'",
             "UPDATE delegations SET owner_id=99",
             "UPDATE delegations SET delegate_id=99",
-            "DELETE FROM delegations",
             "UPDATE handovers SET delegation_id=NULL"
     })
     void brokenDelegationStillRecordsIdentifiableDenial(String sql) {

@@ -19,7 +19,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,15 +29,8 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.url=jdbc:tc:mysql:8.4:///access_history",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "spring.datasource.username=test", "spring.datasource.password=test",
-        "spring.jpa.hibernate.ddl-auto=none", "spring.flyway.enabled=true"
+        "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS,
-        scripts = {"/accesslog/references.sql", "file:db/pending/create_access_logs.sql"},
-        statements = {
-                "ALTER TABLE handovers ADD public_id VARCHAR(64)",
-                "ALTER TABLE handover_recipients ADD recipient_name VARCHAR(64)",
-                "ALTER TABLE handover_tasks ADD public_id VARCHAR(64), ADD title VARCHAR(100)"
-        })
 @Transactional
 class AccessHistoryTest {
     private static final String PATH = "/api/v1/me/access-logs";
@@ -46,7 +38,7 @@ class AccessHistoryTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
 
-    // 로그인·필터가 없는 단독 브랜치에서는 검증 이후의 인증 주체를 주입한다.
+    // 인증 주체의 경계값은 직접 주입하고 실제 필터는 AccessHistoryBrowserTest에서 검증한다.
     @BeforeEach
     void setup(WebApplicationContext context) {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
@@ -56,7 +48,7 @@ class AccessHistoryTest {
     void ownerRetainsHistoryAfterEndButInitiatorCannotReadIt() throws Exception {
         var owner = member("01000000441");
         var delegate = member("01000000442");
-        seed(owner.id(), delegate.id());
+        AccessHistoryFixture.seed(jdbc, owner.id(), delegate.id());
         mvc.perform(get(PATH).principal(owner.authentication()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get(PATH).principal(delegate.authentication()))
@@ -92,7 +84,7 @@ class AccessHistoryTest {
     void pageAfterLastContainsNoRecordsAndIsNotCached() throws Exception {
         var owner = member("01000000444");
         var delegate = member("01000000445");
-        seed(owner.id(), delegate.id());
+        AccessHistoryFixture.seed(jdbc, owner.id(), delegate.id());
         mvc.perform(get(PATH).principal(owner.authentication()).param("page", "2").param("size", "1"))
                 .andExpect(status().isOk()).andExpect(header().string(CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.hasNext").value(false));
@@ -110,21 +102,6 @@ class AccessHistoryTest {
             mvc.perform(get(PATH + "?" + query).principal(owner.authentication()))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"));
         }
-    }
-
-    private void seed(long owner, long delegate) {
-        jdbc.update("INSERT INTO delegations VALUES(1,?,?,'ACTIVE')", owner, delegate);
-        jdbc.update("INSERT INTO handovers VALUES(1,'ACTIVE',?,?,1,'ho_history')", owner, delegate);
-        jdbc.update("INSERT INTO handover_recipients VALUES(1,1,'지정 담당자')");
-        jdbc.update("INSERT INTO handover_tasks VALUES(1,1,'ACCEPTED','2026-12-26',NULL,'req_history','화분 관리')");
-        jdbc.update("INSERT INTO task_access_tokens VALUES(1,1,'2026-12-26',NULL)");
-        // 같은 시각이면 나중에 기록된 요청이 먼저 나온다. 다른 종류의 이벤트는 노출하지 않는다.
-        jdbc.update("""
-                INSERT INTO access_logs(handover_task_id,access_token_id,action,success,accessed_at)
-                VALUES(1,1,'READ_SHARED_INFO',TRUE,'2026-12-24 16:00:00'),
-                      (1,1,'READ_SHARED_INFO',FALSE,'2026-12-24 16:00:00'),
-                      (1,1,'OTHER',TRUE,'2026-12-25 16:00:00')
-                """);
     }
 
     private Member member(String phone) {

@@ -22,13 +22,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
         "spring.flyway.locations=classpath:db/migration",
@@ -36,7 +36,8 @@ import org.springframework.web.context.WebApplicationContext;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/accesslog/work.sql", "/accesslog/create_task_access_tokens.sql", "file:db/pending/create_access_logs.sql"})
+        "/accesslog/references.sql", "/accesslog/work.sql"})
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class WorkAccessIntegrationTest {
 
     private static final String PATH = "/api/v1/guest/request/work";
@@ -44,24 +45,35 @@ class WorkAccessIntegrationTest {
     @Autowired AccessLogService logs;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean SnapshotDecryptor decryptor;
-    private MockMvc mvc;
+    @Autowired MockMvc mvc;
     private IssuedToken first;
     private LocalDateTime deadline;
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        // #14 보안 필터는 별도 통합한다. 여기서는 #29 인터셉터부터 #54 HTTP 응답까지 실행한다.
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void prepare() {
         jdbc.update("DELETE FROM access_logs");
         jdbc.update("DELETE FROM task_access_tokens");
+        jdbc.update("DELETE FROM task_progress_logs");
+        jdbc.update("DELETE FROM handover_task_fields");
         jdbc.update("DELETE FROM handover_tasks");
         jdbc.update("UPDATE delegations SET status='ACTIVE'");
         jdbc.update("UPDATE handovers SET status='ACTIVE'");
         deadline = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).truncatedTo(ChronoUnit.MICROS);
         for (long id = 1; id <= 2; id++) {
-            jdbc.update("INSERT INTO handover_tasks VALUES (?, ?, 1, '업무', 'PENDING', ?, NULL)",
-                    id, "rq_" + id, deadline);
+            jdbc.update("""
+                    INSERT INTO handover_tasks(id, public_id, handover_recipient_id, task_template_id, title, share_until)
+                    VALUES (?, ?, 1, ?, '업무', ?)
+                    """, id, "rq_" + id, id, deadline);
         }
+        jdbc.update("""
+                INSERT INTO handover_task_fields(handover_task_id, snapshot_uid, label_ciphertext, value_ciphertext)
+                VALUES (1, UUID(), 'cipher-label', 'cipher-value'), (2, UUID(), 'other-label', 'other-value')
+                """);
+        jdbc.update("""
+                INSERT INTO task_progress_logs(handover_task_id, record_type, content, previous_status, changed_status)
+                VALUES (1, 'NOTE', 'record-a', 'ACCEPTED', 'IN_PROGRESS'),
+                       (2, 'NOTE', 'record-b', 'ACCEPTED', 'IN_PROGRESS')
+                """);
         first = tokens.issue(1, deadline);
     }
 
