@@ -35,6 +35,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
@@ -43,21 +44,13 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///start_rate",
-        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+        "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173"
 })
+@ActiveProfiles("dev")
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Import(HandoverStartRateIntegrationTest.Window.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/start-rate/schema.sql")
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, statements = {
-        "ALTER TABLE handover_tasks ADD COLUMN access_revoked_at DATETIME(6)",
-        "CREATE TABLE task_progress_logs (id BIGINT PRIMARY KEY)"
-})
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/start-rate/create_idempotency_keys.sql", "/start-rate/create_task_access_tokens.sql",
-        "/start-rate/create_sms_messages.sql"
-})
-@Sql(statements = {"DELETE FROM sms_messages", "DELETE FROM task_access_tokens", "DELETE FROM idempotency_keys"})
-@Sql("/start-rate/data.sql")
+@Sql("/sms/start.sql")
 class HandoverStartRateIntegrationTest {
 
     // 요청 제한 시계만 이동한다. 인계 기한과 문자 예약은 실제 시각을 사용한다.
@@ -104,13 +97,12 @@ class HandoverStartRateIntegrationTest {
     void prepare() throws Exception {
         window.advance(60);
         jdbc.update("UPDATE task_share_settings SET share_until = UTC_TIMESTAMP(6) + INTERVAL 1 DAY");
-        jdbc.update("DELETE FROM users");
+        // 활성 대리인은 소유자별 한 명이다. 다른 회원의 연결로 권한 거부를 검증한다.
         jdbc.update("""
-                INSERT INTO users (id, public_id, name, phone_number, account_type, created_at, updated_at) VALUES
-                (1, 'user_a', 'owner', 'dummy-a', 'GENERAL', NOW(), NOW()),
-                (2, 'user_b', 'delegate', '01000000462', 'GENERAL', NOW(), NOW()),
-                (3, 'user_c', 'member', '01000000463', 'GENERAL', NOW(), NOW())
+                INSERT INTO delegations (id, public_id, owner_id, delegate_id, delegate_name, status, settings_version, created_at, updated_at)
+                VALUES (11, 'dl_B', 3, 1, 'other', 'ACTIVE', 3, NOW(), NOW())
                 """);
+        jdbc.update("UPDATE users SET phone_number='01000000463' WHERE id=3");
         jdbc.update("UPDATE users SET password_hash = ? WHERE id IN (2,3)", passwords.encode(password));
         jdbc.update("UPDATE users SET phone_number = ? WHERE id = 2", phone);
         delegate = login(phone);
@@ -139,7 +131,8 @@ class HandoverStartRateIntegrationTest {
     }
 
     private void blocked(String delegation, String uuid, int retryAfter) throws Exception {
-        mvc.perform(start(delegate, delegation, uuid))
+        mvc.perform(start(delegate, delegation, uuid).header("Origin", "http://localhost:5173"))
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", Integer.toString(retryAfter)))
                 .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
@@ -154,6 +147,22 @@ class HandoverStartRateIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM handovers", Integer.class)).isEqualTo(batches);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM handover_tasks", Integer.class)).isEqualTo(2 * batches);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sms_messages", Integer.class)).isEqualTo(2 * batches);
+    }
+
+    @Test
+    void preflightAndRejectedOriginsNeverConsumeMemberQuota() throws Exception {
+        String path = "/api/v1/delegations/dl_A/handovers";
+        mvc.perform(options(path).header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "authorization,content-type,idempotency-key"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+        mvc.perform(start(delegate, "dl_A", key).header("Origin", "https://denied.example"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
+                .andExpect(header().doesNotExist("Retry-After"));
+        verifyNoInteractions(limits, keys);
+        expectRows(0);
     }
 
     @Test

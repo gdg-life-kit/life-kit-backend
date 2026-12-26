@@ -20,24 +20,26 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///link_rate",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+        "CORS_ALLOWED_ORIGINS=https://life-kit-front.vercel.app,http://localhost:5173",
         "lifekit.rate-limit.limits.link-01=1", "lifekit.rate-limit.limits.link-02=1",
         "lifekit.rate-limit.limits.link-04=2", "lifekit.rate-limit.limits.invalid-link=2"
 })
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = {
-        "/link-rate/references.sql", "/link-rate/create_task_access_tokens.sql", "/link-rate/create_idempotency_keys.sql"
-})
+@ActiveProfiles("dev")
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/link-rate/references.sql")
 class TaskLinkRateIntegrationTest {
 
     private static final String ROOT = "/api/v1/guest/request";
@@ -49,21 +51,23 @@ class TaskLinkRateIntegrationTest {
     @MockitoBean TaskRejectionNotifier notifier;
     @MockitoBean SharedInfoReader fields;
     @MockitoSpyBean IdempotencyService idempotency;
-    private MockMvc mvc;
+    @Autowired MockMvc mvc;
 
     @BeforeEach
-    void prepare(@Autowired WebApplicationContext context) {
-        // 보안 필터 통합 전 #29 MVC 인터셉터부터 실제 업무 트랜잭션까지 검증한다.
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void prepare() {
         when(fields.read(anyLong(), anyLong())).thenReturn(List.of());
     }
 
     private IssuedToken issue(long taskId) {
         var until = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).truncatedTo(ChronoUnit.MICROS);
         jdbc.update("""
-                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, title, status, share_until)
-                VALUES (?, ?, 1, '업무', 'PENDING', ?)
-                """, taskId, "rq_" + taskId, until);
+                INSERT INTO task_templates (id, public_id, user_id, contact_id, category, title)
+                VALUES (?, ?, 11, 1, 'HOME', '업무')
+                """, taskId, "tk_" + taskId);
+        jdbc.update("""
+                INSERT INTO handover_tasks (id, public_id, handover_recipient_id, task_template_id, title, status, share_until)
+                VALUES (?, ?, 1, ?, '업무', 'PENDING', ?)
+                """, taskId, "rq_" + taskId, taskId, until);
         return tokens.issue(taskId, until);
     }
 
@@ -81,7 +85,9 @@ class TaskLinkRateIntegrationTest {
     }
 
     private void blocked(MockHttpServletRequestBuilder request) throws Exception {
-        mvc.perform(request).andExpect(status().isTooManyRequests())
+        mvc.perform(request.header("Origin", "https://life-kit-front.vercel.app"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://life-kit-front.vercel.app"))
                 .andExpect(header().exists("Retry-After"))
                 .andExpect(header().string("Access-Control-Expose-Headers", "Retry-After"))
                 .andExpect(header().string("Cache-Control", "no-store"))
