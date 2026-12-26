@@ -32,6 +32,8 @@ public class SecurityConfig {
                         "/api/v1/auth/signup",
                         "/api/v1/auth/login",
                         "/api/v1/auth/delegate-sessions",
+                        "/api/v1/me/life-entries",
+                        "/api/v1/me/life-entries/*",
                         "/api/v1/auth/session")
                         .ignoringRequestMatchers(readNotification, updateSettings))
                 .sessionManagement(session -> session.sessionCreationPolicy(
@@ -52,6 +54,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/me/notifications", "/api/v1/me/notifications/settings")
                         .authenticated()
                         .requestMatchers(readNotification, updateSettings)
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.GET, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/me/life-entries")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.PUT, "/api/v1/me/life-entries/*")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.DELETE, "/api/v1/me/life-entries/*")
                         .authenticated()
                         .anyRequest()
                         .denyAll())

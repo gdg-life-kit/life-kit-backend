@@ -37,6 +37,7 @@ dependencies {
 	testCompileOnly 'org.projectlombok:lombok'
 	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testRuntimeOnly 'org.testcontainers:testcontainers-mysql'
 	testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
