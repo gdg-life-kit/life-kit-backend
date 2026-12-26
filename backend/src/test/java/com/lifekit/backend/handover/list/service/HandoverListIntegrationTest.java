@@ -22,8 +22,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-list/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-list/participants.sql")
 class HandoverListIntegrationTest {
 
     @DynamicPropertySource
@@ -42,17 +43,17 @@ class HandoverListIntegrationTest {
         jdbc.update("DELETE FROM handovers");
         jdbc.update("DELETE FROM delegations");
         jdbc.update("""
-                INSERT INTO delegations VALUES
-                (10, 1, 4, 'ACTIVE'), (20, 2, 1, 'ACTIVE'), (30, 3, 1, 'ACTIVE'), (40, 4, 1, 'ACTIVE')
+                INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES
+                (10, 1, 4, 'ACTIVE', 'dl_10', '대리인', NOW(), NOW()), (20, 2, 1, 'ACTIVE', 'dl_20', '대리인', NOW(), NOW()), (30, 3, 1, 'ACTIVE', 'dl_30', '대리인', NOW(), NOW()), (40, 4, 1, 'ACTIVE', 'dl_40', '대리인', NOW(), NOW())
                 """);
         jdbc.update("""
-                INSERT INTO handovers VALUES
-                (1, 'ho_old', 1, 1, NULL, 'ENDED', '2027-01-01 15:00:00'),
-                (2, 'ho_owner', 1, 4, 10, 'ACTIVE', '2027-01-04 15:00:00'),
-                (3, 'ho_b', 2, 1, 20, 'ACTIVE', '2027-01-03 15:00:00'),
-                (4, 'ho_c', 3, 1, 30, 'ACTIVE', '2027-01-03 15:00:00'),
-                (5, 'ho_ended', 2, 1, 20, 'ENDED', '2027-01-02 15:00:00'),
-                (6, 'ho_direct', 4, 4, NULL, 'ACTIVE', '2027-01-05 15:00:00')
+                INSERT INTO handovers (id, public_id, owner_id, initiated_by, delegation_id, status, started_at, handover_type, situation) VALUES
+                (1, 'ho_old', 1, 1, NULL, 'ENDED', '2027-01-01 15:00:00', 'SELF', 'EMERGENCY'),
+                (2, 'ho_owner', 1, 4, 10, 'ACTIVE', '2027-01-04 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (3, 'ho_b', 2, 1, 20, 'ACTIVE', '2027-01-03 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (4, 'ho_c', 3, 1, 30, 'ACTIVE', '2027-01-03 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (5, 'ho_ended', 2, 1, 20, 'ENDED', '2027-01-02 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (6, 'ho_direct', 4, 4, NULL, 'ACTIVE', '2027-01-05 15:00:00', 'SELF', 'EMERGENCY')
                 """);
     }
 
@@ -100,7 +101,7 @@ class HandoverListIntegrationTest {
     @ValueSource(strings = {
             "UPDATE delegations SET status='PENDING' WHERE id=20",
             "UPDATE delegations SET status='REVOKED' WHERE id=20",
-            "UPDATE delegations SET owner_id=3 WHERE id=20",
+            "UPDATE delegations SET owner_id=5 WHERE id=20",
             "UPDATE delegations SET delegate_id=4 WHERE id=20",
             "UPDATE handovers SET initiated_by=4 WHERE id=3",
             "UPDATE handovers SET delegation_id=NULL WHERE id=3",
@@ -117,13 +118,16 @@ class HandoverListIntegrationTest {
     @Test
     void reconnectingSameMembersDoesNotRestoreOldAccess() {
         jdbc.update("UPDATE delegations SET status='REVOKED' WHERE id=20");
-        jdbc.update("INSERT INTO delegations VALUES (21, 2, 1, 'ACTIVE')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (21, 2, 1, 'ACTIVE', 'dl_21', '대리인', NOW(), NOW())");
         assertThat(service.list(1).items()).extracting(Summary::handoverId).doesNotContain("ho_b", "ho_ended");
     }
 
     @Test
-    void ownerWinsEvenWhenBothConditionsMatch() {
-        jdbc.update("UPDATE delegations SET delegate_id=1 WHERE id=10");
+    void rejectsSelfDelegationAndKeepsOwnerRole() {
+        // V6에서 본인과 대리인이 같은 연결은 생성할 수 없다.
+        assertThatThrownBy(() -> jdbc.update("UPDATE delegations SET delegate_id=1 WHERE id=10"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .hasMessageContaining("chk_delegations_distinct_users");
         jdbc.update("UPDATE handovers SET initiated_by=1 WHERE id=2");
         var items = service.list(1).items();
         assertThat(items).hasSize(4);

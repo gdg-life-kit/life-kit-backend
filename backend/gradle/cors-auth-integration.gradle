@@ -1,0 +1,15 @@
+// 병합 전 CORS 검증에만 지정한 작업 트리의 인증·조회 코드를 사용한다.
+rootProject { project ->
+    project.plugins.withId('java') {
+        def base = 'com/lifekit/backend'
+        def backend = { name -> project.file(project.property(name + 'Backend')) }
+        project.sourceSets.test.java.srcDir 'src/corsAuthIntegrationTest/java'
+        project.tasks.named('compileTestJava') {
+            // 회원 인증·알림·문자 링크·요청 제한은 현재 브랜치에서 제공한다.
+            source project.fileTree("${backend('preview')}/src/main/java") {
+                include "${base}/preview/**/*.java"
+                exclude '**/PreviewAuthorizer.java', '**/PreviewRateLimiter.java'
+            }
+        }
+    }
+}

@@ -8,6 +8,7 @@ import com.lifekit.backend.auth.dto.ChallengeRequest;
 import com.lifekit.backend.auth.dto.VerifyRequest;
 import com.lifekit.backend.auth.entity.VerificationPurpose;
 import com.lifekit.backend.auth.repository.PhoneVerificationRepository;
+import java.time.Clock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -37,7 +38,8 @@ class LocalVerificationModeTest {
                 repository,
                 environment,
                 smsSender,
-                "test-only-secret-for-phone-verification");
+                "test-only-secret-for-phone-verification",
+                Clock.systemUTC());
     }
 
     @Test

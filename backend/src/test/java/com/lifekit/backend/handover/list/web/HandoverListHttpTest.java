@@ -27,12 +27,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///handover_list_http",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 @Transactional
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-list/references.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-list/participants.sql")
 class HandoverListHttpTest {
 
     private static final String ROOT = "/api/v1/handovers";
@@ -45,12 +46,12 @@ class HandoverListHttpTest {
     void prepare() {
         // #14 보안 필터 이후의 MVC 계약만 검증한다. 실제 JWT 검증은 통합 단계에서 확인한다.
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        jdbc.update("INSERT INTO delegations VALUES (10, 2, 1, 'ACTIVE')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (10, 2, 1, 'ACTIVE', 'dl_10', '대리인', NOW(), NOW())");
         jdbc.update("""
-                INSERT INTO handovers VALUES
-                (1, 'ho_old', 1, 1, NULL, 'ENDED', '2027-01-01 15:00:00'),
-                (2, 'ho_active', 2, 1, 10, 'ACTIVE', '2027-01-04 15:00:00'),
-                (3, 'ho_other', 3, 3, NULL, 'ACTIVE', '2027-01-05 15:00:00')
+                INSERT INTO handovers (id, public_id, owner_id, initiated_by, delegation_id, status, started_at, handover_type, situation) VALUES
+                (1, 'ho_old', 1, 1, NULL, 'ENDED', '2027-01-01 15:00:00', 'SELF', 'EMERGENCY'),
+                (2, 'ho_active', 2, 1, 10, 'ACTIVE', '2027-01-04 15:00:00', 'DELEGATE', 'EMERGENCY'),
+                (3, 'ho_other', 3, 3, NULL, 'ACTIVE', '2027-01-05 15:00:00', 'SELF', 'EMERGENCY')
                 """);
     }
 
