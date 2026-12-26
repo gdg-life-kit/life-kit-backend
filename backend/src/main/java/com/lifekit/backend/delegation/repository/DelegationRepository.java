@@ -20,6 +20,9 @@ public interface DelegationRepository
             Long ownerId,
             Long delegateId);
 
+    // 업무 목록에 표시할 현재 연결만 조회한다. 권한을 변경할 때는 별도의 쓰기 잠금을 사용한다.
+    Optional<Delegation> findOneByOwnerIdAndStatus(Long ownerId, DelegationStatus status);
+
     Optional<Delegation> findOneByPublicId(String publicId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
