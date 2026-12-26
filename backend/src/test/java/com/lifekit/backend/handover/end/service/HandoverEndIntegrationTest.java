@@ -28,9 +28,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import tools.jackson.databind.json.JsonMapper;
 
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest
 @Import(EndTestConfig.class)
-@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-end/schema.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS, scripts = "/handover-end/participants.sql")
 @Sql("/handover-end/data.sql")
 class HandoverEndIntegrationTest {
 
@@ -73,8 +74,8 @@ class HandoverEndIntegrationTest {
         assertThat(count("test_sms WHERE stopped_at IS NOT NULL")).isEqualTo(2);
         assertThat(count("task_share_settings WHERE share_until IS NULL AND expiry_notified_at IS NULL")).isEqualTo(4);
         assertThat(count("task_share_settings WHERE task_template_id=13 AND share_until='2027-01-07'")).isOne();
-        assertThat(count("task_share_settings WHERE task_template_id IN (17,18,19) AND updated_at IS NULL")).isEqualTo(3);
-        jdbc.update("INSERT INTO handovers (id, public_id, owner_id, initiated_by, status) VALUES (3,'ho_new',1,1,'ACTIVE')");
+        assertThat(count("task_share_settings WHERE task_template_id IN (17,18,19) AND updated_at = '2026-12-29'")).isEqualTo(3);
+        jdbc.update("INSERT INTO handovers (id, public_id, owner_id, initiated_by, status, handover_type, situation) VALUES (3,'ho_new',1,1,'ACTIVE','SELF','EMERGENCY')");
     }
 
     @Test
@@ -123,7 +124,7 @@ class HandoverEndIntegrationTest {
     @Test
     void reconnectionDoesNotAuthorizeOldHandover() {
         jdbc.update("UPDATE delegations SET status='REVOKED'");
-        jdbc.update("INSERT INTO delegations VALUES (6,1,2,'ACTIVE')");
+        jdbc.update("INSERT INTO delegations (id, owner_id, delegate_id, status, public_id, delegate_name, created_at, updated_at) VALUES (6, 1, 2, 'ACTIVE', 'dl_6', '대리인', NOW(), NOW())");
         assertThatThrownBy(() -> service.end(2, "ho_A", key)).hasMessage("FORBIDDEN");
         assertThatThrownBy(() -> service.end(4, "ho_A", key)).hasMessage("FORBIDDEN");
         assertThatThrownBy(() -> service.end(1, "ho_a", key)).hasMessage("NOT_FOUND");
@@ -169,10 +170,11 @@ class HandoverEndIntegrationTest {
             "handover_tasks, version = 0",
             "test_links, task_id <> 1 OR revoked_at IS NULL",
             "test_sms, stopped_at IS NULL",
-            "task_share_settings, updated_at IS NULL",
+            "task_share_settings, updated_at = '2026-12-29'",
             "test_keys, result_id IS NULL"
     })
     void rollsBackFailuresAndAllowsRetry(String table, String constraint) {
+        // V8의 updated_at은 필수 값이므로 초기 시각과 비교해 롤백 여부를 판별한다.
         // 테스트 테이블에만 제약을 추가해 각 단계의 실제 쓰기 실패와 앞선 변경의 롤백을 검증한다.
         jdbc.execute("ALTER TABLE " + table + " ADD CONSTRAINT fail_step CHECK (" + constraint + ")");
         try {
@@ -185,7 +187,7 @@ class HandoverEndIntegrationTest {
         assertThat(count("handover_tasks WHERE version<>0")).isZero();
         assertThat(count("test_links WHERE revoked_at IS NOT NULL")).isEqualTo(2);
         assertThat(count("test_sms WHERE stopped_at IS NOT NULL")).isZero();
-        assertThat(count("task_share_settings WHERE updated_at IS NOT NULL")).isZero();
+        assertThat(count("task_share_settings WHERE updated_at <> '2026-12-29'")).isZero();
         assertThat(count("test_keys")).isZero();
         assertThat(service.end(1, "ho_A", key).clearedTaskIds()).hasSize(4);
     }

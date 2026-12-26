@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class EndTestConfig {
 
     @Bean
+    @org.springframework.context.annotation.Primary
     EndIdempotency idempotency(JdbcTemplate jdbc) {
         return new EndIdempotency() {
             @Override
@@ -37,6 +38,7 @@ class EndTestConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     EndLinkRevoker links(JdbcTemplate jdbc) {
         return (id, now) -> jdbc.update("""
                 UPDATE test_links l JOIN handover_tasks t ON t.id=l.task_id
@@ -46,6 +48,7 @@ class EndTestConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     EndSmsStopper sms(JdbcTemplate jdbc) {
         return (id, now) -> jdbc.update("""
                 UPDATE test_sms s JOIN handover_tasks t ON t.id=s.task_id
