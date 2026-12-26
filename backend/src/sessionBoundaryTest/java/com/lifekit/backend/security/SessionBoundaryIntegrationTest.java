@@ -29,8 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 // 실제 로그인과 별개 요청의 커밋 결과를 검증하기 위해 테스트 전체를 트랜잭션으로 감싸지 않는다.
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:tc:mysql:8.4:///session_boundary",
-        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-        "spring.flyway.locations=classpath:db/migration,classpath:db/backend-b"
+        "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
 })
 class SessionBoundaryIntegrationTest {
 

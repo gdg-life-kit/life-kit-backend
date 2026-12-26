@@ -85,6 +85,12 @@ class LoginJwtSecurityTest {
             return principal.getName();
         }
 
+        // #29만 연결한 단계에서도 실제 MVC 인터셉터를 거친다. 인증 누락 시 성공 응답으로 테스트가 실패한다.
+        @RequestMapping(value = "/api/v1/guest/request", params = "securityProbe")
+        String linkProbe() {
+            return "unexpected";
+        }
+
         @RequestMapping(value = "/api/v1/auth/password-reset", params = "securityProbe")
         String reset() {
             return "reset";
@@ -142,7 +148,7 @@ class LoginJwtSecurityTest {
         assertMemberRoutes(second, user.getPublicId());
 
         // 회원 JWT는 문자 링크 인증을 대체할 수 없다.
-        mvc.perform(get("/api/v1/guest/request").header(AUTHORIZATION, second))
+        mvc.perform(get("/api/v1/guest/request").param("securityProbe", "").header(AUTHORIZATION, second))
                 .andExpect(status().is(context.containsBean("taskLinkWebConfig") ? 401 : 403));
         mvc.perform(get("/api/v1/handovers").param("securityProbe", ""))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
