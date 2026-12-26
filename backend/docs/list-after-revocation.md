@@ -4,10 +4,10 @@
 
 ## 실행
 
-JDK 25와 Docker를 사용한다. #21 통합 스키마, PR #33 마이그레이션, PR #26의 대리인 서비스·회원 보안 설정·예외 매핑, #29·#32·#40·#56·#60·#73을 포함한 통합 사본의 backend에서 실행한다. #60은 자동 종료 이벤트 처리기가 포함된 버전을 사용한다.
+DEL-04가 구현된 환경에서 JDK 25와 Docker를 준비하고 backend에서 실행한다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
 
 ```powershell
-.\gradlew.bat -I '<#56 backend>/src/listHistoryTest/history.gradle' '-PhandoverMigrations=<#33 backend>/src/main/resources/db/migration' '-PbackendBPending=db/pending' historyTest --max-workers=2
+.\gradlew.bat test -PwithDelegationTests --tests '*ListHistoryTest' --tests '*DetailHistoryTest' --max-workers=1
 ```
 
-#58 상세 조회를 같이 확인할 때는 통합 사본에 해당 서비스도 포함하고 `-PdetailHistory=<#58 backend>/src/detailHistoryTest/java`를 추가한다. 목록 2건과 상세 2건을 실행한다. 테스트 전용 MySQL에 초기 상태와 재연결을 SQL로 준비하고, 연결 해제·자동 종료와 조회는 실제 서비스 및 Spring Security가 적용된 MockMvc로 실행한다. 단독 빌드에는 이 테스트가 포함되지 않는다.
+목록과 상세 각 2건을 검증한다. 초기 상태와 재연결은 SQL로 준비하고, 연결 해제·자동 종료와 조회는 실제 서비스 및 Spring Security가 적용된 MockMvc로 실행한다.
