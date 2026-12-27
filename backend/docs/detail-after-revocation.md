@@ -4,10 +4,10 @@
 
 ## 실행
 
-DEL-04가 구현된 환경에서 JDK 25와 Docker를 준비하고 backend에서 실행한다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
+기본 빌드에 포함된 테스트다. JDK 25와 Docker를 준비하고 `backend`에서 다음 명령으로 개별 실행할 수 있다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
 
 ```powershell
-.\gradlew.bat test -PwithDelegationTests --tests '*DetailHistoryTest' --max-workers=1
+.\gradlew.bat test --tests '*DetailHistoryTest' --max-workers=1
 ```
 
 초기 업무·진행 기록·문자 상태 및 재연결은 일회용 MySQL에 SQL로 준비한다. 해제는 회원 JWT로 DEL-04를 호출하며 #60의 실제 자동 종료와 #32 발송 중단이 실행된다. 외부 문자 발송은 수행하지 않는다.

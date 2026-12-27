@@ -18,10 +18,14 @@
 
 ## 백엔드 B 통합 테스트
 
-- 기본 빌드에서 인계 시작·종료, 멱등성, 문자 예약·재시도, 링크·회원 인증, CORS, 요청 제한, 만료 및 열람 경합 등 15개 클래스 70건을 실행합니다. 이전 브랜치의 소스나 추가 SQL은 필요하지 않습니다.
+- 기본 빌드에서 인계 시작·종료, 멱등성, 문자 예약·재시도, 링크·회원 인증, CORS, 요청 제한, 만료 및 열람 경합 등 19개 클래스 86건을 실행합니다. 이전 브랜치의 소스나 추가 SQL은 필요하지 않습니다.
 - Gradle 테스트 JVM을 하나만 실행하고 Spring 컨텍스트를 최대 두 개 캐시합니다. 캐시에서 제거된 컨텍스트가 연결 풀을 닫으면 JDBC Testcontainers가 사용하던 DB를 반환할 수 있습니다. 명시적으로 시작한 컨테이너와 CI 공용 DB는 별도입니다. 메모리가 적은 환경에서는 여러 빌드를 동시에 실행하지 마세요.
 - CI는 [Swagger 브라우저 설정](../backend/docs/swagger.md)을 준비하고 아래 빌드에 `-PwithSwaggerBrowser`를 추가합니다. 로컬에서도 같은 옵션을 사용해야 검사 스크립트가 요구하는 브라우저 테스트 1건까지 실행됩니다.
-- DEL-04 구현 후에는 `./gradlew test -PwithDelegationTests --tests '*DelegationAccessConcurrencyTest' --tests '*RevocationIntegrationTest' --tests '*HistoryTest'`로 연결 해제와 열람·자동 종료·이력 보존을 검증합니다. 이 그룹은 현재 기본 빌드와 필수 집계에서 제외하며 #26 반영 후 편입합니다.
+- DEL-04 연결 해제 시 열람 경합 7건, 인계 자동 종료 5건, 목록·상세 이력 각 2건이 기본 빌드에 포함됩니다. CI는 네 클래스의 최소 실행 건수를 각각 검사합니다. 이 16건만 확인하려면 `backend`에서 다음 명령을 실행하세요.
+
+```sh
+./gradlew test --tests '*DelegationAccessConcurrencyTest' --tests '*RevocationIntegrationTest' --tests '*ListHistoryTest' --tests '*DetailHistoryTest' --max-workers=1
+```
 
 ## 결과 확인
 

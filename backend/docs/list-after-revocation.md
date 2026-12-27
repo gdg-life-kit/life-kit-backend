@@ -4,10 +4,10 @@
 
 ## 실행
 
-DEL-04가 구현된 환경에서 JDK 25와 Docker를 준비하고 backend에서 실행한다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
+기본 빌드에 포함된 테스트다. JDK 25와 Docker를 준비하고 `backend`에서 다음 명령으로 개별 실행할 수 있다. 정식 Flyway 마이그레이션과 일회용 MySQL을 사용한다.
 
 ```powershell
-.\gradlew.bat test -PwithDelegationTests --tests '*ListHistoryTest' --tests '*DetailHistoryTest' --max-workers=1
+.\gradlew.bat test --tests '*ListHistoryTest' --tests '*DetailHistoryTest' --max-workers=1
 ```
 
 목록과 상세 각 2건을 검증한다. 초기 상태와 재연결은 SQL로 준비하고, 연결 해제·자동 종료와 조회는 실제 서비스 및 Spring Security가 적용된 MockMvc로 실행한다.
