@@ -5,6 +5,8 @@ import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "task_access_tokens")
@@ -24,12 +26,15 @@ public class TaskAccessToken {
     private String tokenHash;
 
     @Column(name = "expires_at", nullable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime expiresAt;
 
     @Column(name = "revoked_at")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime revokedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime createdAt;
 
     public TaskAccessToken(long taskId, String hash, LocalDateTime expiresAt, LocalDateTime createdAt) {
