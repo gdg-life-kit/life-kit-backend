@@ -2,7 +2,35 @@
 
 평소에 맡길 업무와 공개할 생활 정보를 정해 두고, 비상 상황이 생기면 대리인이 인계를 시작합니다. 담당자는 문자로 받은 링크에서 업무를 수락한 뒤 필요한 정보만 확인하고 진행 상황을 남깁니다.
 
-[시스템 아키텍처](docs/architecture.md) · [ERD](docs/erd/README.md) · [Swagger 사용법](backend/docs/swagger.md) · [API 명세](backend/src/main/resources/swagger/openapi.yaml) · [개발 서버 Swagger UI](https://life-kit-api.duckdns.org/swagger-ui/index.html) · [CI 실행 기록](https://github.com/gdg-life-kit/life-kit-backend/actions/workflows/ci.yml)
+[시스템 아키텍처](docs/architecture.md) · [ERD](docs/erd/README.md) · [Swagger 사용법](backend/docs/swagger.md) · [API 명세](backend/src/main/resources/swagger/openapi.yaml) · [CI 실행 기록](https://github.com/gdg-life-kit/life-kit-backend/actions/workflows/ci.yml)
+
+## AWS 개발 서버에서 시작하기
+
+평소 프론트엔드 연동과 API 확인에는 **AWS 시드니 리전의 개발 서버**를 사용합니다. 로컬 백엔드나 Docker를 실행할 필요가 없습니다.
+
+| 용도 | 주소 |
+|---|---|
+| API 기본 주소 | `https://life-kit-api.duckdns.org/api/v1` |
+| Swagger UI | [API 조회 및 실행](https://life-kit-api.duckdns.org/swagger-ui/index.html) |
+| 배포된 OpenAPI 명세 | [JSON 다운로드](https://life-kit-api.duckdns.org/v3/api-docs) |
+| 애플리케이션 상태 | [GET /health](https://life-kit-api.duckdns.org/health) |
+
+프론트에서 이미 요청 경로에 `/api/v1`을 붙인다면 서버 주소는 `https://life-kit-api.duckdns.org`까지만 지정하세요. 예를 들어 내 정보 조회의 전체 주소는 `https://life-kit-api.duckdns.org/api/v1/me`입니다.
+
+### Swagger로 로그인 확인하기
+
+1. 상태 확인 주소에서 `{"status":"UP"}`을 확인합니다. 이 응답은 앱이 요청을 받을 수 있다는 뜻입니다. DB 연결과 계정은 다음 단계에서 확인합니다.
+2. Swagger UI에서 **AUTH-04**(`POST /auth/login`)를 열고 **Try it out**을 누릅니다. AWS 개발 DB에 등록된 테스트 계정의 전화번호와 비밀번호를 입력한 뒤 **Execute**를 누릅니다.
+3. 200 응답의 `accessToken` 값만 **Authorize → Member**에 입력합니다. Swagger가 `Bearer`를 자동으로 붙입니다.
+4. `GET /me`를 실행해 200 응답과 본인 정보를 확인합니다. 인증 없이 호출하면 401이 정상입니다.
+
+> Swagger에서 실행한 요청은 AWS 개발 DB에 반영될 수 있습니다. 가상 데이터만 사용하고 계정 정보와 토큰은 저장소나 이슈에 올리지 마세요.
+
+### 발표 시 로컬 서버로 전환하기
+
+실제 인증번호와 업무 요청 문자를 확인하는 시연에서는 발송을 허용한 로컬 서버를 사용합니다. 프론트의 API 주소를 현재 Cloudflare Tunnel 주소로 바꾸고, 시연이 끝나면 위 AWS 주소로 복원합니다. 임시 터널을 다시 시작하면 주소가 바뀔 수 있습니다.
+
+AWS와 로컬은 **별도 DB**를 사용합니다. 계정, 대리인 연결, 업무와 인계 이력은 자동으로 동기화되지 않습니다. 서버 전환 시 기존 토큰을 지우고 대상 서버에 등록된 계정으로 다시 로그인하세요.
 
 ## 한 사람이 두 업무를 맡으면 어떻게 될까요?
 
@@ -38,7 +66,22 @@ AWS 개발 서버에서 Caddy가 HTTPS 요청을 받아 앱으로 전달합니�
 | 저장소 | Spring Data JPA · JDBC · MySQL 8.4 · Flyway |
 | 검증과 운영 | JUnit · Testcontainers · Playwright · GitHub Actions · Docker Compose · EC2 |
 
-## 로컬 실행
+## API 탐색
+
+공통 접두사는 `/api/v1`입니다. [OpenAPI v0.4.0](backend/src/main/resources/swagger/openapi.yaml)에 37개 경로와 46개 작업이 정의되어 있습니다. 상태 확인용 `GET /health`는 별도입니다.
+
+| 기능 | 작업 수 | 대표 경로 |
+|---|---:|---|
+| 회원·카카오·계정 관리 | 16 | `POST /auth/login`, `POST /auth/kakao/link`, `GET /me` |
+| 홈·생활 정보 | 5 | `GET /me/home`, `POST /me/life-entries` |
+| 대리인 연결·업무 관리 | 11 | `POST /delegations`, `PUT /me/tasks/{taskId}/delegate-permission` |
+| 비상 인계 | 5 | `POST /delegations/{delegationId}/handovers`, `GET /handovers/{handoverId}` |
+| 담당자 문자 링크 | 4 | `GET /guest/request`, `POST /guest/request/records` |
+| 열람 기록·알림 | 5 | `GET /me/access-logs`, `GET /me/notifications` |
+
+회원 JWT와 담당자 링크 토큰은 각 경로에 맞춰 사용합니다. 인계 시작·종료와 진행 기록 요청에는 `Idempotency-Key`가 필요합니다. 같은 요청을 재시도할 때는 기존 키를 유지합니다. [인증 경계](backend/docs/api-security.md) · [계정 유형별 제한](backend/docs/account-management.md) · [업무 권한 설정](backend/docs/task-permission-frontend.md)
+
+## 백엔드 개발용 로컬 실행
 
 Docker Compose v2 이상과 Linux 컨테이너를 사용합니다. 아래 명령은 저장소 루트에서 실행합니다. Docker 빌드에는 호스트 JDK가 필요하지 않습니다.
 
@@ -71,21 +114,6 @@ Docker Compose v2 이상과 Linux 컨테이너를 사용합니다. 아래 명령
 
 > 기본 `local` 프로필은 실제 문자를 보내지 않으며 인증번호도 출력하지 않습니다. 가입·로그인 재현은 [격리된 인증 테스트 절차](docs/docker/README.md)와 [테스트용 Compose 설정](compose.auth-test.yaml)을 사용하세요. 고정 인증번호 환경은 외부에 공개하지 마세요.
 
-## API 탐색
-
-공통 접두사는 `/api/v1`입니다. [OpenAPI v0.4.0](backend/src/main/resources/swagger/openapi.yaml)에 37개 경로와 46개 작업이 정의되어 있습니다. 상태 확인용 `GET /health`는 별도입니다.
-
-| 기능 | 작업 수 | 대표 경로 |
-|---|---:|---|
-| 회원·카카오·계정 관리 | 16 | `POST /auth/login`, `POST /auth/kakao/link`, `GET /me` |
-| 홈·생활 정보 | 5 | `GET /me/home`, `POST /me/life-entries` |
-| 대리인 연결·업무 관리 | 11 | `POST /delegations`, `PUT /me/tasks/{taskId}/delegate-permission` |
-| 비상 인계 | 5 | `POST /delegations/{delegationId}/handovers`, `GET /handovers/{handoverId}` |
-| 담당자 문자 링크 | 4 | `GET /guest/request`, `POST /guest/request/records` |
-| 열람 기록·알림 | 5 | `GET /me/access-logs`, `GET /me/notifications` |
-
-회원 JWT와 담당자 링크 토큰은 각 경로에 맞춰 사용합니다. 인계 시작·종료와 진행 기록 요청에는 `Idempotency-Key`가 필요합니다. 같은 요청을 재시도할 때는 기존 키를 유지합니다. [인증 경계](backend/docs/api-security.md) · [계정 유형별 제한](backend/docs/account-management.md) · [업무 권한 설정](backend/docs/task-permission-frontend.md)
-
 ## 테스트와 배포
 
 [Backend CI #154](https://github.com/gdg-life-kit/life-kit-backend/actions/runs/52065978354)에서 `45df31e6` 기준 **1,240건 통과, 실패 0건, 건너뜀 0건**을 확인했습니다. 자동 테스트에서는 가상 데이터와 모의 발송기를 사용합니다.
@@ -103,4 +131,4 @@ cd backend
 - [스키마 변경 이력](backend/src/main/resources/db/migration) · [공유 정보 열람 경합 테스트](backend/docs/access-concurrency.md) · [대리인 연결 해제](backend/docs/delegation-revocation.md)
 - [EC2 구성](deploy/dev/EC2.md) · [HTTPS 배포·검증·롤백](deploy/dev/README.md) · [CORS](docs/cors.md) · [문자 발송 정책](backend/docs/solapi.md)
 
-GitHub Actions는 빌드와 테스트를 수행합니다. 개발 서버 배포는 별도 절차이며, 배포 환경의 문자 발송과 만료 스케줄러 활성화 여부는 실행 설정에 따라 달라집니다.
+GitHub Actions는 빌드와 테스트를 수행합니다. AWS 배포는 별도로 진행하므로 `main`과 개발 서버의 API가 다를 수 있습니다. 프론트 연동 시에는 상단의 배포된 OpenAPI 명세를 기준으로 확인하세요.
