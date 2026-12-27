@@ -8,6 +8,8 @@
 
 - Ubuntu 24.04, Temurin JDK 25, 저장소의 Gradle Wrapper, MySQL 8.4를 사용합니다. 작업 제한 시간은 35분입니다.
 - 매 실행마다 빈 `life_kit_test` 데이터베이스를 만들고 임시 사용자로 연결합니다. 저장소 시크릿, 로컬 환경 파일, 운영 DB가 필요하지 않습니다.
+- MySQL 시작 전에 관리자와 테스트 계정 비밀번호를 각각 32바이트 난수로 생성하고 즉시 마스킹합니다. Docker에는 환경 변수 이름만 전달합니다. 포크 PR에도 같은 절차를 사용하며, 비밀번호를 로그에 표시하거나 컨테이너 환경 전체를 출력하지 않습니다.
+- MySQL 8.4는 러너의 루프백 임시 포트에만 연결합니다. 테스트 계정의 TCP 쿼리가 성공하면 잠금 조회 권한을 부여합니다. 단계 간 출력은 컨테이너 ID와 포트뿐입니다. 빌드 종료 또는 실패 시 해당 컨테이너와 익명 볼륨을 정리합니다.
 - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`는 앱 기동에 사용합니다. 빌드 단계에서 같은 값을 각각 `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`로 전달합니다. 휴대폰 인증 및 회원가입 테스트는 JDBC URL의 DB 이름이 `life_kit_test`일 때만 실행됩니다.
 - #75의 잠금 대기 확인을 위해 일회용 MySQL 내부에서만 관리자로 접속해 `lk_ci`에 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 SELECT 권한을 추가합니다. 로컬에서 같은 테스트를 실행할 때도 격리된 테스트 계정에만 두 권한을 부여합니다. 조회가 거부되면 워크플로의 GRANT 단계와 실제 테스트 계정을 확인하세요.
 - #11의 JWT 설정에 필요한 `LIFE_KIT_JWT_SECRET`은 빌드 단계에서 매번 32바이트 난수로 생성하고 Base64로 인코딩해 로그에서 마스킹합니다. 로컬 재현 시에도 별도 테스트 셸에서 `export LIFE_KIT_JWT_SECRET="$(openssl rand -base64 32)"`로 생성합니다. 배포 키를 재사용하지 않습니다.
