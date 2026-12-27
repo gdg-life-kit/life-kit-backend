@@ -6,7 +6,10 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
+// UTC DATETIME(6)을 JDBC LocalDateTime으로 직접 읽고 써서 JVM 기본 시간대 변환을 피한다.
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -55,27 +58,34 @@ public class PhoneVerification {
     private int sendCount;
 
     @Column(name = "send_window_started_at", nullable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime sendWindowStartedAt;
 
     @Column(name = "expires_at", nullable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime expiresAt;
 
     @Column(name = "verified_at")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime verifiedAt;
 
     @Column(name = "proof_token_hash", unique = true)
     private String proofTokenHash;
 
     @Column(name = "proof_expires_at")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime proofExpiresAt;
 
     @Column(name = "consumed_at")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime consumedAt;
 
     @Column(name = "created_at", nullable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime updatedAt;
 
     public PhoneVerification(
