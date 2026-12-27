@@ -88,6 +88,7 @@ class SolapiClientTest {
         endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
         client = new SolapiClient(endpoint, "testKey", secret, Duration.ofSeconds(3));
         message.claim(message.getCreatedAt());
+        when(repository.findOwnerName(8L)).thenReturn(Optional.of("민지"));
         when(repository.findById(7L)).thenReturn(Optional.of(message));
         when(token.forDelivery()).thenReturn(UUID.randomUUID().toString());
         sender = new SolapiSmsSender(client, repository, new TaskRequestSmsComposer("https://front.example"), PHONE, "");
@@ -140,6 +141,7 @@ class SolapiClientTest {
         assertThat(item.path("type").asString()).isEqualTo("LMS");
         assertThat(item.path("from").asString()).isEqualTo(PHONE);
         assertThat(item.path("to").asString()).isEqualTo(PHONE);
+        assertThat(item.path("text").asString().contains("민지님께서 위급상황 담당자로 지정하셨습니다.")).isTrue();
         assertThat(item.path("text").asString().endsWith("/guest/request#token=" + token.forDelivery())).isTrue();
         assertThat(item.path("customFields").path("lifeKitAttempt").asString()).isEqualTo("7-1-2026-01-01T00:00:00Z");
     }

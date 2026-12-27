@@ -1,5 +1,6 @@
 package com.lifekit.backend.sms.sender;
 
+import com.lifekit.backend.sms.repository.SmsMessageRepository;
 import com.lifekit.backend.tasklink.service.TaskAccessTokenService.IssuedToken;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -13,7 +14,10 @@ public class LocalSmsSender implements SmsSender {
 
     private final TaskRequestSmsComposer composer;
 
-    public LocalSmsSender(TaskRequestSmsComposer composer) {
+    private final SmsMessageRepository messages;
+
+    public LocalSmsSender(TaskRequestSmsComposer composer, SmsMessageRepository messages) {
+        this.messages = messages;
         this.composer = composer;
     }
 
@@ -28,7 +32,7 @@ public class LocalSmsSender implements SmsSender {
     @Override
     public Result sendTaskRequest(Attempt attempt, long handoverTaskId, String phone, IssuedToken token) {
         // 실제 발송과 같은 본문을 생성하되, 외부 호출이나 원문 보관 없이 접수만 모의한다.
-        composer.compose(token);
+        composer.compose(messages.findOwnerName(handoverTaskId).orElseThrow(), token);
         return new Accepted("local-" + attempt.providerKey());
     }
 }
