@@ -24,6 +24,36 @@ Windows에서는 파일이 없을 때만 `Copy-Item .env.dev.example .env.dev`�
 - 셸에 같은 이름의 환경변수가 있으면 파일보다 우선하므로 분리된 세션을 사용한다. 실제 환경 파일, 전체 `docker compose config` 출력, 컨테이너 환경변수를 공유하지 않는다.
 - 이미지에는 로컬 application.yaml을 포함하지 않는다. #22의 빌드 파일을 사용하고 dev 설정만 읽기 전용으로 연결한다. 앱 실행 사용자(UID 10001)가 deploy/dev/application-dev.yaml을 읽을 수 있어야 한다.
 
+### 카카오 로그인 설정
+
+카카오 인증을 사용하려면 서버의 `.env.dev`에 같은 카카오 앱의 아래 네 값을 모두 설정한다. 설정을 비워도 기존 서비스는 기동하지만 카카오 인증은 사용할 수 없다.
+
+| 환경변수 | 값 |
+| --- | --- |
+| `LIFE_KIT_KAKAO_CLIENT_ID` | REST API 키 |
+| `LIFE_KIT_KAKAO_CLIENT_SECRET` | 해당 REST API 키의 카카오 로그인 Client Secret |
+| `LIFE_KIT_KAKAO_APP_ID` | 숫자 앱 ID |
+| `LIFE_KIT_KAKAO_REDIRECT_URI` | 카카오에 등록한 프론트 콜백 주소. 배포 프론트는 `https://life-kit-front.vercel.app/auth/kakao/callback` 사용 |
+
+- 앱 컨테이너에만 전달한다. 키와 시크릿은 서버의 권한 600 환경 파일에 보관한다. 예시 파일이나 Git에 실제 값을 넣지 않는다.
+- 콜백 주소는 CORS 허용 목록과 별개다. 현재 서버는 한 번에 하나의 콜백 주소를 사용한다.
+- 저장소 루트에서 `sudo bash deploy/dev/deploy.sh check`로 구성을 검사한다. 이 명령은 카카오 설정의 유효성을 검사하지 않는다.
+- 기존 서버에서 Compose 설정만 바뀌었다면 실행 중인 이미지 태그를 유지하고 앱만 재생성한다. 기존 컨테이너를 재시작해도 새 환경변수는 적용되지 않는다.
+
+```bash
+(
+  set -eu
+  image=$(sudo docker inspect --format '{{.Config.Image}}' life-kit-dev-app-1)
+  [[ "$image" =~ ^life-kit-backend-dev:([0-9a-f]{40})$ ]]
+  sudo env IMAGE_TAG="${BASH_REMATCH[1]}" docker compose --env-file .env.dev \
+    -f compose.dev.yaml -f compose.https.yaml up -d --no-deps --no-build --pull never \
+    --force-recreate --wait --wait-timeout 180 app
+  sudo bash deploy/dev/deploy.sh verify
+)
+```
+
+프론트에서 인증 시작 시 쿠키를 허용하고 동일한 브라우저에서 교환 요청까지 확인한다. 시작 응답만으로 Client Secret과 앱 ID의 일치 여부는 확인할 수 없다.
+
 ## 2. 프록시 없이 내부 기동
 
 로컬 확인용 태그는 local이다. 서버 배포 시에는 전체 테스트를 통과한 커밋 SHA를 IMAGE_TAG로 지정한다.
