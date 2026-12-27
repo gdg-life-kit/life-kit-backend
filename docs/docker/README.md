@@ -41,7 +41,7 @@ MySQL 8.4에서 애플리케이션 계정의 쿼리가 성공하면 백엔드가
 
 백엔드는 컨테이너 내부에서 `mysql:3306`을 사용합니다. 로컬 DB 설정 유입을 막기 위해 리소스 루트의 `application*.yaml`, `application*.yml`, `application*.properties`는 기본적으로 이미지에서 제외합니다. 예외로 공통 기본값 전용 `application-common.yaml`은 포함하고 Compose에서 선택적으로 불러옵니다. 개인 환경값은 이 파일에 넣지 않습니다. DB 접속 정보 등은 Compose의 백엔드 환경변수로 전달합니다. 약관 버전은 각각 30자 이내로 지정합니다. 기본값은 로컬 테스트 전용입니다.
 
-로그에서 `Started BackendApplication`과 Flyway 초기화 결과를 확인합니다. `docker compose ps`에서 백엔드가 실행 중이어도 Spring 초기화에는 시간이 걸립니다. 빈 DB에서는 Flyway V1~V3가 적용됩니다. 일반 실행은 local 프로필에서 고정 인증번호를 끄며 대체 발송기는 문자를 보내거나 인증번호를 출력하지 않습니다.
+로그에서 `Started BackendApplication`과 Flyway 초기화 결과를 확인합니다. `docker compose ps`에서 백엔드가 실행 중이어도 Spring 초기화에는 시간이 걸립니다. 빈 DB에는 [Flyway V1~V18](../erd/README.md)이 적용됩니다. 일반 실행은 local 프로필에서 고정 인증번호를 끄며 대체 발송기는 문자를 보내거나 인증번호를 출력하지 않습니다.
 
 ## IntelliJ에서 서버 실행하기
 

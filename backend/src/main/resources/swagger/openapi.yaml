@@ -2,12 +2,18 @@ openapi: 3.0.3
 info:
   title: Life Kit 비상 대리 인계 API
   version: 0.4.0
-  description: 프론트엔드 연동용 계약 · API v0.4 기본 36개 작업 및 알림 설정·열람 기록 확장 3개. 아직 병합 전인 기능을 포함합니다. 개발 서버의 실제 배포 범위는 별도로 확인해 주세요. 예시 값은 테스트용입니다. 인증번호 발송은 서버 설정에 따라 제한됩니다.
-    기존 회원은 DEL-03 수락 후 본인 인증과 DEL-06이 필요합니다. 유효한 대리인 선인증이 있으면 수락 시 연결됩니다.
+  description: |-
+    Life Kit API v0.4.0은 회원·카카오·계정 관리 16개, 홈·생활 정보 5개, 대리인 연결·업무 관리 11개,
+    비상 인계 5개, 담당자 문자 링크 4개, 열람 기록·알림 5개로 총 46개 작업을 제공합니다.
+
+    **Authorize**에서 회원 JWT는 Member, 담당자 업무 토큰은 TaskLink에 입력합니다.
+    인계 시작·종료와 업무 진행 기록은 요청마다 새 Idempotency-Key를 사용하고 같은 요청을 재시도할 때만 키를 유지합니다.
+    예시 값은 테스트용입니다. 실제 문자 발송은 서버의 프로필과 발송 설정에 따라 제한됩니다.
+    대리인 수락 결과가 ACTIVE이면 추가 인증이 필요하지 않습니다.
   x-review-points:
-    - 운영 API 주소와 카카오 콜백 등록 확인
-    - 대리인 선인증의 유효기간과 휴대폰 인증 방식 확정
-    - 기존 가입자만 초대하는 정책과 연결 완료 알림 사용 여부 확정
+    - 카카오 콜백 URI는 카카오 앱과 서버에 같은 값으로 등록합니다.
+    - 대리인 수락 응답이 PENDING_VERIFICATION이면 DELEGATION_CONFIRM 인증 후 DEL-06을 호출합니다.
+    - 인증번호 요청과 업무 문자 전송은 별도로 활성화합니다.
 servers:
   - url: /api/v1
     description: 현재 Swagger UI와 같은 서버
@@ -19,7 +25,7 @@ tags:
   - name: 대리인 연결
     description: 전화번호가 인증된 기존 계정 간의 연결. 휴대폰의 비상연락처 등록은 별도 수동 안내
   - name: 업무와 공개 범위
-    description: 업무 1건에 담당자 1명, 공유 항목 여러 개. 본인당 활성 대리인은 한 명으로 가정하며 업무 허용은 해당 연결에 귀속된다
+    description: 업무 한 건에 담당자 한 명과 여러 공개 항목을 지정할 수 있습니다. 본인당 활성 대리인은 한 명이며 업무 권한은 해당 연결에 귀속됩니다.
   - name: 비상 인계
     description: 대리인 본인의 로그인과 수락한 연결을 확인한다. 담당자 번호와 공개 정보는 서버에서 결정한다.
   - name: 문자 링크
@@ -29,7 +35,7 @@ tags:
   - name: 알림
     description: 인앱 목록 조회 방식. 문자 발송이나 만료 판정은 내부 처리
   - name: 카카오 인증
-    description: 일반 가입 화면의 카카오 버튼. React 콜백과 서버의 인가 코드 교환을 사용하는 제안입니다.
+    description: 프론트엔드가 콜백을 받고 서버가 인가 코드를 교환합니다. 202 응답의 signupToken은 신규 가입 또는 기존 회원 연결에 사용합니다.
 paths:
   /auth/challenges:
     post:
@@ -2512,8 +2518,8 @@ paths:
 
 
         본인의 알림을 최신순으로 반환합니다. 지정 요청과 처리 결과에는 delegationId가 필수입니다. 대리인 지정 거절과 담당자의 업무 거절은 구분합니다.
-        DELEGATION_REJECTED는 요청자에게 전달합니다. DELEGATION_ACCEPTED는 ACTIVE 전환 시 한 번만 생성하는 제안입니다. 업무 거절과 업무별 종료 7일 전
-        알림은 일반 회원에게 보냅니다.
+        DELEGATION_REJECTED는 요청자에게 전달하고 DELEGATION_ACCEPTED는 ACTIVE 전환 시 한 번만 생성합니다.
+        업무 거절과 공유 기한 만료 예정 알림은 본인에게 보냅니다. 만료 예정 알림은 스케줄러가 활성화된 경우 기본 7일 전부터 처리합니다.
 
 
         성공 시 지정 관련 알림은 DEL-05로 이동합니다. NOTI-02는 읽음만 처리합니다. 업무 거절은 인계 현황, 만료 예정은 기한 관리로 연결합니다.
@@ -5135,6 +5141,7 @@ x-frontend:
   proposed:
     kakaoCallback: https://life-kit-front.vercel.app/auth/kakao/callback
   apiBase: VITE_API_BASE_URL=https://life-kit-api.duckdns.org/api/v1
-  cors: "직접 호출 기준 프론트 출처는 https://life-kit-front.vercel.app 및 로컬 http://localhost:5173 입니다. #69 적용 환경에서 사용하세요.
-    카카오 쿠키 정책은 별도 확인이 필요합니다."
+  cors: >-
+    기본 웹 출처는 https://life-kit-front.vercel.app 입니다. http://localhost:5173 은 local 단독 프로필의 기본값에 포함되며
+    dev 단독 프로필에서는 허용 목록에 명시해야 합니다. 카카오 인증 시작과 교환 시 같은 API 호스트에 쿠키를 포함합니다.
   smsPath: /guest/request
