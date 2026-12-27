@@ -1,8 +1,8 @@
-# 비상 인계 및 백엔드 B Flyway 마이그레이션
+# Life Kit DB 마이그레이션
 
-배포와 테스트는 모두 `src/main/resources/db/migration`을 사용한다.
-통합 PR #78의 e8032f3과 파일명 및 SQL 내용이 같다. V1~V10이 없는 상태에서
-V11만 먼저 적용하면 참조 대상이 없으므로 전체 순서를 유지한다.
+서버와 통합 테스트는 [Flyway V1~V18](../src/main/resources/db/migration)을 적용한다.
+[현재 ERD와 재현 방법](../../docs/erd/README.md)에서 25개 업무 테이블과 관계를 확인할 수 있다.
+ERD용 SQL은 비교 자료로만 사용한다. 앱 DB에는 별도로 실행하지 않는다.
 
 | 버전 | 대상 | 원본 |
 | --- | --- | --- |
@@ -15,8 +15,9 @@ V11만 먼저 적용하면 참조 대상이 없으므로 전체 순서를 유지
 | V11 | 비상 인계, 담당자, 업무, 공유 항목 사본, 진행 기록 | #21 |
 | V12~V14 | 문자 링크 토큰, 문자 발송, 멱등성 | #29, #32, #40 |
 | V15~V17 | 알림 설정, 알림, 열람 기록 | #27, #44 |
+| V18 | 인증 증표의 대상 계정 식별자와 인덱스 | [SQL](../src/main/resources/db/migration/V18__bind_account_verification.sql) |
 
-선행 PR 갱신 시 같은 버전의 파일명과 내용을 비교한다. 동일한 SQL을 다른 번호로 중복 등록하지 않는다.
+같은 변경을 다른 버전으로 중복 등록하지 않는다.
 이미 적용된 SQL을 수정하지 않고 후속 변경은 팀과 새 버전을 합의한다.
 각 기능 브랜치를 합칠 때는 기존 대기 SQL과 테스트용 DDL이 같은 테이블을 다시 만들지 않는지 확인한다.
 
@@ -24,7 +25,7 @@ V11만 먼저 적용하면 참조 대상이 없으므로 전체 순서를 유지
 
 여러 기능 PR의 테스트 소스가 한 곳에 모인 뒤, 변경을 검토할 수 있는 별도 작업 공간에서 실행한다.
 Node.js 22 이상을 사용하며 추가 패키지나 DB 접속은 필요 없다. 일반 Gradle 빌드와 서버 기동은 이 도구를 실행하지 않는다.
-#21만 체크아웃한 경우 기능별 테스트가 아직 없으므로 이관 대상은 0건이다.
+기존 테스트 DDL을 추가로 이관할 때만 사용한다.
 
 ```powershell
 # backend 디렉터리에서 실행한다.
@@ -53,7 +54,7 @@ node db/migrate-test-sql.cjs
 JDK 25와 Docker를 준비하고 `backend`에서 실행한다. 공용 테스트에는 비어 있는 일회용
 MySQL 8.4의 `life_kit_test`를 사용한다. `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`와
 각각의 `TEST_DB_*`에 같은 테스트 접속 정보를 설정한다. 개발 서버 DB를 사용하지 않는다.
-main의 회원가입 동시성 테스트에는 CI와 같은 잠금 조회 권한과 테스트 JWT 키도 필요하다.
+main의 회원가입 동시성 테스트에는 CI와 같은 잠금 조회 권한과 테스트 JWT 키 및 데이터 키도 필요하다.
 
 ```powershell
 .\gradlew.bat test --tests '*BackendBSharedSchemaTest' --tests '*HandoverRepositoryTest'

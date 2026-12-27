@@ -1,5 +1,7 @@
 # Life Kit ERD v1.1 공동 검토안
 
+> 이전 설계 검토 기록입니다. 현재 DB 기준은 [Flyway V1~V18 ERD](README.md)를 참고하세요.
+
 [v1.0 원본](LIFE%20KIT%20ERD%20v1.0.sql)과 팀 OpenAPI v0.3.0을 기준으로 작성했습니다.
 [v1.1 SQL](LIFE%20KIT%20ERD%20v1.1.sql)은 빈 스키마용 25개 테이블 검토안입니다. 기존 DB에 직접 적용하지 않습니다.
 

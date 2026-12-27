@@ -1,5 +1,7 @@
 # Life Kit Swagger UI
 
+[루트 안내](../../README.md) · [OpenAPI 원본](../src/main/resources/swagger/openapi.yaml) · [시스템 아키텍처](../../docs/architecture.md)
+
 `local` 또는 `dev` 프로필 하나만 활성화하면 문서를 조회할 수 있다. 기본 프로필, 운영 프로필, 둘 이상의 프로필을 함께 쓰는 환경에서는 문서 라우트와 문서용 보안 체인을 등록하지 않는다.
 
 | 용도 | GET 경로 |
@@ -16,7 +18,7 @@
 
 ## 로컬 실행
 
-JDK 25, Docker 및 프로젝트의 로컬 MySQL 환경을 준비한다. 개발용 DB 연결 설정과 JWT 키를 준비하고 `backend`에서 실행한다.
+[로컬 Docker 실행 절차](../../docs/docker/README.md)로 앱과 DB를 함께 시작하면 아래 수동 실행은 생략한다. 직접 실행할 때는 JDK 25, Docker, 로컬 MySQL과 DB 연결 변수, OTP 키, 약관 버전, 데이터 암호화 키를 준비하고 `backend`에서 실행한다.
 
 ```powershell
 # 로컬 일회용 세션에서만 생성한다. 키가 달라지면 이전 로그인 토큰은 사용할 수 없다.
@@ -50,9 +52,9 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 
 ## 명세와 배포 상태
 
-`src/main/resources/swagger/openapi.yaml`이 JSON과 YAML의 공통 원본이다. API v0.4의 36개 작업과 알림 설정·열람 기록 3개, 일반 회원 관리 5개, 대리인 업무 권한 설정 1개를 합한 45개 작업을 제공하며, 컨트롤러에서 자동 생성하지 않는다. 새 API와 응답 형식 변경 시 명세와 테스트를 함께 갱신한다. #1의 기존 v0.2 문서를 별도 원본으로 병행 관리하지 않도록 병합 전 경로를 조율한다.
+[OpenAPI 원본](../src/main/resources/swagger/openapi.yaml)에서 JSON과 YAML을 함께 제공한다. 컨트롤러에서 자동 생성하지 않으므로 변경 시 요청·응답 스키마와 테스트도 갱신한다. v0.4.0의 총 46개 작업에는 일반 회원 관리, 알림 설정, 열람 기록, 대리인 업무 권한 및 기존 회원의 카카오 연결이 포함된다. `GET /health`는 별도 상태 확인 경로다.
 
-미병합 기능도 표시된다. 현재 main의 휴대폰 인증은 local에서만 동작한다. 회원 로그인과 JWT 발급은 #11에 포함됐다. AUTH-07과 AUTH-06은 #15의 실제 JWT 검증과 세션 회수를 사용한다. 인계·알림의 회원 인증은 #74, 문자 링크 인증은 #30과 #74 및 각 업무 API가 필요하다. 문서 접근 허용은 API 인증·권한 정책을 변경하지 않는다. 실제 호출 가능 여부는 배포된 서버에서 별도 확인한다.
+회원 JWT와 담당자 링크는 [서로 다른 권한 범위](api-security.md)를 갖는다. 문서가 공개된 환경에서도 보호된 작업에는 유효한 인증이 필요하다. 기본 local 환경은 실제 문자를 보내지 않는다. 실발송용 solapi 프로필을 dev에 추가하면 혼합 프로필이 되어 Swagger UI가 비활성화된다. [발송 설정](solapi.md)과 문서 검증 환경을 구분한다.
 
 ## 검증
 
@@ -61,7 +63,7 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 .\gradlew.bat clean build --max-workers=2 --console=plain
 ```
 
-로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 45개 작업, 두 인증 방식과 허용된 프로필을 확인한다. SwaggerLoginIntegrationTest는 로그인으로 두 세션을 발급한 뒤 내 정보 조회, 한 세션의 로그아웃, 해당 JWT 재사용 차단과 다른 세션 유지를 확인한다.
+로그인 통합 테스트와 전체 빌드는 [CI 가이드](../../docs/ci.md)의 일회용 MySQL 및 JWT 환경을 사용한다. TEST_DB_URL이 life_kit_test를 가리키지 않으면 로그인 통합 테스트가 건너뛰어질 수 있으므로 실행 건수를 확인한다. 배포 후 문서의 46개 작업, 두 인증 방식과 허용된 프로필을 확인한다. SwaggerLoginIntegrationTest는 로그인으로 두 세션을 발급한 뒤 내 정보 조회, 한 세션의 로그아웃, 해당 JWT 재사용 차단과 다른 세션 유지를 확인한다.
 
 ## Swagger UI에서 보호 API 검증
 
@@ -79,8 +81,8 @@ $env:LIFE_KIT_JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
 ### Chrome 자동 검증 (선택)
 
 `scripts/swagger-auth.cjs`는 위 순서를 실제 Swagger UI에서 실행한다. 기본 Gradle 빌드와 분리돼 있다.
-로컬 일회용 DB와 테스트 계정을 사용한다. #15의 세션 검증·내 정보·로그아웃이 제공되는 서버가 필요하다.
-알림까지 확인하려면 #74의 회원 인증 체인과 #28의 알림 API 및 참조 테이블도 준비한다. #77 단독 서버에서는 SWAGGER_NOTIFICATIONS를 false로 설정한다.
+로컬 일회용 DB와 테스트 계정을 사용한다. 세션 검증·내 정보·로그아웃을 제공하는 앱을 실행한 뒤 진행한다.
+알림 조회 검사를 생략할 때만 `SWAGGER_NOTIFICATIONS`를 false로 설정한다.
 
 Node.js 24와 Chrome을 설치한 Windows에서 `backend`를 기준으로 실행한다. 테스트 계정의 번호와 비밀번호는
 현재 프로세스의 `SWAGGER_PHONE`, `SWAGGER_PASSWORD`에 비공개로 주입한다. 실제 계정이나 서버 비밀키는 사용하지 않는다.
@@ -106,7 +108,7 @@ CI는 아래 브라우저 검증을 포함한다. 로컬은 위의 Node.js, Play
 .\gradlew.bat test -PwithSwaggerBrowser --tests '*SwaggerGuestIntegrationTest' --max-workers=1
 ```
 
-테스트가 일회용 MySQL 8.4와 루프백 임의 포트의 dev 서버를 시작한다. 계정과 업무 3건을 생성하고 서버가 발급한 토큰을 브라우저 검증 스크립트의 표준 입력으로 전달한다. 실제 문자, 별도 로그인 정보, 배포 서버는 사용하지 않는다. 기본 CI와 구분되는 선택 실행이며 운영 코드에 테스트용 발급 API를 추가하지 않는다.
+테스트가 일회용 MySQL 8.4와 루프백 임의 포트의 dev 서버를 시작한다. 계정과 업무 3건을 생성하고 서버가 발급한 토큰을 브라우저 검증 스크립트의 표준 입력으로 전달한다. 실제 문자, 별도 로그인 정보, 배포 서버는 사용하지 않는다. 로컬 Gradle 빌드에서는 선택 실행하고 CI에서는 항상 검사한다. 운영 코드에는 테스트용 발급 API가 없다.
 
 | Swagger UI에서 확인할 내용 | 기대 결과 |
 |---|---|
@@ -145,5 +147,5 @@ CI는 아래 브라우저 검증을 포함한다. 로컬은 위의 Node.js, Play
 
 ## 프론트 연동 시 확인할 점
 
-- 위 회원 관리 기능과 `PUT /me/tasks/{taskId}/delegate-permission`은 #78 확장 계약이다. 업무 권한 저장 후 목록을 다시 조회하고 설정 버전이 어긋나면 사용자에게 재확인을 요청한다.
+- 회원 관리 기능과 `PUT /me/tasks/{taskId}/delegate-permission`은 v0.4.0에 포함된 확장 계약이다. 업무 권한 저장 후 목록을 다시 조회하고 설정 버전이 어긋나면 사용자에게 재확인을 요청한다.
 - 카카오 인증 시작과 교환은 같은 HTTPS API 호스트로 요청한다. 두 요청에만 Fetch의 `credentials: "include"` 또는 Axios의 `withCredentials: true`를 적용한다. Swagger UI만으로는 교차 사이트 쿠키 전달을 검증할 수 없다.
