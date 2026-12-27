@@ -55,11 +55,6 @@ tasks.named('processResources') {
 	}
 }
 
-// DEL-04 구현이 포함된 통합본에서만 -PwithDelegationTests로 실행한다.
-if (providers.gradleProperty('withDelegationTests').isPresent()) {
-	sourceSets.test.java.srcDir 'src/delegationTest/java'
-}
-
 if (providers.gradleProperty('withSwaggerBrowser').isPresent()) {
 	sourceSets.test.java.srcDir 'src/browserTest/java'
 }

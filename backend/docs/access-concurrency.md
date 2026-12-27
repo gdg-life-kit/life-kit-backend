@@ -10,11 +10,11 @@ JDK 25와 Docker가 필요하다. backend의 기본 빌드에 업무 상세 조�
 .\gradlew.bat test --tests '*WorkAccessIntegrationTest'
 ```
 
-종료·만료와 열람의 경합 4건은 기본 빌드에 포함한다. 두 번째 명령은 DEL-04가 구현된 환경에서만 연결 해제 경합 7건을 추가로 실행한다.
+종료·만료와 열람 경합 4건, 대리인 연결 해제와 열람 경합 7건을 모두 기본 빌드에서 실행한다.
 
 ```powershell
 .\gradlew.bat test --tests '*AccessConcurrencyIntegrationTest' --max-workers=1
-.\gradlew.bat test -PwithDelegationTests --tests '*DelegationAccessConcurrencyTest' --max-workers=1
+.\gradlew.bat test --tests '*DelegationAccessConcurrencyTest' --max-workers=1
 ```
 
 일회용 MySQL 8.4에 정식 Flyway V1~V18을 적용한다. 외부 Flyway URL은 해제한다. 대기 중인 잠금과 MySQL 교착 오류 1213 증가 여부를 확인한다.
