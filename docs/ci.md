@@ -29,12 +29,27 @@
 ./gradlew test --tests '*DelegationAccessConcurrencyTest' --tests '*RevocationIntegrationTest' --tests '*ListHistoryTest' --tests '*DetailHistoryTest' --max-workers=1
 ```
 
+## 회원가입부터 인계 종료까지
+
+[DelegationHandoverFlowTest](../backend/src/test/java/com/lifekit/backend/DelegationHandoverFlowTest.java)는 #78의 시나리오를 기본 테스트로 실행합니다. 별도 브랜치나 `AB_ISOLATED` 설정이 필요하지 않습니다. JDK 25, Docker, 위의 테스트용 JWT 키와 데이터 키를 준비하고 `backend`에서 실행하세요.
+
+```sh
+./gradlew test --tests '*DelegationHandoverFlowTest' --max-workers=1
+```
+
+1. 두 회원이 가입·로그인한 뒤 대리인 초대 알림과 인증 전 인계 차단을 확인합니다.
+2. 대리인 인증 후 업무를 등록하고 인계를 시작합니다. 실제 발송 예약과 토큰 발급을 거치되, 인증번호와 업무 문자는 테스트 코드 안에서만 전달합니다.
+3. 담당자가 수락하기 전에는 공유 정보 열람이 차단됩니다. 수락 후에는 공개 항목을 확인하고 업무를 완료합니다.
+4. 본인이 발송 상태와 완료 상태를 각각 조회한 뒤 인계를 종료합니다. 같은 링크의 재조회는 `410 ACCESS_ENDED`로 거부되어야 합니다.
+
+MockMvc 요청에는 프론트 출처를 포함해 CORS 응답을 확인합니다. MySQL 8.4는 Testcontainers로 격리합니다. 이 검사는 실제 웹 브라우저나 이동통신망에 연결하지 않습니다.
+
 ## 결과 확인
 
 1. PR의 **Checks → Backend build and test**에서 실패한 단계를 확인합니다.
 2. **Build and test**에서 실패하면 컴파일 오류와 DB 연결 상태를 먼저 확인합니다. Hibernate가 테이블 누락을 보고하면 해당 기능의 정식 마이그레이션과 테스트 전용 참조 스키마를 확인합니다. 현재 CI는 미병합 기능의 대기 SQL을 대신 적용하지 않습니다.
 3. **Verify Flyway migrations**에서 실패하면 해당 DB의 `flyway_schema_history`에서 V1~V3 적용 상태와 실패 이력을 확인합니다.
-4. **Verify test execution and summarize results**는 Gradle XML을 집계합니다. 테스트 실패·오류·건너뜀, 보고서 손상, 필수 테스트 누락은 CI 실패로 처리합니다. 회원·인증 등 기존 필수 5개 클래스 17건과 백엔드 B 통합 테스트 16개 클래스 71건의 최소 실행 건수를 확인합니다. 새 테스트도 모두 집계합니다. 클래스를 이동하거나 테스트를 통합할 때는 [검사 스크립트](../.github/scripts/check_tests.py)의 `REQUIRED`를 함께 검토하세요.
+4. **Verify test execution and summarize results**는 Gradle XML을 집계합니다. 테스트 실패·오류·건너뜀, 보고서 손상, 필수 테스트 누락은 CI 실패로 처리합니다. 클래스별 최소 실행 건수와 함께 회원가입 잠금 경합 및 전체 인계 시나리오가 각각 지정한 클래스에서 성공했는지 확인합니다. 다른 테스트가 실행돼도 해당 시나리오를 대체할 수 없습니다. 클래스를 이동하거나 테스트를 통합할 때는 [검사 스크립트](../.github/scripts/check_tests.py)의 `REQUIRED`와 `REQUIRED_CASES`를 함께 검토하세요.
 5. 실행 요약에는 클래스별 건수와 회원가입 잠금 경합 테스트 통과 여부를 표시합니다. 빌드 단계 이후 실패 시 생성된 `backend-test-summary-*` 아티팩트는 7일간 보관합니다. 준비 단계에서 실패하면 요약이 없을 수 있습니다. 예외 원문·표준 출력이 담긴 XML과 HTML은 업로드하지 않습니다.
 
 ## 회원가입 잠금 경합 확인

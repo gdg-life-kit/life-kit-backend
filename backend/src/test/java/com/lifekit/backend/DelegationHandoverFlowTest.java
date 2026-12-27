@@ -1,16 +1,22 @@
 package com.lifekit.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.lifekit.backend.auth.service.VerificationSmsSender;
+import com.lifekit.backend.sms.sender.SmsSender;
+import com.lifekit.backend.sms.service.SmsMessageService;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,24 +35,39 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
         "AUTH_OTP_SECRET=isolated-delegation-flow-test-only",
         "lifekit.sms.enabled=false", "lifekit.sms.confirmation-enabled=false",
+        "lifekit.sms.otp-enabled=false", "lifekit.expiry.enabled=false",
         "spring.jpa.hibernate.ddl-auto=validate", "spring.test.mockmvc.print=NONE"})
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
 class DelegationHandoverFlowTest {
+    private static final String ORIGIN = "https://life-kit-front.vercel.app";
+    private static final String GUEST = "/guest/request";
+
     @Autowired MockMvc mvc;
+    @Autowired SmsMessageService sms;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean VerificationSmsSender sender;
 
     private final JsonMapper json = JsonMapper.builder().build();
     private final Map<String, String> codes = new HashMap<>();
 
-    private JsonNode call(String path, String jwt, Object data, int expected) throws Exception {
+    private JsonNode call(String path, String token, Object data, int expected) throws Exception {
         var request = data == null ? get("/api/v1" + path) : post("/api/v1" + path);
         if (data != null) request.contentType("application/json").content(json.writeValueAsBytes(data));
-        if (jwt != null) request.header("Authorization", "Bearer " + jwt);
-        if (path.endsWith("/handovers")) request.header("Idempotency-Key", UUID.randomUUID().toString());
-        var response = mvc.perform(request).andReturn().getResponse();
+        if (data != null && (path.endsWith("/handovers") || path.endsWith("/records"))) {
+            request.header("Idempotency-Key", UUID.randomUUID().toString());
+        }
+        return perform(request, token, expected);
+    }
+
+    private JsonNode perform(MockHttpServletRequestBuilder request, String token, int expected) throws Exception {
+        request.header("Origin", ORIGIN);
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        var result = mvc.perform(request).andReturn();
+        var response = result.getResponse();
+        String path = result.getRequest().getRequestURI();
         assertEquals(expected, response.getStatus(), path);
+        assertEquals(ORIGIN, response.getHeader("Access-Control-Allow-Origin"), path);
         return json.readTree(response.getContentAsByteArray());
     }
 
@@ -61,8 +83,10 @@ class DelegationHandoverFlowTest {
         String password = "Test1!" + UUID.randomUUID();
         call("/auth/signup", null, Map.of("name", "테스트", "password", password,
                 "proofToken", proof(phone, null, null), "termsAccepted", true, "privacyAccepted", true), 201);
-        return call("/auth/login", null, Map.of("phone", phone, "password", password), 200)
+        String jwt = call("/auth/login", null, Map.of("phone", phone, "password", password), 200)
                 .get("accessToken").asString();
+        call("/me", jwt, null, 200);
+        return jwt;
     }
 
     private int accepted() {
@@ -72,7 +96,7 @@ class DelegationHandoverFlowTest {
     }
 
     @Test
-    void confirmationUnlocksTasksAndStartExactlyOnce() throws Exception {
+    void signupToHandoverClosureRevokesTaskLink() throws Exception {
         doAnswer(inv -> {
             codes.put(inv.getArgument(0), inv.getArgument(1));
             return null;
@@ -80,8 +104,20 @@ class DelegationHandoverFlowTest {
         String owner = member("01000000871");
         String phone = "01000000872";
         String other = member(phone);
+        String delegation = confirmDelegation(owner, other, phone);
+        String handoverId = startHandover(owner, other, delegation);
+        String link = dispatchTask();
+        String requestId = completeTask(link);
+        verifyHistoryAndClose(owner, handoverId, requestId);
+        assertEquals("ACCESS_ENDED", call(GUEST, link, null, 410).get("code").asString());
+    }
+
+    private String confirmDelegation(String owner, String other, String phone) throws Exception {
         String id = call("/delegations", owner, Map.of("name", "대리인", "phone", phone,
                 "relationship", "FAMILY"), 201).get("delegationId").asString();
+        var invitation = call("/me/notifications", other, null, 200).get("items").get(0);
+        assertEquals("DELEGATION_INVITED", invitation.get("type").asString());
+        assertEquals(id, invitation.get("delegationId").asString());
         String d = "/delegations/" + id;
         assertEquals("PENDING_VERIFICATION", call(d + "/decision", other, Map.of("decision", "ACCEPT"), 200)
                 .get("status").asString());
@@ -96,6 +132,10 @@ class DelegationHandoverFlowTest {
         assertEquals("ACTIVE", call(d + "/verify", other, body, 200).get("status").asString());
         assertEquals("DELEGATION_NOT_VERIFYING", call(d + "/verify", other, body, 409).get("code").asString());
         assertEquals(1, accepted());
+        return d;
+    }
+
+    private String startHandover(String owner, String other, String d) throws Exception {
 
         String entry = call("/me/life-entries", owner, Map.of("category", "PET", "label", "위치",
                 "value", "서랍"), 201).get("entryId").asString();
@@ -106,8 +146,52 @@ class DelegationHandoverFlowTest {
                 .get("taskId").asString();
         var allowed = call(d + "/tasks", other, null, 200);
         assertEquals(task, allowed.get("items").get(0).get("taskId").asString());
-        call(d + "/handovers", other, Map.of("settingsVersion", allowed.get("settingsVersion").asLong(),
+        var started = call(d + "/handovers", other, Map.of("settingsVersion", allowed.get("settingsVersion").asLong(),
                 "taskIds", List.of(task)), 201);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM handovers", Integer.class).intValue());
+        return started.get("handoverId").asString();
+    }
+
+    private String dispatchTask() {
+        var ids = sms.dueIds(10);
+        assertEquals(1, ids.size());
+        // 발송 예약과 토큰 발급은 실제 서비스를 거치고 외부 문자 전송만 대체한다.
+        var received = new AtomicReference<String>();
+        assertTrue(sms.dispatch(ids.get(0), (attempt, title, phone, link) -> {
+            received.set(link.forDelivery());
+            return new SmsSender.Accepted(UUID.randomUUID().toString());
+        }));
+        assertNotNull(received.get());
+        return received.get();
+    }
+
+    private String completeTask(String link) throws Exception {
+        var preview = call(GUEST, link, null, 200);
+        assertEquals("PENDING", preview.get("status").asString());
+        assertFalse(preview.has("sharedInfo"));
+        assertEquals("REQUEST_FORBIDDEN", call(GUEST + "/work", link, null, 403).get("code").asString());
+
+        var decision = call(GUEST + "/decision", link, Map.of("decision", "ACCEPT"), 200);
+        assertEquals("ACCEPTED", decision.get("status").asString());
+        var work = call(GUEST + "/work", link, null, 200);
+        assertEquals("서랍", work.get("sharedInfo").get(0).get("value").asString());
+        var completed = call(GUEST + "/records", link, Map.of("type", "COMPLETE"), 201);
+        assertEquals("COMPLETED", completed.get("status").asString());
+        return preview.get("requestId").asString();
+    }
+
+    private void verifyHistoryAndClose(String owner, String handoverId, String requestId) throws Exception {
+        String handover = "/handovers/" + handoverId;
+        var summary = call("/handovers", owner, null, 200).get("items").get(0);
+        assertEquals(handoverId, summary.get("handoverId").asString());
+        var task = call(handover, owner, null, 200).get("requests").get(0);
+        assertEquals(requestId, task.get("requestId").asString());
+        assertEquals("SENT", task.get("deliveryStatus").asString());
+        assertEquals("COMPLETED", task.get("status").asString());
+
+        // HAND-05는 본문 없이 멱등성 키만 전달한다.
+        var end = post("/api/v1" + handover + "/end").header("Idempotency-Key", UUID.randomUUID().toString());
+        assertEquals("ENDED", perform(end, owner, 200).get("status").asString());
+        assertEquals("ENDED", call(handover, owner, null, 200).get("status").asString());
     }
 }

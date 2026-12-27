@@ -68,3 +68,17 @@ class SplitSuiteTest(unittest.TestCase):
                 with self.subTest(tag=tag):
                     self.report(1, 6, suite=suite, extra_case=case.format(f"<{tag}/>"))
                     self.assertFalse(check_tests.check(self.root))
+
+    def test_handover_requires_successful_full_scenario_in_its_own_suite(self):
+        suite = check_tests.HANDOVER_SUITE
+        case = f'<testcase name="{check_tests.HANDOVER_TEST}">{{}}</testcase>'
+        with patch.object(check_tests, "REQUIRED", {suite: 1}), redirect_stdout(StringIO()):
+            self.report(1, 1, suite=suite)
+            self.report(2, 0, suite="Another", extra_case=case.format(""))
+            self.assertFalse(check_tests.check(self.root))
+            self.report(3, 0, suite=suite, extra_case=case.format(""))
+            self.assertTrue(check_tests.check(self.root))
+            for tag in ("skipped", "failure", "error"):
+                with self.subTest(tag=tag):
+                    self.report(3, 0, suite=suite, extra_case=case.format(f"<{tag}/>"))
+                    self.assertFalse(check_tests.check(self.root))
