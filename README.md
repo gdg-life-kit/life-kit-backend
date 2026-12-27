@@ -2,7 +2,7 @@
 
 평소에 맡길 업무와 공개할 생활 정보를 정해 두고, 비상 상황이 생기면 대리인이 인계를 시작합니다. 담당자는 문자로 받은 링크에서 업무를 수락한 뒤 필요한 정보만 확인하고 진행 상황을 남깁니다.
 
-[시스템 아키텍처](docs/architecture.md) · [ERD](docs/erd/README.md) · [Swagger 사용법](backend/docs/swagger.md) · [API 명세](backend/src/main/resources/swagger/openapi.yaml) · [CI 실행 기록](https://github.com/gdg-life-kit/life-kit-backend/actions/workflows/ci.yml)
+[핵심 기능 평가 시나리오](#핵심-기능-평가-시나리오) · [시스템 아키텍처](docs/architecture.md) · [ERD](docs/erd/README.md) · [Swagger 사용법](backend/docs/swagger.md) · [API 명세](backend/src/main/resources/swagger/openapi.yaml) · [CI 실행 기록](https://github.com/gdg-life-kit/life-kit-backend/actions/workflows/ci.yml)
 
 ## AWS 개발 서버에서 시작하기
 
@@ -43,6 +43,35 @@ AWS와 로컬은 **별도 DB**를 사용합니다. 계정, 대리인 연결, 업
 | 담당자 | 업무별 링크에서 요약 확인, 수락·거절, 진행 기록·완료 | 링크에 연결된 업무, 수락 상태, 공유 기한과 접근권 확인 |
 
 인계를 시작하면 업무마다 발송을 한 건씩 예약합니다. 돌봄 링크로 수락해도 공과금 정보는 열리지 않습니다. 납부 문자 발송에 실패하면 그 건만 재시도할 수 있습니다. 본인은 문자 발송 상태와 업무 처리 상태를 따로 확인합니다.
+
+## 핵심 기능 평가 시나리오
+
+[Backend CI #166](https://github.com/gdg-life-kit/life-kit-backend/actions/runs/52108043335)에서 `main` 커밋 [`e4b20e5d`](https://github.com/gdg-life-kit/life-kit-backend/commit/e4b20e5dd2858b080f4aba8cfdbcbc9e955d4582)의 **테스트 1,241건이 통과했습니다. 실패와 건너뜀은 각각 0건입니다.**
+
+### 가입부터 인계 종료까지
+
+[전체 인계 시나리오 테스트](backend/src/test/java/com/lifekit/backend/DelegationHandoverFlowTest.java)는 가상 회원 두 명과 격리된 MySQL을 사용합니다. Spring Security 인증, 문자 발송 예약, 업무별 토큰 발급은 실제 서버 코드를 거칩니다. 외부 문자 전송은 모의 발송기로 대체하므로 AWS 계정이나 실제 수신 번호가 필요하지 않습니다.
+
+| 순서 | 평가자가 확인할 동작 | 기대 결과 |
+|---|---|---|
+| 1. 대리인 연결 | 본인이 초대하고 대리인이 수락한 뒤, 휴대폰 인증 전에 인계 시작을 요청합니다. | `403`으로 거부하고 인계와 문자 예약을 생성하지 않습니다. 인증을 마치면 연결이 `ACTIVE`로 바뀝니다. |
+| 2. 업무 선택 | 본인이 사료 위치를 등록하고 ‘사료 주기’ 업무에 공개합니다. 대리인이 허용된 업무를 선택해 인계를 시작합니다. | 업무 요청 문자가 한 건 예약되고 모의 발송기가 해당 업무의 링크를 받습니다. |
+| 3. 수락 전후 비교 | 담당자가 같은 링크로 요청 요약과 상세 정보를 조회하고, 수락 후 상세 정보를 다시 조회합니다. | 요약에는 생활 정보가 없습니다. 상세 조회는 수락 전 `403`, 수락 후 `200`이며 공개한 사료 위치가 표시됩니다. |
+| 4. 완료와 종료 구분 | 담당자가 업무를 완료하고 본인이 인계 상세를 확인한 뒤 인계를 종료합니다. | 상세에서 발송 상태 `SENT`와 업무 상태 `COMPLETED`를 따로 확인합니다. 인계 종료 후 기존 링크는 `410 ACCESS_ENDED`를 반환합니다. |
+
+### 권한과 예외 상황
+
+| 평가 항목 | 재현 방법과 기대 결과 | 검증 코드 |
+|---|---|---|
+| 회원 인증 | 비밀번호를 재설정하면 기존 세션이 무효화됩니다. 카카오 인증 요청의 `state`가 일치하지 않으면 인증을 거부합니다. | [회원 관리](backend/src/test/java/com/lifekit/backend/auth/controller/AccountManagementTest.java) · [카카오](backend/src/test/java/com/lifekit/backend/auth/kakao/controller/KakaoAuthControllerTest.java) |
+| 생활 정보 보호 | 업무에 연결된 정보를 변경하면 설정 버전이 증가합니다. 공유 중인 정보의 수정과 업무에서 참조하는 정보의 삭제는 차단합니다. | [생활 정보와 업무 동기화](backend/src/test/java/com/lifekit/backend/life/service/LifeEntryTaskSyncTest.java) |
+| 인계 중복 방지 | 같은 본인의 인계를 동시에 시작해도 활성 인계는 한 건만 남습니다. 사본 암호화에 실패하면 부분 저장하지 않습니다. | [인계 시작](backend/src/test/java/com/lifekit/backend/handover/start/service/HandoverStartIntegrationTest.java) |
+| 열람 기록 | 담당자에게 해당 업무의 공유 사본만 반환하고 열람할 때마다 기록을 남깁니다. 기록 저장에 실패하면 원문도 반환하지 않습니다. | [공유 정보 조회](backend/src/test/java/com/lifekit/backend/work/service/TaskWorkHttpTest.java) |
+| 중복 요청과 요청 제한 | 같은 `Idempotency-Key`로 진행 기록을 동시에 재요청하면 한 번만 저장합니다. 요청 한도를 넘으면 `429`와 `Retry-After` 헤더를 반환합니다. | [멱등성](backend/src/test/java/com/lifekit/backend/idempotency/ProgressIdempotencyIntegrationTest.java) · [요청 제한](backend/src/test/java/com/lifekit/backend/ratelimit/TaskLinkRateIntegrationTest.java) |
+| 문자 재시도와 알림 | 일시적 발송 오류는 마지막 재시도까지 실패했을 때 알립니다. 같은 담당자의 두 업무 중 하나만 만료되면 해당 링크와 발송 예약만 중단합니다. | [최종 실패 알림](backend/src/test/java/com/lifekit/backend/notification/SmsFailureNotificationTest.java) · [만료 처리](backend/src/test/java/com/lifekit/backend/expiry/ExpiryDeliveryIntegrationTest.java) |
+| 대리인 연결 해제 | 연결을 해제하면 관련 인계가 종료되고 다른 연결의 인계는 유지됩니다. | [연결 해제](backend/src/test/java/com/lifekit/backend/handover/end/RevocationIntegrationTest.java) |
+
+[로컬에서 평가 시나리오 실행하기](#테스트와-배포)
 
 ## 시스템 구성
 
@@ -113,13 +142,12 @@ Docker Compose v2 이상과 Linux 컨테이너를 사용합니다. 아래 명령
 
 ## 테스트와 배포
 
-[Backend CI #154](https://github.com/gdg-life-kit/life-kit-backend/actions/runs/52065978354)에서 `45df31e6` 기준 **1,240건 통과, 실패 0건, 건너뜀 0건**을 확인했습니다. 자동 테스트에서는 가상 데이터와 모의 발송기를 사용합니다.
-
-로컬에서는 [CI 실행 환경](docs/ci.md)에 따라 JDK 25, Docker, 테스트 전용 키와 DB를 준비합니다. 아래는 Windows PowerShell에서 핵심 통합 테스트를 선택해 실행하는 예입니다. macOS와 Linux에서는 `./gradlew`를 사용합니다.
+로컬에서는 [CI 실행 환경](docs/ci.md)에 따라 JDK 25, Docker, 테스트 전용 키와 DB를 준비합니다. Windows PowerShell에서 첫 번째 `test` 명령으로 전체 인계 흐름을, 두 번째 명령으로 열람 경합·중복 요청·만료 처리를 검증합니다. macOS와 Linux에서는 `./gradlew`를 사용합니다.
 
 ```powershell
 cd backend
 .\gradlew.bat --version
+.\gradlew.bat test --tests "*DelegationHandoverFlowTest" --max-workers=1
 .\gradlew.bat test --tests "*AccessConcurrencyIntegrationTest" --tests "*ProgressIdempotencyIntegrationTest" --tests "*ExpiryDeliveryIntegrationTest" --max-workers=1
 ```
 
