@@ -515,6 +515,25 @@ class KakaoAuthControllerTest {
                 "$.signupToken");
     }
 
+    @Test
+    void phoneProofKeepsUtcFieldsAcrossJpaAndJdbc() throws Exception {
+        createProofToken();
+        Long id = jdbcTemplate.queryForObject(
+                "SELECT id FROM phone_verifications WHERE phone_number = ?", Long.class, phone);
+        var proof = verificationRepository.findById(id).orElseThrow();
+        // MySQL DATETIME(6)은 시간대가 없다. JDBC로 읽은 값과 엔티티의 UTC 시각이 같아야 한다.
+        LocalDateTime stored = jdbcTemplate.queryForObject(
+                "SELECT proof_expires_at FROM phone_verifications WHERE id = ?",
+                (rs, row) -> rs.getObject(1, LocalDateTime.class), id);
+        assertThat(stored).isEqualTo(proof.getProofExpiresAt());
+
+        LocalDateTime deadline = LocalDateTime.of(2026, 1, 1, 0, 0, 0, 123456000);
+        jdbcTemplate.update("UPDATE phone_verifications SET proof_expires_at = ? WHERE id = ?",
+                deadline, id);
+        assertThat(verificationRepository.findById(id).orElseThrow().getProofExpiresAt())
+                .isEqualTo(deadline);
+    }
+
     private String createProofToken() throws Exception {
         String proofToken = KakaoTokenUtil.randomToken();
         LocalDateTime now = KakaoTokenUtil.now();
