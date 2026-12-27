@@ -44,6 +44,6 @@ final class SolapiSmsSender implements SmsSender {
                 || !message.awaitingResult(attempt.number())) {
             return new Rejected(Failure.UNKNOWN);
         }
-        return client.send(attempt, message, from, composer.compose(token).forDelivery());
+        return client.send(attempt, message, from, composer.compose(messages.findOwnerName(taskId).orElseThrow(), token).forDelivery());
     }
 }

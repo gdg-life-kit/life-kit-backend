@@ -67,7 +67,7 @@ class SmsPreviewIntegrationTest {
         doAnswer(call -> {
             delivered = (TaskRequestSmsComposer.Message) call.callRealMethod();
             return delivered;
-        }).when(composer).compose(any());
+        }).when(composer).compose(any(), any());
     }
 
     private String send(long id) {
@@ -78,7 +78,7 @@ class SmsPreviewIntegrationTest {
 
     private String fragmentToken() {
         String body = delivered.forDelivery();
-        assertThat(body.contains("소유자") || body.contains("dummy") || body.contains("업무1")).isFalse();
+        assertThat(!body.contains("소유자님께서 위급상황 담당자로 지정하셨습니다.") || body.contains("delegate") || body.contains("dummy") || body.contains("업무1")).isFalse();
         var link = URI.create(body.lines().toList().getLast());
         assertThat(link.getScheme()).isEqualTo("https");
         assertThat(link.getAuthority()).isEqualTo("front.example");
@@ -119,7 +119,7 @@ class SmsPreviewIntegrationTest {
     void confirmedFailureRevokesOldLinkBeforeRetry() throws Exception {
         long id = sms.enqueue(1, "dummy-a");
         sms.dispatch(id, (attempt, task, phone, token) -> {
-            composer.compose(token);
+            composer.compose("소유자", token);
             return new SmsSender.Rejected(Failure.TEMPORARY);
         });
         String previous = fragmentToken();

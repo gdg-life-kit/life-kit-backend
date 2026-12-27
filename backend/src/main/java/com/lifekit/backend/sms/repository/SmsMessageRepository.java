@@ -14,6 +14,16 @@ public interface SmsMessageRepository extends Repository<SmsMessage, Long> {
 
     SmsMessage save(SmsMessage message);
 
+    // 대리인이 요청해도 담당자를 지정한 사람은 인계의 소유자다.
+    @Query(value = """
+            SELECT u.name FROM handover_tasks t
+            JOIN handover_recipients r ON r.id = t.handover_recipient_id
+            JOIN handovers h ON h.id = r.handover_id
+            JOIN users u ON u.id = h.owner_id
+            WHERE t.id = :taskId
+            """, nativeQuery = true)
+    Optional<String> findOwnerName(long taskId);
+
     Optional<SmsMessage> findById(long id);
 
     @Query("""
