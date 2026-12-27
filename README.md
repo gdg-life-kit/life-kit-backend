@@ -46,18 +46,15 @@ AWS와 로컬은 **별도 DB**를 사용합니다. 계정, 대리인 연결, 업
 
 ## 시스템 구성
 
-```mermaid
-flowchart LR
-    Web["본인 · 대리인 웹"] -->|HTTPS| Proxy["Caddy"]
-    Guest["담당자 모바일 웹"] -->|HTTPS| Proxy
-    Proxy --> App["Spring Boot API"]
-    App --> DB[("MySQL 8.4")]
-    App -->|인가 코드 교환| Kakao["카카오"]
-    App -->|발송 활성화 시| SMS["SOLAPI"]
-    SMS -.->|업무별 문자 링크| Guest
-```
+### AWS 개발 서버 배포 아키텍처
 
-AWS 개발 서버에서 Caddy가 HTTPS 요청을 받아 앱으로 전달합니다. API와 예약 작업은 같은 Spring Boot 프로세스에서 실행됩니다. 문자 발송은 별도 설정이 필요합니다. [배포 구조와 인계 처리 순서](docs/architecture.md)에서 요청별 인증, DB 트랜잭션, 실패 처리를 확인할 수 있습니다.
+[![브라우저는 Vercel에서 화면을 불러오고 EC2의 Caddy를 통해 Spring Boot API를 호출합니다. MySQL 백업은 EC2에서 S3로 전송합니다.](docs/images/deployment.svg)](docs/images/deployment.svg)
+
+- **API 요청** — 브라우저가 개발 서버에 직접 HTTPS로 요청합니다. EC2에서 Caddy가 TLS를 종료하고, Spring Boot와 MySQL은 Docker 내부 네트워크로 통신합니다.
+- **외부 연동** — Spring Boot가 카카오 로그인 인가 코드를 교환합니다. SOLAPI 인증번호와 업무 요청 문자는 각각 발송 설정을 켰을 때만 전송됩니다.
+- **백업** — EC2의 systemd 타이머가 매일 한국 시간 오전 4시에 백업 작업을 실행합니다. 이 작업이 MySQL 덤프를 압축해 Amazon S3에 업로드합니다.
+
+[배포 구조와 인계 처리 순서](docs/architecture.md) · [EC2 배포 절차](deploy/dev/README.md) · [아이콘 출처 · AWS Architecture Icons](https://aws.amazon.com/architecture/icons/)
 
 | 영역 | 기술과 역할 |
 |---|---|

@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-labelledby="title desc" lang="ko">
+  <title id="title">Life Kit AWS 개발 서버 배포 구조</title>
+  <desc id="desc">브라우저는 Vercel에서 화면을 받고 EC2의 Caddy로 HTTPS 요청을 보냅니다. Caddy는 Spring Boot로 전달하고 앱은 MySQL, 카카오 및 설정된 경우 SOLAPI에 연결됩니다. EC2의 systemd 타이머가 매일 MySQL 백업을 S3에 업로드합니다.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; fill: #20382f; font-size: 19px }
+      .title { font-size: 25px; font-weight: 700 }
+      .label { font-size: 18px; font-weight: 700 }
+      .sub { fill: #475f56 }
+      .port { font-weight: 700; fill: #22654e }
+      .backup { fill: #245f85; font-weight: 600 }
+      .card { fill: white; stroke: #c6d6cb; stroke-width: 1.7 }
+      .route { fill: none; stroke: #266c53; stroke-width: 3; stroke-linejoin: round; marker-end: url(#arrow) }
+      .copy { stroke: #32759b; marker-end: url(#blue) }
+      .optional { stroke: #ad6110; stroke-dasharray: 8 6; marker-end: url(#amber) }
+      .line { fill: none; stroke: #266c53; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round }
+    </style>
+    <marker id="arrow" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto"><path fill="#266c53" d="M0 0L5 2.5 0 5Z"/></marker>
+    <marker id="blue" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto"><path fill="#32759b" d="M0 0L5 2.5 0 5Z"/></marker>
+    <marker id="amber" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto"><path fill="#ad6110" d="M0 0L5 2.5 0 5Z"/></marker>
+  </defs>
+  <rect width="1280" height="720" rx="22" fill="#faf9f3"/>
+  <!-- EC2 host and its three containers -->
+  <rect x="346" y="32" width="900" height="487" rx="20" fill="#fff" stroke="#395647" stroke-width="2.4"/>
+  <!-- AWS Architecture Icons, 2026-07-31: Amazon EC2 -->
+  <g transform="translate(372 54) scale(.65)"><g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+        <g fill="#ED7100">
+            <rect x="0" y="0" width="80" height="80"></rect>
+        </g>
+        <path d="M27,53 L52,53 L52,28 L27,28 L27,53 Z M54,28 L58,28 L58,30 L54,30 L54,34 L58,34 L58,36 L54,36 L54,39 L58,39 L58,41 L54,41 L54,45 L58,45 L58,47 L54,47 L54,51 L58,51 L58,53 L54,53 L54,53.136 C54,54.164 53.164,55 52.136,55 L52,55 L52,59 L50,59 L50,55 L46,55 L46,59 L44,59 L44,55 L41,55 L41,59 L39,59 L39,55 L35,55 L35,59 L33,59 L33,55 L29,55 L29,59 L27,59 L27,55 L26.864,55 C25.836,55 25,54.164 25,53.136 L25,53 L22,53 L22,51 L25,51 L25,47 L22,47 L22,45 L25,45 L25,41 L22,41 L22,39 L25,39 L25,36 L22,36 L22,34 L25,34 L25,30 L22,30 L22,28 L25,28 L25,27.864 C25,26.836 25.836,26 26.864,26 L27,26 L27,22 L29,22 L29,26 L33,26 L33,22 L35,22 L35,26 L39,26 L39,22 L41,22 L41,26 L44,26 L44,22 L46,22 L46,26 L50,26 L50,22 L52,22 L52,26 L52.136,26 C53.164,26 54,26.836 54,27.864 L54,28 Z M41,65.876 C41,65.944 40.944,66 40.876,66 L14.124,66 C14.056,66 14,65.944 14,65.876 L14,39.124 C14,39.056 14.056,39 14.124,39 L20,39 L20,37 L14.124,37 C12.953,37 12,37.953 12,39.124 L12,65.876 C12,67.047 12.953,68 14.124,68 L40.876,68 C42.047,68 43,67.047 43,65.876 L43,61 L41,61 L41,65.876 Z M68,14.124 L68,40.876 C68,42.047 67.047,43 65.876,43 L60,43 L60,41 L65.876,41 C65.944,41 66,40.944 66,40.876 L66,14.124 C66,14.056 65.944,14 65.876,14 L39.124,14 C39.056,14 39,14.056 39,14.124 L39,20 L37,20 L37,14.124 C37,12.953 37.953,12 39.124,12 L65.876,12 C67.047,12 68,12.953 68,14.124 L68,14.124 Z" fill="#FFFFFF"></path>
+    </g></g>
+  <text x="441" y="88" class="title">Amazon EC2</text>
+  <text x="1216" y="87" text-anchor="end" class="sub">시드니  ·  ap-southeast-2</text>
+  <rect x="370" y="129" width="852" height="235" rx="14" fill="#edf4ee" stroke="#adc7b6" stroke-dasharray="7 5" stroke-width="2"/>
+  <text x="394" y="164" class="label">Docker Compose</text>
+  <text x="1199" y="164" class="sub" text-anchor="end">앱과 DB 포트는 내부에서만 사용</text>
+
+  <!-- Browser loads the site from Vercel and calls EC2 directly. -->
+  <g text-anchor="middle">
+    <rect x="34" y="32" width="204" height="103" rx="14" class="card"/>
+    <path d="M69 77l14-24 14 24Z" fill="#1d2d26"/>
+    <text x="146" y="77" class="title">Vercel</text>
+    <text x="136" y="110" class="sub">프론트엔드 배포</text>
+    <path d="M136 197V137" class="route"/>
+    <text x="155" y="173" text-anchor="start" class="sub">화면 요청</text>
+    <rect x="34" y="198" width="204" height="166" rx="14" fill="#243f34"/>
+    <g class="line" style="stroke:#f9c56a">
+      <rect x="107" y="221" width="48" height="34" rx="4"/><path d="M107 232H155M116 227h1m6 0h1"/>
+      <rect x="146" y="238" width="19" height="29" rx="3" fill="#243f34"/>
+    </g>
+    <text x="136" y="305" class="title" style="fill:white">웹 · 모바일</text>
+    <text x="136" y="337" style="fill:#e0ede3">본인 · 대리인 · 담당자</text>
+    <path d="M238 267H392" class="route"/>
+    <text x="301" y="249" class="port">HTTPS</text>
+    <text x="301" y="296" class="port">443</text>
+
+    <rect x="394" y="189" width="186" height="151" rx="12" class="card"/>
+    <text x="487" y="235" class="title">Caddy</text>
+    <text x="487" y="274" class="sub">리버스 프록시</text>
+    <text x="487" y="304" class="sub">TLS 종료</text>
+    <path d="M580 267H677" class="route"/>
+    <text x="628" y="249" class="port">8080</text>
+    <rect x="679" y="189" width="212" height="151" rx="12" class="card"/>
+    <text x="785" y="235" class="title">Spring Boot</text>
+    <text x="785" y="274" class="sub">REST API · 인증</text>
+    <text x="785" y="304" class="sub">문자 예약 · 만료 처리</text>
+    <path d="M891 267H988" class="route"/>
+    <text x="940" y="249" class="port">3306</text>
+    <rect x="990" y="189" width="208" height="151" rx="12" class="card"/>
+    <g class="line" transform="translate(1094 226)">
+      <ellipse cy="-11" rx="20" ry="7"/><path d="M-20-11V12C-20 21 20 21 20 12V-11M-20 0C-20 9 20 9 20 0"/>
+    </g>
+    <text x="1094" y="284" class="title">MySQL 8.4</text>
+    <text x="1094" y="313" class="sub">데이터 저장</text>
+  </g>
+
+  <!-- External services and scheduled backup -->
+  <path d="M732 340V445H518V566" class="route"/>
+  <path d="M838 340V566" class="route optional"/>
+  <path d="M1094 340V401" class="route copy"/>
+  <rect x="961" y="403" width="266" height="91" rx="12" fill="#edf5fa" stroke="#b9d5e6" stroke-width="1.6"/>
+  <g text-anchor="middle">
+    <text x="1094" y="438" class="backup">systemd · MySQL 덤프</text>
+    <text x="1094" y="471" class="sub">매일 04:00 KST</text>
+    <path d="M1094 494V566" class="route copy"/>
+    <rect x="392" y="568" width="252" height="120" rx="14" fill="#fff5d6" stroke="#e6cd81" stroke-width="1.6"/>
+    <text x="518" y="618" class="title">카카오 로그인</text>
+    <text x="518" y="654" class="sub">인가 코드 교환</text>
+    <rect x="680" y="568" width="267" height="120" rx="14" fill="#fff" stroke="#d4a059" stroke-width="1.7"/>
+    <text x="814" y="618" class="title">SOLAPI</text>
+    <text x="814" y="654" class="sub">인증번호 · 업무 요청 문자</text>
+    <rect x="982" y="568" width="264" height="120" rx="14" fill="#fff" stroke="#b9d5e6" stroke-width="1.7"/>
+  </g>
+  <!-- AWS Architecture Icons, 2026-07-31: Amazon Simple Storage Service -->
+  <g transform="translate(1004 596) scale(.8)"><g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+        <g fill="#7AA116">
+            <rect x="0" y="0" width="80" height="80"></rect>
+        </g>
+        <g transform="translate(12.999900, 11.999600)" fill="#FFFFFF">
+            <path d="M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z"></path>
+        </g>
+    </g></g>
+  <text x="1083" y="621" class="title">Amazon S3</text>
+  <text x="1083" y="654" class="sub">압축 백업 저장</text>
+  <g transform="translate(36 475)">
+    <text class="label">연결 경로</text>
+    <path d="M0 43H64" class="route"/><text x="85" y="50">서비스 요청</text>
+    <path d="M0 96H64" class="route optional"/><text x="85" y="103">발송 활성화 시에만</text>
+    <path d="M0 149H64" class="route copy"/><text x="85" y="156">데이터 백업</text>
+  </g>
+</svg>
